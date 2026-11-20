@@ -351,22 +351,40 @@ class ZoneQueryAPI:
         """Is (x_dia, z) strictly INSIDE the zone (not on its boundary)?
         Kernel face classification (BRepClass_FaceClassifier, 1e-7).
 
-        Every face of the zone is classified, not just the first. A zone that
-        came out of a boolean op is a compound and can hold several disjoint
-        regions (material to rough either side of a shoulder, for instance);
-        classifying only one of them would answer for the wrong region.
+        Classifies the zone's FIRST face only, which is the long-standing
+        behaviour every caller here was verified against. ``part_contains`` /
+        ``stock_contains`` feed the cutter-comp lead-out, so widening this to
+        every region of a zone carrying retained stock behind the cut would
+        change comp plans with no test asking for it. Left alone deliberately;
+        use ``contains_any_region`` where every region has to count.
         """
         from OCP.BRepClass import BRepClass_FaceClassifier
         from OCP.TopAbs import TopAbs_IN
         from OCP.gp import gp_Pnt
-        faces = self._zone_ocp_faces(self._get_face(zone_name))
-        if not faces:
+        ocp = self._get_ocp_face(self._get_face(zone_name))
+        if ocp is None:
             return False
         # Sketch plane X = radius, Y = Z. Classified by the 3D point (the
         # face's UV parameters are not (r, z) in general).
+        cls = BRepClass_FaceClassifier(ocp, gp_Pnt(x_dia / 2.0, z, 0.0), 1e-7)
+        return cls.State() == TopAbs_IN
+
+    def contains_any_region(self, zone_name: str, x_dia: float, z: float) -> bool:
+        """Is (x_dia, z) strictly inside ANY region of the zone?
+
+        Same strict ``IN`` classification as ``contains``, but over every face
+        of the zone. A zone that came out of a boolean op is an OCCT compound,
+        which ``_get_ocp_face`` hands back raw and the classifier rejects
+        outright, so ``contains('material_to_rough', ...)`` cannot be asked at
+        all; and a zone can hold several disjoint regions (material either side
+        of a shoulder), where the first face answers for the wrong one.
+        """
+        from OCP.BRepClass import BRepClass_FaceClassifier
+        from OCP.TopAbs import TopAbs_IN
+        from OCP.gp import gp_Pnt
         point = gp_Pnt(x_dia / 2.0, z, 0.0)
         return any(BRepClass_FaceClassifier(face, point, 1e-7).State() == TopAbs_IN
-                   for face in faces)
+                   for face in self._zone_ocp_faces(self._get_face(zone_name)))
 
     @staticmethod
     def _zone_ocp_faces(face_or_sketch) -> List[object]:

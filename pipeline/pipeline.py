@@ -387,10 +387,13 @@ def _without_contour_duplicates(roughing_passes, zone_query: ZoneQueryAPI):
     finished profile and the contour (cleanup) pass already traces it. A
     roughing level sitting exactly on it is the identical cut a second time.
 
-    "On it" is the kernel's own strict classification: ZoneQueryAPI.contains is
+    "On it" is the kernel's own strict classification: contains_any_region is
     IN only, so a tip path strictly inside the zone (every ordinary roughing
     level) is kept, and one the kernel places on the boundary is dropped. No
-    coordinate comparison against the profile.
+    coordinate comparison against the profile. It has to be the any-region
+    form: this zone comes out of a boolean op, so it is a compound that plain
+    contains() cannot classify, and it can hold disjoint regions either side of
+    a shoulder.
     """
     kept = []
     for turning_pass in roughing_passes:
@@ -404,8 +407,8 @@ def _without_contour_duplicates(roughing_passes, zone_query: ZoneQueryAPI):
         # pass that merely runs along the boundary has no midpoint inside.
         path = [(turning_pass.x_level, turning_pass.z_start)]
         path += [(move.x, move.z) for move in turning_pass.moves]
-        if any(zone_query.contains("material_to_rough",
-                                   (a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0)
+        if any(zone_query.contains_any_region("material_to_rough",
+                                              (a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0)
                for a, b in zip(path, path[1:])):
             kept.append(turning_pass)
     return kept

@@ -35,9 +35,16 @@ OK = (PipelineStatus.SUCCESS, PipelineStatus.SUCCESS_WITH_WARNINGS)
 
 
 def _plan(*, mode, x_profile, x_start, allow, depth=-0.400, doc=0.020,
-          stock_dia=1.5, strategy="staircase", passes=1, tool=None):
-    """Execute a straight OD turn / ID bore at one finish allowance."""
+          stock_dia=None, strategy="staircase", passes=1, tool=None):
+    """Execute a straight OD turn / ID bore at one finish allowance.
+
+    On an OD the stock IS the starting diameter, so the removal is x_start ->
+    x_profile; leaving stock larger than x_start would put material outside the
+    cut and no allowance could ever cover the whole removal.
+    """
     tool = tool or (ID_TOOL if mode == "id" else OD_TOOL)
+    if stock_dia is None:
+        stock_dia = x_start if mode == "od" else 1.5
     profile, stock, roughing, finishing = build_from_fields(
         segments=[{"type": "line", "x": x_profile, "z": 0.0},
                   {"type": "line", "x": x_profile, "z": depth}],

@@ -6,9 +6,11 @@ program… a finish allowance of 0 needs to be a valid input. For example, I'm
 making a boring program that needs to just remove .001" so I only need 1 pass."
 
 **Software only.** No HAL, INI, offsets or tool-table changes.
-**NOT machine-tested.** The full pytest suite has NOT been run (see
-*Verification gap* below). Do not run the generated G-code without the owner
-reading the posted program first.
+**Suite run with LinuxCNC down: 1556 passed, 2 failed** — both failures
+pre-existing and caused by the owner's uncommitted `tool.tbl`, not by this
+branch (see *The two suite failures* below).
+**NOT machine-tested.** Do not run the generated G-code without reading the
+posted program first.
 
 ---
 
@@ -62,14 +64,18 @@ reached*. Independent of the allowance work.
   *missing* face still raises, so a real construction failure can never read as
   "empty". `ZONE_EMPTY_AREA = 1e-9` only absorbs round-off around the kernel's
   exact 0.0 — the thinnest band this engine plans is ~1e-5 sq in.
-* `contains()` now classifies **every** face of the zone, not just the first.
-  Zones that come out of a boolean op are compounds; `_get_ocp_face` handed the
-  raw compound to `BRepClass_FaceClassifier`, which rejects it outright
-  (`TypeError`), so `contains("material_to_rough", …)` could not be called at
-  all. Note this is a **behaviour change** for any multi-region zone: a point in
-  the second region used to answer `False`. It feeds the comp lead-out via
-  `part_contains` / `stock_contains`; the 76-case motion diff below shows no
-  existing program moved.
+* `contains_any_region()` — new. Same strict `IN` classification as `contains`,
+  but over every face of the zone. Zones that come out of a boolean op are
+  compounds; `_get_ocp_face` hands the raw compound to
+  `BRepClass_FaceClassifier`, which rejects it outright (`TypeError`), so
+  `contains("material_to_rough", …)` cannot be called at all. A zone can also
+  hold disjoint regions either side of a shoulder, where the first face answers
+  for the wrong one.
+* `contains()` itself is **deliberately left alone** at first-face-only. Widening
+  it was tried and reverted: it feeds the cutter-comp lead-out through
+  `part_contains` / `stock_contains`, and changing comp plans with no test
+  asking for it is not worth the risk. Only the new code uses the any-region
+  form.
 
 **`pipeline/pipeline.py`**
 
@@ -117,9 +123,11 @@ roughing feed.
 
 ## Verification
 
-Run on the lathe runtime (`/usr/bin/python3` + `~/.local`), LinuxCNC **up**, so
-these are direct engine probes, not pytest.
+Run on the lathe runtime (`/usr/bin/python3` + `~/.local`), LinuxCNC **down**.
 
+* **Full suite: 1556 passed, 2 failed.** The 2 failures are **pre-existing and
+  not from this branch** — see *The two suite failures* below. The arithmetic:
+  1539 baseline + 19 new − 2 now-failing = 1556.
 * **Architecture check: 15 errors / 130 warnings, findings byte-identical to
   `cd2f3a3`** (compared against a `git archive` of the base; the only textual
   difference is set-iteration order inside two "dual implementation" function
@@ -131,29 +139,45 @@ these are direct engine probes, not pytest.
   carries a timestamp). Byte-identical, same pass and move counts.
 * One-pass cases now pass end to end: ID and OD, both strategies, allowance 0
   and allowance ≥ removal, and the owner's .194 bore.
-* `tests/integration/test_one_pass_program.py` — new, 20 cases: one pass on the
-  profile and no duplicate, final size still reached, the feed of the surviving
-  pass, no gouge on the OD, finish-only scheduling, the owner's bore posting,
-  the two refusals, and a guard that allowance .010 still roughs → cleans →
-  finishes.
+* `tests/integration/test_one_pass_program.py` — new, **19 cases, all
+  passing**: one pass on the profile and no duplicate, final size still
+  reached, the feed of the surviving pass, no gouge on the OD, finish-only
+  scheduling, the owner's bore posting, the two refusals, and a guard that
+  allowance .010 still roughs → cleans → finishes.
 
-### Verification gap — READ THIS
+## The two suite failures — NOT from this branch
 
-**The pytest suite has NOT been run on this branch.** `scripts/run_tests.sh`
-refuses while LinuxCNC is up (`milltask`, `rtapi_app`, `linuxcncsvr` were all
-running), and that guard exists because pytest alongside the RT stack has
-frozen this machine before. It was not bypassed.
-
-Before this branch is merged, with LinuxCNC shut down:
-
-```bash
-./scripts/run_tests.sh                                    # expect 1539 + 20 new, 0 failed
-./scripts/run_tests.sh tests/integration/test_one_pass_program.py -v
+```
+FAILED test_arc_gcode_linuxcnc.py::test_linuxcnc_runs_concave_fillet_around_nose_radius[0.03]
+FAILED test_cut_regions.py::test_owner_reference_programs_check_clean[Hemisphere Test.json]
 ```
 
-The 20 new cases have therefore never been executed — they were written from
-probe runs that exercised the same inputs through `pipeline.execute`. Treat a
-failure there as a real finding, not a flaky test.
+Both come from the owner's **uncommitted `tool.tbl`**, specifically T4 changing
+from a CNMG nose Ø.032 (R.016) to a **VNMG nose Ø.064 (R.032)**:
+
+```
+-T4 ... D0.032000 I95.0 J175.0 ... insert=CNMG
++T4 ... D0.064000 I93.0 J128.0 ... insert=VNMG
+```
+
+T4 is the OD turning tool both tests use. rs274 rejects the program with
+*"Tool radius not less than arc radius with comp"* on
+`G02 X0.5600 Z-0.4950 I0.0250 ; Cleanup move 4` — a R.032 nose cannot cut a
+R.025 concave arc under comp.
+
+Proven not to be this branch's doing, two ways:
+
+1. The emitted G-code for the failing fillet case is **byte-identical** between
+   `cd2f3a3` and this branch (only the `; Generation time:` comment differs).
+2. Both tests **fail on a clean `git archive` of `cd2f3a3`** — none of this
+   branch's changes present — as soon as the owner's current `tool.tbl` is
+   dropped in.
+
+**This is a real machining finding, not just a test artefact:** with the new
+VNMG insert on T4, the saved *Hemisphere Test* program and any R.03 concave
+fillet no longer post under cutter comp. Those jobs need a smaller-nose tool, a
+fillet larger than the nose radius, or comp off. Owner's call; nothing changed
+here, and `tool.tbl` was left exactly as the owner has it.
 
 ## Owner checks at the machine
 
