@@ -232,3 +232,11 @@ def test_review_links_point_at_the_signing_comment():
                              {"body": "Reviewed: codex @ abc1234", "association": "NONE",
                               "url": "https://example/c/2"}], "abc1234ff")
     assert links == [("kiro-review", "https://example/c/1")]
+
+
+@pytest.mark.parametrize("heading", ["## Machine checklist for the Gate (steps, expected result, abort condition):",
+                                     "### Machine checklist for the Gate",
+                                     "**Machine checklist for the Gate**"])
+def test_checklist_written_as_a_heading_is_found(heading):
+    body = f"## Summary\n\nx\n\n{heading}\n\n1. Air cut.\n2. Soft metal.\n\n## Safety Impact\n\nnone\n"
+    assert gp.extract_checklist(body) == ["Air cut.", "Soft metal."]

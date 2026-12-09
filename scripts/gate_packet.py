@@ -49,7 +49,8 @@ TRUSTED_ASSOCIATIONS = {"OWNER", "MEMBER", "COLLABORATOR"}
 SAFE_REF = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$")
 GATE_CLASSES = ("motion-affecting", "machine-control")
 DEFAULT_BASES = ("claude/debug-campaign", "kiro/lathe-twin", "main")
-CHECKLIST_HEADING = re.compile(r"^machine checklist for the gate\b.*$", re.I | re.M)
+# The PR template writes it as a plain line; authors often make it a heading.
+CHECKLIST_HEADING = re.compile(r"^(?:#{1,6}\s*)?\**machine checklist for the gate\b.*$", re.I | re.M)
 
 STANDING_RULES = """\
 1. The owner is present and in control of the machine. Agents never start motion.
