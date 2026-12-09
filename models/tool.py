@@ -70,6 +70,22 @@ def groove_corner(q: int) -> str:
     return "tailstock-side" if dz > 0 else "chuck-side" if dz < 0 else "centre"
 
 
+def groove_point(q: int) -> str:
+    """Operator wording for the point a grooving Q drives: "chuck-side corner",
+    "tailstock-side corner" or "blade centreline" (Q6/Q8 control the centre of
+    the cutting edge, not a corner - PR #28 review)."""
+    corner = groove_corner(q)
+    return "blade centreline" if corner == "centre" else f"{corner} corner"
+
+
+def groove_touch_off(q: int) -> str:
+    """How to touch off the point a grooving Q drives, for prompts."""
+    if groove_corner(q) == "centre":
+        return ("touch off one side edge of the blade, then shift Z by half the measured "
+                "blade width to its centreline")
+    return f"touch off the {groove_point(q)}"
+
+
 def groove_corner_z(q: int, blade_width: float) -> float:
     """Programmed Z of the Q corner minus the blade's tailstock-side (+Z) edge,
     inches: 0 for a tailstock-side corner, -w for chuck-side, -w/2 for centre.

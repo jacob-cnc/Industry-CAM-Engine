@@ -256,16 +256,16 @@ def insert_spec(card: ToolCardData):
 
 
 def touch_off_hint(card: ToolCardData) -> str:
-    """Tool-card prompt for a grooving tool: the corner the program drives for
-    its Q (F18), which is the corner to touch off; empty for other types."""
+    """Tool-card prompt for a grooving tool: the point the program drives for
+    its Q (F18) and how to touch it off; empty for other types."""
     if card.tool_type not in GROOVING_TYPES:
         return ""
-    from models.tool import groove_corner
+    from models.tool import groove_point, groove_touch_off
     try:
-        corner = groove_corner(card.orientation)
+        point, how = groove_point(card.orientation), groove_touch_off(card.orientation)
     except ValueError:
-        return f"Q{card.orientation} is not a grooving corner - Generate will refuse it"
-    hint = f"Touch off the {corner} corner (Q{card.orientation}); the program drives it"
+        return f"Q{card.orientation} is not a grooving orientation - Generate will refuse it"
+    hint = f"Q{card.orientation}: the program drives the {point}; {how}"
     if not card.blade_width > 0:
         hint += " - enter the blade width, Generate needs it"
     return hint

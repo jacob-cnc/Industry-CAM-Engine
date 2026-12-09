@@ -34,19 +34,33 @@ Gate has not run it.
 - Tools tab:
   - "Grooving Internal" offers Q3 (default), Q4 and Q8 again. Q3 is listed
     first because it is the chuck-side corner, matching OD's Q2.
-  - The card shows "Touch off the <corner> corner (Qn); the program drives it",
-    and asks for the blade width when it is 0.
+  - The card shows "Qn: the program drives the <chuck-side corner |
+    tailstock-side corner | blade centreline>; <how to touch it off>". For
+    Q6/Q8: touch off one side edge, then shift Z by half the measured blade
+    width. It asks for the blade width when it is 0.
 - Generate:
-  - A note names the T/Q, the corner and the blade width used.
-  - A second note says when the groove panel's blade width differs from the
-    tool table's; the tool table's width is the one used.
-- G-code: every groove header carries `; Programmed point: Tn Qn <corner>
-  corner of the blade - touch off that corner` and a line saying that before
+  - A note names the T/Q, the point driven and the blade width used.
+  - An older saved groove that carries its own blade width loads without
+    error; the value is ignored and Generate says so once.
+- G-code: every groove header carries `; Programmed point: Tn Qn <point> of
+  the blade - <how to touch it off>` and a line saying that before
   2026-12-09 every Q was programmed on the +Z edge.
-- A non-grooving tool on a groove block (for example the T1 boring bar, or a
-  Custom-typed tool) keeps the old program: its +Z edge with the panel's blade
-  width. Generate says so in a note. This is marked as a `shortcut:` in
-  `gui/program_tab.py`.
+
+## PR #28 review fixes
+
+- A groove block is refused before planning unless its tool is a grooving
+  type (Grooving/Parting for OD, Grooving Internal for ID). Before, a
+  non-grooving tool kept the old +Z-edge program with the panel's blade width.
+- A groove narrower than the tool-table blade (beyond TOLERANCE 0.0005) is
+  refused with both widths: widen the groove or pick a narrower blade. Before,
+  it was cut one blade wide, centred, past both edges.
+- The groove panel's Blade Width is read-only: it shows the selected tool's
+  tool-table width (or why there is none), and the plunge preview uses it.
+- Q6/Q8 wording is "blade centreline", not "centre corner".
+- Test fixture `tests/fixtures/tool.tbl` gains T5 (Grooving/Parting Q2 .050)
+  and T6 (Grooving Internal Q3 .050), so the multi-block tests groove with a
+  grooving tool. Repo programs newly refused: none (no saved program in the
+  repo has a groove block).
 
 ## Motion change (Observed in the emitted G-code; Verified by test)
 
@@ -84,4 +98,7 @@ Q6 tools move by half a blade width. Q1 and Q4 tools are unchanged.
 - **R-015: closed (software).** The Gate measures both groove edges.
 - **R-016: still open.** The rapid check sweeps only the nose circle of a
   grooving tool; blade width along Z is not swept.
-- Grooves narrower than the blade are cut one blade wide, centred, as before.
+- Grooves narrower than the blade are refused (review fix).
+- The tool table stores the blade width to 3 decimals (`blade=0.050`), so a
+  measured 0.0394 blade is saved as 0.039. Changing that would rewrite every
+  existing row, so it is left as is.

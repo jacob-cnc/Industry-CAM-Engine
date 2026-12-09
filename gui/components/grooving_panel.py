@@ -26,6 +26,10 @@ class GroovingPanel(QWidget):
     def __init__(self, is_parting: bool = False, parent=None):
         super().__init__(parent)
         self._is_parting = is_parting
+        self._tool_resolver = None          # Callable[[int], Optional[ToolDef]]
+        # A blade width saved by an older version of this panel: kept with the
+        # block so Generate can say once that it is ignored (F18).
+        self._saved_blade_width = None
         self._setup_ui()
         self._connect_signals()
 
@@ -107,9 +111,15 @@ class GroovingPanel(QWidget):
         self._tool_num.setPrefix("T")
         form3.addRow("Tool:", self._tool_num)
 
-        self._blade_width = NumericField(NumericFieldConfig(
-            min_value=0.020, max_value=0.500, decimals=4, default_value=0.125, suffix='"'))
-        form3.addRow("Blade Width:", self._blade_width)
+        # F18: read-only - Generate uses the selected tool's tool-table blade
+        # width, so the panel shows that and the preview counts plunges with it.
+        self._blade_width_label = QLabel("-")
+        self._blade_width_label.setStyleSheet(
+            f"color: {COLORS['text_secondary']}; font-family: 'JetBrains Mono';"
+        )
+        self._blade_width_label.setToolTip(
+            "From the tool table (Tools tab, Blade W). Generate uses this width.")
+        form3.addRow("Blade Width:", self._blade_width_label)
 
         self._plunges_label = QLabel("1")
         self._plunges_label.setStyleSheet(
@@ -128,10 +138,28 @@ class GroovingPanel(QWidget):
         # All fields emit params_changed
         for field in [self._z_start, self._z_end, self._groove_depth,
                       self._start_diameter, self._peck_depth, self._peck_retract,
-                      self._feed, self._rpm, self._blade_width]:
+                      self._feed, self._rpm]:
             field.value_changed.connect(self._on_field_changed)
         self._peck_check.toggled.connect(lambda _: self.params_changed.emit())
-        self._tool_num.valueChanged.connect(lambda _: self.params_changed.emit())
+        self._tool_num.valueChanged.connect(lambda _: self._on_field_changed())
+
+    def set_tool_resolver(self, resolver) -> None:
+        """Tool-table lookup (number -> ToolDef or None), for the blade width."""
+        self._tool_resolver = resolver
+        self._update_computed()
+
+    def _tool_blade(self):
+        """(blade width or None, display text) for the selected tool."""
+        from models.tool import ToolType
+        n = self._tool_num.value()
+        tool = self._tool_resolver(n) if self._tool_resolver else None
+        if tool is None:
+            return None, f"T{n} not in the tool table"
+        if tool.tool_type != ToolType.GROOVING:
+            return None, f"T{n} is not a grooving tool"
+        if not tool.blade_width > 0:
+            return None, f"T{n} has no blade width"
+        return tool.blade_width, f"{tool.blade_width:.4f}\" (T{n}, tool table)"
 
     def _on_peck_toggled(self, checked: bool):
         self._peck_depth.setEnabled(checked)
@@ -153,11 +181,16 @@ class GroovingPanel(QWidget):
         width = abs(z_start - z_end)
         self._width_label.setText(f"{width:.4f}\"")
 
-        blade = self._blade_width.value()
-        if blade > 0:
-            import math
-            plunges = max(1, math.ceil(width / blade)) if width > 0.0001 else 1
-            self._plunges_label.setText(str(plunges))
+        blade, text = self._tool_blade()
+        self._blade_width_label.setText(text)
+        if blade is None:
+            self._plunges_label.setText("-")
+        elif width < blade - 0.0005:
+            self._plunges_label.setText("groove narrower than the blade")
+        else:
+            from planners.grooving_planner import GroovingPlanner
+            self._plunges_label.setText(str(len(
+                GroovingPlanner().compute_plunge_positions(z_start, z_end, blade))))
 
     # ------------------------------------------------------------------
     # Public data access
@@ -177,7 +210,8 @@ class GroovingPanel(QWidget):
             "feed": self._feed.value(),
             "spindle_rpm": self._rpm.value(),
             "tool_number": self._tool_num.value(),
-            "blade_width": self._blade_width.value(),
+            **({} if self._saved_blade_width is None
+               else {"blade_width": self._saved_blade_width}),
         }
 
     def set_values(self, data: dict):
@@ -202,8 +236,9 @@ class GroovingPanel(QWidget):
             self._rpm.set_value(data["spindle_rpm"])
         if "tool_number" in data:
             self._tool_num.setValue(data["tool_number"])
-        if "blade_width" in data:
-            self._blade_width.set_value(data["blade_width"])
+        # Older files carry the panel's own blade width; it is not used (F18).
+        self._saved_blade_width = (float(data["blade_width"])
+                                   if data.get("blade_width") is not None else None)
         self._update_computed()
 
     def get_tool_number(self) -> int:

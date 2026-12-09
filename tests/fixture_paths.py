@@ -6,7 +6,8 @@ two rs274 tests that assumed a CNMG R.016). Tests must not depend on whatever
 is mounted on the machine today, so they read ``tests/fixtures/tool.tbl``,
 a frozen copy of the table the expectations were written against
 (T1 CCMT boring bar R.0157 Q3, T2 60deg thread, T3 custom, T4 CNMG R.016 Q2,
-T99 QCTP master).
+T5 OD grooving blade Q2 .050, T6 ID grooving blade Q3 .050 (added 2026-12-09:
+a groove block needs a grooving tool, F18), T99 QCTP master).
 """
 
 import os

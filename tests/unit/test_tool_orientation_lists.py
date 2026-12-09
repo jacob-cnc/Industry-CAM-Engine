@@ -103,7 +103,10 @@ def test_tool_card_says_which_corner_to_touch_off(tool_type, q, corner):
     from gui.components.tool_geometry_row import ToolGeometryRow
     from tools.tool_card_data import tool_card_to_tool_def, touch_off_hint
     card = _card(tool_type=tool_type, insert_code="Grooving", orientation=q, blade_width=0.05)
-    assert touch_off_hint(card) == f"Touch off the {corner} corner (Q{q}); the program drives it"
+    from models.tool import groove_point, groove_touch_off
+    assert touch_off_hint(card) == f"Q{q}: the program drives the {groove_point(q)}; {groove_touch_off(q)}"
+    assert (corner == "centre") == ("blade centreline" in touch_off_hint(card))
+    assert "centre corner" not in touch_off_hint(card)
     assert "enter the blade width" in touch_off_hint(dataclasses.replace(card, blade_width=0.0))
     assert tool_card_to_tool_def(card).blade_width == 0.05
     row = ToolGeometryRow(card)

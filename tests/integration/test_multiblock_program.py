@@ -94,7 +94,7 @@ def _thread(block_id, tool=2, block_tool=None, major=0.9, end_z=-0.5, start_z=0.
     }
 
 
-def _groove(block_id, tool=3, block_tool=None, internal=False, start_dia=0.9,
+def _groove(block_id, tool=5, block_tool=None, internal=False, start_dia=0.9,
             z_start=-0.3, z_end=-0.4, depth=0.05):
     return {
         "block_id": block_id, "block_type": "grooving_id" if internal else "grooving_od",
@@ -263,21 +263,20 @@ def test_od_profile_then_bore_with_tool_change(tmp_path):
 def test_bore_then_id_groove_leaves_through_the_bore(tmp_path):
     """A1b/A1c: ID groove after a bore: approach and the program-end retract
     stay inside the bore (old: diagonal rapid out through the bore wall).
-    The groove uses the ID tool (T1): the fixture has no ID grooving blade, and
-    an OD-oriented tool's insert reaches into the bore wall (the whole-program
-    rapid check refuses that, Phase 2b)."""
+    The groove uses the fixture's ID grooving blade (T6, Grooving Internal Q3,
+    .050): a groove block needs a grooving tool (F18 review)."""
     code = generate([_profile(1, ID_SEGS, tool=1, stock=ID_STOCK, mode="id"),
-                     _groove(2, tool=1, internal=True, start_dia=0.4,
+                     _groove(2, tool=6, internal=True, start_dia=0.4,
                              z_start=-0.3, z_end=-0.35, depth=0.04)])
-    _check_all(code, tmp_path, expect_tools=[1], pilot_dia=0.25)
+    _check_all(code, tmp_path, expect_tools=[1, 6], pilot_dia=0.25)
 
 
 def test_od_groove_and_thread_after_profile(tmp_path):
-    """Profile T4, groove T3, thread T2: three tool changes, every approach
+    """Profile T4, groove T5, thread T2: three tool changes, every approach
     along a clear line, runs to the end."""
-    code = generate([_profile(1, OD_SEGS), _groove(2, tool=3, start_dia=0.9),
+    code = generate([_profile(1, OD_SEGS), _groove(2, tool=5, start_dia=0.9),
                      _thread(3, tool=2)])
-    _check_all(code, tmp_path, expect_tools=[4, 3, 2])
+    _check_all(code, tmp_path, expect_tools=[4, 5, 2])
 
 
 def test_thread_block_first(tmp_path):
@@ -302,6 +301,6 @@ def test_tool_change_follows_the_loaded_tool_not_the_block_number(tmp_path):
 
 
 def test_grooving_panel_tool_is_the_one_loaded(tmp_path):
-    """A2b: the grooving panel says T3; the block's stale number (4) must not win."""
-    code = generate([_profile(1, OD_SEGS), _groove(2, tool=3, block_tool=4, start_dia=0.9)])
-    _check_all(code, tmp_path, expect_tools=[4, 3])
+    """A2b: the grooving panel says T5; the block's stale number (4) must not win."""
+    code = generate([_profile(1, OD_SEGS), _groove(2, tool=5, block_tool=4, start_dia=0.9)])
+    _check_all(code, tmp_path, expect_tools=[4, 5])

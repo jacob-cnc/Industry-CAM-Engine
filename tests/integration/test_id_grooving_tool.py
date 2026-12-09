@@ -21,7 +21,7 @@ import tests.integration.test_multiblock_program as mb
 from tools.tool_card_data import (TYPE_ORIENTATIONS, ToolCardData, tool_card_to_tool_def)
 from tools.tool_table_io import deserialize_tool, load_tool_table, serialize_tool
 
-GROOVE_T = 5
+GROOVE_T = 7          # the fixture table already has T5 / T6 grooving tools
 BLADE = 0.04          # tool-table blade width; the groove panel says .050 (must not be used)
 
 
@@ -125,7 +125,7 @@ def test_groove_edges_land_on_the_block_z_for_every_offered_q(
         monkeypatch, tmp_path, tool_type, q, program, header, toward_part, z_start, z_end):
     """The corner the Q names lands on its groove edge; the blade covers
     exactly Z start..Z end with the TOOL TABLE's blade width; rs274 runs it to M2."""
-    from models.tool import groove_corner
+    from models.tool import groove_point, groove_touch_off
     card = _groove_card(tool_type, q)
     assert serialize_tool(deserialize_tool(serialize_tool(card))) == serialize_tool(card)
     _with_groove_tool(monkeypatch, tmp_path, card)
@@ -133,11 +133,14 @@ def test_groove_edges_land_on_the_block_z_for_every_offered_q(
     plunges = _plunges(code, header)
     assert plunges and all(toward_part(x) for x, _z in plunges)
     _assert_groove_covered(card, sorted({z for _x, z in plunges}), z_start, z_end)
-    # the operator is told which corner to touch off and which blade width was used
-    assert f"Programmed point: T{GROOVE_T} Q{q} {groove_corner(q)} corner" in code
-    assert any(f"Q{q} - the program drives the blade's {groove_corner(q)} corner" in n
+    # the operator is told which point to touch off and which blade width was used
+    assert (f"Programmed point: T{GROOVE_T} Q{q} {groove_point(q)} of the blade - "
+            f"{groove_touch_off(q)}") in code
+    assert any(f"Q{q} - the program drives the blade's {groove_point(q)}" in n
                and f"{BLADE:.4f} from the tool table" in n for n in notes), notes
-    assert any("groove panel's blade width 0.0500 is not used" in n for n in notes), notes
+    # the old file's own .050 blade width is ignored, and said so once
+    assert sum("blade width 0.0500 saved with this groove is ignored" in n
+               for n in notes) == 1, notes
     run_dir = tmp_path / "rs274"
     run_dir.mkdir()
     mb._check_all(code, run_dir, expect_tools=[1 if header.endswith("(ID") else 4, GROOVE_T],
@@ -197,3 +200,41 @@ def test_od_grooving_tool_on_an_id_groove_is_still_refused(monkeypatch, tmp_path
     msg = _generate_expecting_refusal(monkeypatch, _id_program(-0.30, -0.34),
                                       (GroovingPlanner, "corner_plunge_positions"))
     assert f"T{GROOVE_T} (grooving) is an OD tool" in msg and f"Q{q}" in msg
+
+
+@pytest.mark.parametrize("tool_type,q,internal", [("Grooving/Parting", 2, False),
+                                                  ("Grooving/Parting", 6, False),
+                                                  ("Grooving Internal", 3, True),
+                                                  ("Grooving Internal", 8, True)])
+@pytest.mark.parametrize("width", [0.010, BLADE - 0.001])
+def test_groove_narrower_than_the_blade_is_refused(monkeypatch, tmp_path, tool_type, q,
+                                                   internal, width):
+    """PR #28 review: a groove narrower than the blade would be cut past both
+    edges. Refused before planning with both widths and what to change."""
+    from planners.grooving_planner import GroovingPlanner
+    from tests.unit.test_id_block_tool_side import _generate_expecting_refusal
+    _with_groove_tool(monkeypatch, tmp_path, _groove_card(tool_type, q))
+    blocks = (_id_program if internal else _od_program)(-0.30, -0.30 - width)
+    msg = _generate_expecting_refusal(
+        monkeypatch, blocks, (GroovingPlanner, "corner_plunge_positions"),
+        stage_suffix="_id" if internal else "_od")
+    assert f"is {width:.4f} wide" in msg and f"narrower than T{GROOVE_T}'s {BLADE:.4f} blade" in msg
+    assert f"Widen the groove to at least {BLADE:.4f}" in msg and "narrower" in msg
+
+
+@pytest.mark.parametrize("tool,internal,kind", [(4, False, "turning"), (3, False, "turning"),
+                                                (2, False, "threading"), (1, True, "boring")])
+def test_non_grooving_tool_on_a_groove_block_is_refused(monkeypatch, tool, internal, kind):
+    """PR #28 review: a non-grooving tool says neither which point of a blade
+    it drives nor how wide the blade is, so a groove block refuses it."""
+    from planners.grooving_planner import GroovingPlanner
+    from tests.unit.test_id_block_tool_side import _generate_expecting_refusal
+    blocks = (_id_program if internal else _od_program)(-0.30, -0.38)
+    blocks[1]["tool_number"] = blocks[1]["params"]["tool_number"] = tool
+    msg = _generate_expecting_refusal(
+        monkeypatch, blocks, (GroovingPlanner, "corner_plunge_positions"),
+        stage_suffix="_id" if internal else "_od")
+    groover = "Grooving Internal" if internal else "Grooving/Parting"
+    assert f"T{tool} is a {kind} tool (its Tools-tab type), not a grooving tool" in msg
+    assert f"needs a {groover} tool with a measured blade width" in msg
+    assert f"Choose a {groover} tool" in msg
