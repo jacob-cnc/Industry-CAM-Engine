@@ -19,6 +19,7 @@ EXPECTED = {
     "Threading External": [6],
     "Threading Internal": [8],
     "Grooving/Parting": [2, 1, 6],
+    "Grooving Internal": [4, 3, 8],
     "Knurling": [9],
 }
 
@@ -31,6 +32,37 @@ def test_type_orientations(tool_type, expected):
 def test_od_types_never_offer_inside_corners_or_plus_x():
     for t in ("Turning RH", "Turning LH", "Threading External", "Grooving/Parting"):
         assert not set(TYPE_ORIENTATIONS[t]) & {3, 4, 8}, t
+
+
+def test_inside_types_offer_only_inside_orientations():
+    """Every Q an inside type offers passes the F5 ID-block check."""
+    from models.tool import ID_ORIENTATIONS
+    for t in ("Boring Bar", "Threading Internal", "Grooving Internal"):
+        assert set(TYPE_ORIENTATIONS[t]) <= ID_ORIENTATIONS, t
+
+
+@pytest.mark.parametrize("tool_type,blade_shown", [
+    ("Grooving/Parting", True), ("Grooving Internal", True), ("Turning RH", False)])
+def test_grooving_types_show_blade_width_and_their_q_list(tool_type, blade_shown):
+    from gui.components.tool_geometry_row import ToolGeometryRow
+    q = TYPE_ORIENTATIONS[tool_type][0]
+    insert = "Grooving" if "Groov" in tool_type else "CNMG"
+    card = _card(tool_type=tool_type, insert_code=insert, orientation=q, blade_width=0.05)
+    row = ToolGeometryRow(card)
+    row.set_data(card)
+    assert row._blade_width_container.isVisibleTo(row) == blade_shown
+    offered = [row._orient_combo.itemText(i) for i in range(row._orient_combo.count())]
+    assert offered == [f"Q{o}" for o in TYPE_ORIENTATIONS[tool_type]]
+    assert row.get_data().orientation == q and row.get_data().tool_type == tool_type
+
+
+@pytest.mark.parametrize("q,card_type", [(2, "Grooving/Parting"), (1, "Grooving/Parting"),
+                                         (6, "Grooving/Parting"), (4, "Grooving Internal"),
+                                         (3, "Grooving Internal"), (8, "Grooving Internal")])
+def test_grooving_tool_def_maps_back_to_its_side(q, card_type):
+    from tools.tool_card_data import tool_card_to_tool_def, tool_def_to_tool_card
+    card = _card(tool_type=card_type, insert_code="Grooving", orientation=q)
+    assert tool_def_to_tool_card(tool_card_to_tool_def(card)).tool_type == card_type
 
 
 def _card(**kw):

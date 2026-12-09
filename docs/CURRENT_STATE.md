@@ -91,7 +91,8 @@ checks pending, listed in the plan.
 - Arc-dip gouge, ID without pilot, handless / angle-less profile tools refused.
 - An OD-orientation tool (Q1/Q2/Q6) on an ID profile, ID groove or ID thread is
   refused at the block before planning (F5, `validate_id_block_tool`;
-  software-verified only).
+  software-verified only). Tools-tab type "Grooving Internal" (Q4 default,
+  Q3, Q8) defines an ID grooving tool; "Grooving/Parting" stays OD (Q2, Q1, Q6).
 - Runtime: non-blocking MDI (long moves no longer aborted - sim), red-button
   watcher thread, failures and LinuxCNC errors shown, Tuning tab reads HAL pins
   in-process (no halcmd storm), watchdog in the E-stop latch, override knobs live

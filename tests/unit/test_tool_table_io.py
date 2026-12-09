@@ -138,6 +138,7 @@ class TestSerializeTool:
             ("Threading External", "threading_external"),
             ("Threading Internal", "threading_internal"),
             ("Grooving/Parting", "grooving_parting"),
+            ("Grooving Internal", "grooving_internal"),
             ("Knurling", "knurling"),
             ("Custom", "custom"),
         ]
@@ -289,6 +290,18 @@ class TestRoundTrip:
 # ---------------------------------------------------------------------------
 # File I/O tests
 # ---------------------------------------------------------------------------
+
+def test_existing_table_lines_round_trip_byte_identical():
+    """Adding the Grooving Internal type (F5) changes no existing row: every
+    line of the frozen fixture table loads and saves back byte for byte.
+    (The live tool.tbl is not used: LinuxCNC's G10 L1 rewrite pads it.)"""
+    from tests.fixture_paths import TEST_TOOL_TABLE
+    with open(TEST_TOOL_TABLE, encoding="utf-8") as f:
+        rows = [line.rstrip("\n") for line in f if line.strip() and not line.startswith(";")]
+    assert rows
+    for line in rows:
+        assert serialize_tool(deserialize_tool(line)) == line
+
 
 class TestFileIO:
     def test_save_and_load(self, sample_tool, boring_tool, tmp_tbl_path):
