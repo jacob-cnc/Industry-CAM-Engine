@@ -381,26 +381,12 @@ NO_FORCE_HOMING = 1    # Set to 0 when you want to require homing
 
 ---
 
-## Updating the Package
+## Updating the Machine
 
-If you make changes to the source code on Windows and need to re-export:
-
-1. On your Windows development machine, open a terminal in the project folder
-2. Run:
-```
-python "Ship to LinuxPC\package_for_linux.py"
-```
-3. Copy the updated `Ship to LinuxPC/` contents to USB or SCP to the machine
-4. On the Linux machine, replace the old files:
-```bash
-rm -rf /home/jacob/linuxcnc/configs/industry-cam/gui
-rm -rf /home/jacob/linuxcnc/configs/industry-cam/hal
-rm -rf /home/jacob/linuxcnc/configs/industry-cam/models
-# ... etc for each module directory
-# Then copy new files in
-```
-
-Or just delete the whole folder and re-copy (your `industry-cam.var` will be regenerated, but you'll lose any G54 offsets you've set — back it up first if needed).
+Deployment is Git-based: the lathe checkout pulls a reviewed branch from
+GitHub. See `docs/DEPLOYMENT.md`. The old USB packager
+(`package_for_linux.py`) was retired on 2026-12-08: in the flattened layout it
+deleted the repository root it was run from.
 
 ---
 

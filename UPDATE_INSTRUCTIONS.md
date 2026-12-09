@@ -1,5 +1,8 @@
 # Updating Industry CAM Engine on the Linux Machine
 
+> **OBSOLETE (2026-12-08):** this USB procedure predates Git deployment and
+> the packager it relies on has been removed. Use `docs/DEPLOYMENT.md`.
+
 These instructions are for when you have a new revision on the USB drive
 and want to update the Linux machine. This is NOT the first-time install —
 see README.md for that.
@@ -132,19 +135,6 @@ Keep old USB copies around until you confirm the new version works.
 
 ## On the Windows Development Machine
 
-To prepare a new revision for the USB drive:
-
-1. Make your changes in the project
-2. Run the packager:
-```
-python "Ship to LinuxPC\package_for_linux.py"
-```
-3. Copy `Ship to LinuxPC\` contents to the USB drive's `industry-cam` folder
-4. Or if the D drive IS the USB: it's already there after the packager runs
-
-The packager automatically:
-- Cleans the output folder
-- Copies all source modules (gui, models, planners, etc.)
-- Copies LinuxCNC config files (INI, HAL, var, launch scripts)
-- Removes test-only dependencies from requirements.txt
-- Prints a summary of what was packaged
+The USB packager (`package_for_linux.py`) was retired on 2026-12-08 - in the
+flattened layout it deleted the repository root it was run from. Push to
+GitHub and deploy with Git (`docs/DEPLOYMENT.md`).

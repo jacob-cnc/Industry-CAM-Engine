@@ -3,15 +3,12 @@
 This document defines the intended deployment discipline. It does not replace a
 careful review of the exact change being deployed.
 
-## Current Warning
+## Packager retired
 
-Do not run `package_for_linux.py` from the current flattened repository layout.
-The script still assumes it lives inside a dedicated output directory and may
-attempt to clean the repository root. Repairing and testing the packager is a
-separate work item.
-
-Until deployment tooling is repaired, use a reviewed Git-based deployment or a
-manually prepared package with an explicit file manifest.
+`package_for_linux.py` and its Kiro "Update Linux Package" hook were removed on
+2026-12-08 (R-003): in the flattened layout the script deleted the repository
+root it was run from. Deploy with a reviewed Git checkout. A manually prepared
+package needs an explicit file manifest.
 
 ## Pre-Deployment Requirements
 

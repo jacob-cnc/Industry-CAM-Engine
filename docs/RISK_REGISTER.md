@@ -7,7 +7,7 @@ closed. Evidence and mitigation status should link to commits or session notes.
 |---|---|---|---|---|
 | R-001 | Rapids can pass through remaining uncut material because validation checks finished-part and finish-allowance zones, not sequential remaining stock | High | Open | Design and implement remaining-material validator before trusting complex transitions |
 | R-002 | Hardware E-stop input is connected but not included in the active HAL estop net | Critical | Open | Commission the hardware chain with a controlled procedure before normal cutting |
-| R-003 | `package_for_linux.py` can clean the flattened repository root | High | Open | Do not run; redesign packager with dedicated output, dry run, manifest, and rollback |
+| R-003 | `package_for_linux.py` could clean the flattened repository root | High | Closed 2026-12-08 | Script and its Kiro auto-run hook removed (branch claude/debug-campaign); deployment is Git-based (`docs/DEPLOYMENT.md`) |
 | R-004 | Threading has not been validated on the physical machine | High | Open | Perform conservative spindle-synchronized test and record results |
 | R-005 | Home/limit switches are not commissioned and `NO_FORCE_HOMING=1` is active | High | Accepted temporarily | Maintain conservative manual operation; wire and commission switches |
 | R-006 | Z `MIN_FERROR` and `FERROR` are intentionally loose because backlash is unmeasured | Medium | Open | Measure backlash with indicator and tighten limits |
