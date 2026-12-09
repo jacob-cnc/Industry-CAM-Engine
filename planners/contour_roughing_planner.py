@@ -42,10 +42,11 @@ class ContourRoughingPlanner:
         off = nose_centre_offset(tool) if R > 0 else (0.0, 0.0)
         for idx in range(100):
             ocp_face = self._do_offset(face, offset + R)
-            if ocp_face is not None and R > 0:
-                ocp_face = translate_face(ocp_face, -off[0], -off[1])
             if ocp_face is None:
-                break
+                raise RuntimeError(
+                    f"Contour roughing pass {idx + 1}: the kernel offset produced no face")
+            if R > 0:
+                ocp_face = translate_face(ocp_face, -off[0], -off[1])
             edges = self._clip_and_extract(ocp_face, fin_r, stock_r, z_begin, stock.z_end)
             if not edges:
                 break
@@ -84,34 +85,30 @@ class ContourRoughingPlanner:
         
         Retract goes to stock OD + 0.005" clearance (safe from arc bulge).
         """
-        try:
-            all_face_edges = []
-            for wire in clip_to_box(ocp_face, x_min_r, x_max_r, z_top, z_bot):
-                edges = self._wire_to_edges(wire, x_min_r * 2, x_max_r * 2, z_top, z_bot)
-                if edges:
-                    all_face_edges.append(edges)
-        except Exception:
-            return []
+        # Kernel failures raise (campaign D1): an exception here used to read
+        # as "nothing left", ending roughing early with the stock still on.
+        all_face_edges = []
+        for wire in clip_to_box(ocp_face, x_min_r, x_max_r, z_top, z_bot):
+            edges = self._wire_to_edges(wire, x_min_r * 2, x_max_r * 2, z_top, z_bot)
+            if edges:
+                all_face_edges.append(edges)
 
         if not all_face_edges:
             return []
         if len(all_face_edges) == 1:
             return all_face_edges[0]
 
-        # Multiple faces (shouldn't happen with current geometry, but handle gracefully)
-        # Sort by highest Z, concatenate
-        all_face_edges.sort(key=lambda edges: -max(max(e[0][1], e[1][1]) for e in edges))
-        combined = []
-        for face_edges in all_face_edges:
-            combined.extend(face_edges)
-        return combined
+        # Several separate pieces: they used to be concatenated with no link
+        # moves, i.e. an implicit straight feed across the gap through the
+        # stock. Refuse instead (campaign D1/D2, 2026-12-08).
+        raise RuntimeError(
+            f"An offset-contour roughing pass splits into {len(all_face_edges)} separate "
+            "pieces (the profile pokes out past the stock and back). That pass can't be "
+            "linked safely - use Staircase roughing for this profile.")
 
     def _wire_to_edges(self, wire, xmin_d, xmax_d, z_top, z_bot):
         """Extract edges from wire, filter clip boundaries, order top-to-bottom."""
-        try:
-            raw = wire_edges(wire)
-        except Exception:
-            return []
+        raw = wire_edges(wire)          # raises on an unsupported edge (campaign D1)
         tol = 1e-4
         keep = []
         for e in raw:
@@ -141,6 +138,8 @@ class ContourRoughingPlanner:
             return []
         return self._order(keep)
 
+    CHAIN_TOL = 1e-4   # in (diameter / Z): kernel edges share their vertices
+
     def _order(self, edges):
         """Order edges from highest Z to lowest Z, chaining by endpoint matching."""
         remaining = list(edges)
@@ -149,21 +148,26 @@ class ContourRoughingPlanner:
         if f[0][1] < f[1][1]:
             remaining[0] = (f[1], f[0], f[2], f[3], f[4])
         ordered = [remaining.pop(0)]
+        # Chain by the CLOSEST free end within CHAIN_TOL (campaign D2,
+        # 2026-12-08). The old first-match-within-.001 let an edge whose end is
+        # .0008 away win over the one that really connects: a tiny kernel edge
+        # was stepped over (or put in backwards), then left over and dropped.
         while remaining:
             ce = ordered[-1][1]
-            found = False
+            best, best_d, flip = None, None, False
             for i, e in enumerate(remaining):
-                if abs(e[0][0] - ce[0]) < 0.001 and abs(e[0][1] - ce[1]) < 0.001:
-                    ordered.append(remaining.pop(i))
-                    found = True
-                    break
-                if abs(e[1][0] - ce[0]) < 0.001 and abs(e[1][1] - ce[1]) < 0.001:
-                    ordered.append((e[1], e[0], e[2], e[3], e[4]))
-                    remaining.pop(i)
-                    found = True
-                    break
-            if not found:
-                break
+                for end, fl in ((e[0], False), (e[1], True)):
+                    d = max(abs(end[0] - ce[0]), abs(end[1] - ce[1]))
+                    if best_d is None or d < best_d:
+                        best, best_d, flip = i, d, fl
+            if best_d is None or best_d > self.CHAIN_TOL:
+                # used to stop here and drop the rest of the pass
+                raise RuntimeError(
+                    f"A contour roughing pass has a gap at X{ce[0]:.4f} Z{ce[1]:.4f}: "
+                    f"{len(remaining)} edge(s) don't connect to the rest. Refusing to cut "
+                    "a truncated pass.")
+            e = remaining.pop(best)
+            ordered.append((e[1], e[0], e[2], e[3], e[4]) if flip else e)
         return ordered
 
     def _to_moves(self, edges, params):

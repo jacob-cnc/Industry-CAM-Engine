@@ -45,8 +45,10 @@ def translate_face(ocp_face, dr: float, dz: float):
 
 def clip_to_box(ocp_face, x_min_r: float, x_max_r: float, z_top: float, z_bot: float) -> list:
     """Outer wires of every face of (ocp_face ∩ rectangle), in the kernel's
-    face order. Empty list if the rectangle can't be built, the boolean isn't
-    done, or nothing is left. Raises on kernel exceptions."""
+    face order. Empty list only if nothing is left (a legitimate answer: the
+    face lies outside the box). A rectangle that can't be built or a boolean
+    that doesn't complete RAISES (campaign D1, 2026-12-08: both used to return
+    [] - read by the contour roughing loop as "roughing finished")."""
     with BuildSketch() as clip_sketch:
         with BuildLine():
             Line((x_min_r, z_top), (x_max_r, z_top))
@@ -56,11 +58,13 @@ def clip_to_box(ocp_face, x_min_r: float, x_max_r: float, z_top: float, z_bot: f
         make_face()
     clip_faces = clip_sketch.sketch.faces()
     if not clip_faces:
-        return []
+        raise RuntimeError(
+            f"Clip box X{2 * x_min_r:.4f}-X{2 * x_max_r:.4f} Z{z_top:.4f}..Z{z_bot:.4f} "
+            "could not be built")
     common_op = BRepAlgoAPI_Common(ocp_face, clip_faces[0].wrapped)
     common_op.Build()
     if not common_op.IsDone():
-        return []
+        raise RuntimeError("The kernel could not clip a roughing pass to the stock box")
     wires = []
     explorer = TopExp_Explorer(common_op.Shape(), TopAbs_FACE)
     while explorer.More():
