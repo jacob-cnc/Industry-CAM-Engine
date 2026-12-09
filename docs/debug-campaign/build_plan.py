@@ -1,0 +1,261 @@
+#!/usr/bin/env python3
+"""Build DEBUG_PLAN.pdf - the living plan for the 2026-12-08 debug campaign.
+
+Edit the data below (status / note / log), then run:
+    /usr/bin/python3 docs/debug-campaign/build_plan.py
+It writes plan.html and DEBUG_PLAN.pdf next to this file (headless Chrome).
+
+Status values:
+    open     not started
+    active   being worked on now
+    review   implemented on a branch, awaiting suite / owner / machine check
+    done     verified and merged (drawn crossed out)
+    revised  scope changed by an owner decision (note says how)
+    dropped  no longer needed (drawn crossed out, note says why)
+"""
+
+import html
+import os
+import subprocess
+import datetime
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+
+TITLE = "Industry-CAM Debug Campaign - Plan & Progress"
+STARTED = "2026-12-08"
+REVISION = 2  # bump on every rebuild that changes content
+
+BASELINE = [
+    ("Milestone (roll back here)",
+     "tag lathe-milestone-2026-12-08 = code cca4831 + live tool.tbl + xvernier programs; "
+     "lathe-milestone-2026-12-08-main = main ff97050; tarball "
+     "~/linuxcnc/configs/backups/2026-12-08-milestone-industry-cam.tar.gz"),
+    ("Test suite", "1544 passed / 2 failed (known: T4 VNMG R.032 vs R.025/R.03 arcs)"),
+    ("Architecture check", "15 errors (= recorded baseline)"),
+    ("GitHub sync", "local == GitHub; claude/zero-finish-allowance pushed 2026-12-08"),
+]
+
+RULES = [
+    "Reproduce first: every fix starts as a failing test or a saved probe.",
+    "One claude/* branch per phase; claim paths on agent-sync before editing.",
+    "Done = suite green with LinuxCNC down + architecture check not worse + rs274 runs the generated programs.",
+    "Machine checks only with the owner present; one-shot halcmd reads, never pollers; low speed.",
+    "Anything outside this list goes to the Parking Lot, not into the current branch.",
+]
+
+# (id, priority, title, detail, status, note)
+ITEMS = [
+    # ---------------- Phase 0 ----------------
+    ("PHASE", "0", "Hazards + stable baseline", "", "", ""),
+    ("M0", "P0", "Mark pre-campaign state as a major milestone",
+     "Annotated tags + config tarball before any change.", "done",
+     "lathe-milestone-2026-12-08 pushed 2026-12-08"),
+    ("A6a", "P0", "package_for_linux.py can rmtree the repo root",
+     "R-003 still true. Guard or retire the script.", "open", ""),
+    ("A6b", "P0", "Commissioning INI = Z runaway",
+     "industry-cam-commissioning.ini uses the live HAL with +27093 / +5080 Z signs. Quarantine.", "open", ""),
+    ("A6c", "P0", "Tuning tab writes stale defaults",
+     "Never loads the INI at construction (step 8000, P 1000). Load on open; refuse save without it.", "open", ""),
+    ("E1", "P3", "Tests pinned to the live tool.tbl",
+     "Use a fixture table so results don't depend on the machine's table (fixes the 2 known failures).", "open", ""),
+
+    # ---------------- Phase 1 ----------------
+    ("PHASE", "1", "Multi-block program assembly", "", "", ""),
+    ("A1a", "P0", "2nd profile block's % ends the program",
+     "LinuxCNC stops at the embedded %; preview still draws the rest. Confirmed with rs274.", "open", ""),
+    ("A1b", "P0", "End retract computed from block 1's position",
+     "Runs after the inserted blocks -> diagonal rapid out through the bore.", "open", ""),
+    ("A1c", "P0", "Groove/thread/tool-change rapids ignore stock",
+     "write_tool_change has no stock boundary (park X3 Z3 direct); groove stock size invented.", "open", ""),
+    ("A1d", "P1", "Duplicate N numbers across blocks",
+     "Run-From N can land in the wrong block.", "open", ""),
+    ("A1e", "P2", "Thread/groove-first program has no preamble/M2",
+     "Fails safe (rs274 rejects) but unusable.", "open", ""),
+    ("A2a", "P0", "Profile block tool number never synced",
+     "Thread on T1 after finish on T4 gets no tool change.", "open", ""),
+    ("A2b", "P0", "Grooving/parting panel Tool field ignored", "", "open", ""),
+    ("E2", "P1", "No test for multi-block assembly",
+     "Write first: 2 profiles + groove + thread through rs274, assert PROGRAM_END + every block present.",
+     "open", ""),
+
+    # ---------------- Phase 2 ----------------
+    ("PHASE", "2", "Safety net: fail closed, check what is emitted", "", "", ""),
+    ("A4a", "P0", "Validator skips path at pass-type change",
+     "Most roughing cuts / retracts are only end-point checked (post_planning_validator 63-71).", "open", ""),
+    ("A4b", "P0", "Validated moves != emitted G-code",
+     "Validate the writer output parsed back, incl. the combined program.", "open", ""),
+    ("A4c", "P0", "rs274 gouge/rapid gate fails open",
+     "Any exception becomes a note; later blocks skipped.", "open", ""),
+    ("A4d", "P1", "Thread/groove sections + unknown tools never checked", "", "open", ""),
+    ("A4e", "P1", "Finish checked vs part.buffer(-.001); small-allowance check skipped",
+     "Allows .002 dia gouge; allowance <= .002 not checked.", "open", ""),
+    ("A4f", "P2", "Silent fallbacks: nose_clearance, zone booleans, finish-arc radius check", "", "open", ""),
+
+    # ---------------- Phase 3 ----------------
+    ("PHASE", "3", "Engine geometry", "", "", ""),
+    ("A3", "P0", "Arc dipping below end vertex -> roughing gouge, SUCCESS",
+     "Close the part at the deepest Z; assert single-face zones. Probe p7.py reproduces.", "open", ""),
+    ("A5a", "P0", "ID with no pilot hole bores from solid", "Block the input.", "open", ""),
+    ("A5b", "P0", "X start > first diameter leaves an uncut lip", "Block or face it.", "open", ""),
+    ("D1", "P2", "Offset-contour roughing drops outer passes on kernel failure", "", "open", ""),
+    ("D2", "P2", "Contour pass silently truncated on chain gap", "", "open", ""),
+    ("D3", "P2", "Face planner x_level = z_level (fake validated face moves)", "", "open", ""),
+    ("D4", "P2", "Single diagonal contour exit blocks ball/convex parts", "", "open", ""),
+    ("D5", "P2", "Multi-face zones checked on first face only", "", "open", ""),
+    ("D6", "P2", "Stock-size check uses segment end points only", "", "open", ""),
+    ("D7", "P2", "Concave arc < nose radius raises instead of BLOCKED", "", "open", ""),
+    ("D8", "P2", "Tool reach check off for I/J 0/0 tools", "", "open", ""),
+    ("D9", "P2", "Custom/grooving card types get no nose comp on contours", "", "open", ""),
+    ("D10", "P3", "Centre overshoot X can exceed X soft limit with big TNR", "", "open", ""),
+    ("D11", "P2", "Parser ignores %, G76/G33, G91, G8", "Preview misdraws threading.", "open", ""),
+
+    # ---------------- Phase 4 ----------------
+    ("PHASE", "4", "Runtime / operator interaction (sim, then machine with owner)", "", "", ""),
+    ("B1", "P1", "Z arrow keys send axis 1 (Y)", "", "dropped",
+     "Arrow-key jog removed (owner 2026-12-08) - branch claude/remove-arrow-jog dd28c25"),
+    ("B2", "P1", "Arrow jog has no stop on focus loss / dialog", "", "dropped",
+     "Arrow-key jog removed - dd28c25"),
+    ("B3", "P1", "Arrow keys hijacked by focused touch-off widgets", "", "dropped",
+     "Arrow-key jog removed - dd28c25"),
+    ("B4", "P1", "Compound activation forces velocity mode", "", "review",
+     "REVISED: owner accepts velocity mode. Explicit COMPOUND_JOG_MODE_INDEX = 4 (Medium) "
+     "in hal/constants.py; activation always selects it; velocity pick no longer exits compound. "
+     "dd28c25 - awaiting full suite + machine check"),
+    ("B5", "P1", "Long MDI (>~6 s) aborted; GUI frozen meanwhile", "", "open", ""),
+    ("B6", "P1", "GUI-thread blocking undermines red pause; resume halui-only", "", "open", ""),
+    ("B7", "P1", "Tools tab Set X/Z ignores mm mode; raw MDI switch", "", "open", ""),
+    ("B8", "P1", "Touch-off / tool change / MDI failures not shown", "", "open", ""),
+    ("B9", "P1", "LinuxCNC errors drained by other polls, never displayed", "", "open", ""),
+    ("B10", "P1", "Mesa watchdog not in E-stop chain; verify E-stop cuts drive power", "", "open", ""),
+    ("B11", "P2", "Override knobs dead near program end", "", "open", ""),
+    ("B12", "P1", "Tuning/HAL Monitor halcmd subprocess storm", "Freeze risk.", "open", ""),
+    ("B13", "P2", "HAL component creation failure is silent", "", "open", ""),
+    ("B14", "P3", "AXIS_X MAX_VELOCITY 1.8 > JOINT_0 1.7", "", "open", ""),
+
+    # ---------------- Phase 5 ----------------
+    ("PHASE", "5", "File and state integrity", "", "", ""),
+    ("C1", "P1", "Program Save writes stale .ngc next to new JSON", "", "open", ""),
+    ("C2", "P1", "Edit Save overwrites previously opened file", "", "open", ""),
+    ("C3", "P1", "Run tab / Run-From use stale cached file text", "", "open", ""),
+    ("C4", "P2", "Run tab poll only while visible", "", "open", ""),
+    ("C5", "P2", "Run-From doesn't check machine on / busy", "", "open", ""),
+    ("C6", "P2", "Tool card commit on unchanged value -> table rewrite + G43", "", "open", ""),
+    ("C7", "P2", "Tools tab empty if controller table check fails", "", "open", ""),
+
+    # ---------------- Phase 6 ----------------
+    ("PHASE", "6", "Hygiene", "", "", ""),
+    ("E3", "P3", "Unbounded tool.tbl.bak.N (210); backups/ + reference/ tracked", "", "open", ""),
+    ("E4", "P3", "Stale scripts/_*.py", "", "open", ""),
+    ("E5", "P3", "hal/constants.py stale values still used", "", "open", ""),
+    ("E6", "P3", "Stale docs (R-002, CLAUDE.md gpio table, CURRENT_STATE)", "", "open", ""),
+    ("E7", "P3", "Misc: SUBROUTINE_PATH, atomic INI writes, encoder DPLL, G-code header version", "", "open", ""),
+]
+
+PARKING_LOT = [
+    "Drilling-cycle branches (feat/drilling-cycles-phase1/2/2b) on GitHub, unmerged.",
+    "claude/red-button-via-gui (cca4831) review-ready, unmerged; live checkout runs it.",
+    "PR #7/#8 superseded (close); PR #9 docs open.",
+]
+
+LOG = [
+    ("2026-12-08", "Audit complete; plan created. Milestone tags pushed."),
+    ("2026-12-08", "Owner: remove arrow-key jogging; velocity (Medium) OK for compound, make it explicit. "
+                   "Plan to be hosted on GitHub (branch docs/debug-campaign)."),
+    ("2026-12-08", "claude/remove-arrow-jog dd28c25: arrow jog + dead Speed row removed; "
+                   "COMPOUND_JOG_MODE_INDEX added. B1-B3 dropped, B4 revised -> review."),
+]
+
+# ---------------------------------------------------------------------------
+
+STATUS_STYLE = {
+    "open":    ("OPEN", "#555", "#eee"),
+    "active":  ("ACTIVE", "#fff", "#1f6feb"),
+    "review":  ("REVIEW", "#000", "#f2c94c"),
+    "done":    ("DONE", "#fff", "#2da44e"),
+    "revised": ("REVISED", "#fff", "#8250df"),
+    "dropped": ("DROPPED", "#fff", "#888"),
+}
+
+
+def e(s):
+    return html.escape(s)
+
+
+def build_html():
+    counts = {}
+    for it in ITEMS:
+        if it[0] != "PHASE":
+            counts[it[4]] = counts.get(it[4], 0) + 1
+    summary = " &middot; ".join(f"{STATUS_STYLE[k][0]} {v}" for k, v in counts.items())
+    rows = []
+    for iid, pri, title, detail, status, note in ITEMS:
+        if iid == "PHASE":
+            rows.append(f'<tr class="phase"><td colspan="4">Phase {e(pri)} &mdash; {e(title)}</td></tr>')
+            continue
+        label, fg, bg = STATUS_STYLE[status]
+        struck = status in ("done", "dropped")
+        cls = ' class="struck"' if struck else ""
+        box = "&#9745;" if struck else "&#9744;"
+        body = f"<b>{e(title)}</b>"
+        if detail:
+            body += f"<br><span class=d>{e(detail)}</span>"
+        if note:
+            body += f'<br><span class=n>&rarr; {e(note)}</span>'
+        rows.append(
+            f"<tr><td class=id>{box} {e(iid)}</td><td class=p>{e(pri)}</td>"
+            f"<td{cls}>{body}</td>"
+            f'<td><span class=badge style="color:{fg};background:{bg}">{label}</span></td></tr>')
+    base = "".join(f"<tr><td class=k>{e(k)}</td><td>{e(v)}</td></tr>" for k, v in BASELINE)
+    rules = "".join(f"<li>{e(r)}</li>" for r in RULES)
+    park = "".join(f"<li>{e(p)}</li>" for p in PARKING_LOT)
+    log = "".join(f"<tr><td class=k>{e(d)}</td><td>{e(t)}</td></tr>" for d, t in LOG)
+    built = datetime.datetime.now().strftime("%Y-%m-%d %H:%M")
+    return f"""<!doctype html><html><head><meta charset="utf-8"><title>{e(TITLE)}</title>
+<style>
+@page {{ size: Letter; margin: 14mm 12mm; }}
+body {{ font-family: Inter, "DejaVu Sans", sans-serif; font-size: 9.5pt; color: #1b1b1b; }}
+h1 {{ font-size: 16pt; margin: 0 0 2pt; }}
+h2 {{ font-size: 11.5pt; margin: 12pt 0 4pt; border-bottom: 1px solid #ccc; }}
+.meta {{ color: #666; font-size: 8.5pt; }}
+table {{ border-collapse: collapse; width: 100%; }}
+td {{ padding: 3pt 4pt; vertical-align: top; border-bottom: 1px solid #e6e6e6; }}
+tr {{ page-break-inside: avoid; }}
+tr.phase td {{ background: #f3f5f8; font-weight: 700; padding-top: 6pt; border-bottom: 1px solid #bbb; }}
+td.id {{ white-space: nowrap; font-family: "JetBrains Mono", monospace; width: 52pt; }}
+td.p {{ width: 18pt; font-weight: 600; }}
+td.k {{ white-space: nowrap; color: #555; width: 120pt; }}
+.d {{ color: #555; }}
+.n {{ color: #5a3fc0; }}
+.struck b, .struck .d {{ text-decoration: line-through; color: #999; }}
+.badge {{ font-size: 7.5pt; font-weight: 700; padding: 1pt 4pt; border-radius: 3pt; white-space: nowrap; }}
+ul {{ margin: 2pt 0 0 14pt; padding: 0; }}
+</style></head><body>
+<h1>{e(TITLE)}</h1>
+<div class=meta>Started {STARTED} &middot; revision {REVISION} &middot; built {built} &middot;
+source: docs/debug-campaign/build_plan.py (branch docs/debug-campaign)</div>
+<div class=meta>{summary}</div>
+<h2>Baseline</h2><table>{base}</table>
+<h2>Ground rules</h2><ul>{rules}</ul>
+<h2>Items</h2>
+<div class=meta>P0 silent wrong motion / gouge / crash &middot; P1 runtime &amp; operator &middot;
+P2 correctness &middot; P3 hygiene. Crossed out = done or dropped.</div>
+<table>{''.join(rows)}</table>
+<h2>Parking lot (not in scope unless the owner pulls it in)</h2><ul>{park}</ul>
+<h2>Progress log</h2><table>{log}</table>
+</body></html>"""
+
+
+def main():
+    html_path = os.path.join(HERE, "plan.html")
+    pdf_path = os.path.join(HERE, "DEBUG_PLAN.pdf")
+    with open(html_path, "w", encoding="utf-8") as f:
+        f.write(build_html())
+    subprocess.run(
+        ["google-chrome", "--headless=new", "--disable-gpu", "--no-pdf-header-footer",
+         f"--print-to-pdf={pdf_path}", "file://" + html_path],
+        check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=120)
+    print(pdf_path)
+
+
+if __name__ == "__main__":
+    main()
