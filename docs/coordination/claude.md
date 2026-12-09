@@ -1,5 +1,15 @@
 # Claude status
 
+## 2026-12-09 IN PROGRESS (lathe PC session): debug campaign Phase 4 - runtime / operator interaction
+- Branch claude/debug-campaign (owner: not main). Plan items B5-B14 (B1-B4 already settled).
+- Offline-first: fixes with mock-backend unit tests; sim/machine checks go on the owner's list
+  (owner not at the machine).
+- Claimed paths: hal/live_backend.py, hal/factory.py, hal/constants.py (B14 only if needed),
+  gui/manual/manual_tab.py, gui/tools_tab.py, gui/main_window.py, gui/run_tab.py,
+  gui/commissioning/pin_providers.py, gui/commissioning/hal_monitor*.py, gui/commissioning/tuning_tab.py,
+  industry-cam.hal, industry-cam.ini, related tests.
+- Codex: shout if you hold work in hal/ or the runtime GUI tabs (none expected).
+
 ## 2026-12-08 REVIEW-READY (lathe PC session): debug campaign Phase 3 - engine geometry (core); claims released
 - Branch claude/debug-campaign (owner: not main). Plan items A3, A5a, A5b, then D1-D10.
 - A3 first: profile closure at the profile's end Z instead of its deepest Z -> 2-face finished
