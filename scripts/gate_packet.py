@@ -137,6 +137,18 @@ def reviews_at(comments: list[dict], head_sha: str) -> tuple[list[str], list[str
     return current, [a for a in stale if a not in current]
 
 
+def review_links(comments: list[dict], head_sha: str) -> list[tuple[str, str]]:
+    """(agent, comment url) for each trusted Reviewed line at the head commit."""
+    out = []
+    for c in comments:
+        if (c.get("association") or "").upper() not in TRUSTED_ASSOCIATIONS:
+            continue
+        for agent, sha in REVIEWED.findall(c.get("body") or ""):
+            if head_sha.lower().startswith(sha.lower()):
+                out.append((agent.lower(), c.get("url") or ""))
+    return out
+
+
 def author_agent(branch: str) -> str:
     head = branch.split("/", 1)[0].lower()
     return head if head in ("kiro", "codex", "claude") else "owner"
@@ -188,13 +200,14 @@ def gather(gh: GitHub, numbers: list[int], bases=DEFAULT_BASES) -> list[dict]:
         p = gh.get(f"repos/{{repo}}/pulls/{n}")
         sha = p["head"]["sha"]
         files = [f["filename"] for f in gh.get(f"repos/{{repo}}/pulls/{n}/files?per_page=100")]
-        comments = [{"body": c.get("body") or "", "association": c.get("author_association")}
+        comments = [{"body": c.get("body") or "", "association": c.get("author_association"), "url": c.get("html_url")}
                     for c in gh.get(f"repos/{{repo}}/issues/{n}/comments?per_page=100")]
-        comments += [{"body": r.get("body") or "", "association": r.get("author_association")}
+        comments += [{"body": r.get("body") or "", "association": r.get("author_association"), "url": r.get("html_url")}
                      for r in gh.get(f"repos/{{repo}}/pulls/{n}/reviews?per_page=100")]
         runs = gh.get(f"repos/{{repo}}/commits/{sha}/check-runs?per_page=100").get("check_runs", [])
         ci = next((r["conclusion"] or r["status"] for r in runs if r["name"] == CI_CHECK), "not run")
         reviewed, stale = reviews_at(comments, sha)
+        links = review_links(comments, sha)
         labels = [lab["name"] for lab in p["labels"]]
         prs.append({
             "number": n, "title": p["title"], "url": p["html_url"], "draft": p["draft"],
@@ -203,7 +216,7 @@ def gather(gh: GitHub, numbers: list[int], bases=DEFAULT_BASES) -> list[dict]:
             "class": next((c for c in ("machine-control", "motion-affecting", "software-only")
                            if c in labels), "unclassified"),
             "machine_files": [f for f in files if MACHINE_FILES.match(f)],
-            "ci": ci, "reviewed": reviewed, "stale_reviews": stale,
+            "ci": ci, "reviewed": reviewed, "stale_reviews": stale, "review_links": links,
             "checklist": extract_checklist(p.get("body") or ""),
         })
     for pr in prs:
@@ -252,7 +265,7 @@ def build_branch(prs: list[dict], base: str, name: str, push: bool) -> tuple[str
 # --- Rendering ---------------------------------------------------------------------
 
 def render(prs: list[dict], base: str, branch: str | None, branch_sha: str | None,
-           notes: list[str], today: str) -> str:
+           notes: list[str], today: str, build_failed: bool = False) -> str:
     ready = [p for p in prs if not p["not_ready"]]
     out = [f"# Gate packet {today}", "",
            f"Integration branch: `{base}`. PRs: {len(prs)} considered, {len(ready)} ready.", ""]
@@ -261,12 +274,15 @@ def render(prs: list[dict], base: str, branch: str | None, branch_sha: str | Non
     for p in prs:
         status = "yes" if not p["not_ready"] else "no: " + "; ".join(p["not_ready"])
         out.append(f"| [#{p['number']}]({p['url']}) {p['title']} | {p['class']} | {p['author']} | "
-                   f"{', '.join(p['reviewed']) or '-'} | {p['ci']} | "
+                   f"{', '.join(f'[{a}]({u})' for a, u in p.get('review_links', [])) or ', '.join(p['reviewed']) or '-'} | {p['ci']} | "
                    f"{', '.join(f'`{f}`' for f in p['machine_files']) or '-'} | {status} |")
     flagged = [p for p in prs if p["machine_files"] and p["class"] != "machine-control"]
     for p in flagged:
         out.append(f"\n> PR #{p['number']} changes machine files but is labelled {p['class']}.")
-    out += ["", "## Rules at the machine", "", STANDING_RULES, ""]
+    out += ["", "> Review identity is self-declared: every agent posts through the owner's GitHub "
+            "account, so the tool can only check that a reviewer with write access signed the head "
+            "commit with a name other than the author's. Open each review link before deploying.",
+            "", "## Rules at the machine", "", STANDING_RULES, ""]
 
     out += ["## Deploy (owner), with LinuxCNC closed", "", "```bash",
             "cd ~/linuxcnc/configs/industry-cam",
@@ -275,7 +291,10 @@ def render(prs: list[dict], base: str, branch: str | None, branch_sha: str | Non
             "cp industry-cam.var ~/linuxcnc/configs/backups/industry-cam.var.pre-gate-" + today,
             "git status                # stop if anything is modified that you did not expect",
             "git fetch origin"]
-    if branch and branch_sha:
+    if build_failed:
+        out += ["# STOP: the combined gate branch was not built (see Notes below).",
+                "# Do not deploy any PR from this packet; fix the build and make a new packet."]
+    elif branch and branch_sha:
         out += [f"git switch {shlex.quote(branch)}      # pushed with --push; otherwise push it first",
                 f"git log --oneline -1    # expect {branch_sha[:7]}"]
     elif len(ready) == 1:
@@ -328,7 +347,8 @@ def main(argv=None) -> int:
         else:
             branch = f"gate/{today}"
             branch_sha, notes = build_branch(ready, a.base, branch, a.push)
-    text = render(prs, a.base, branch, branch_sha, notes, today)
+    text = render(prs, a.base, branch, branch_sha, notes, today,
+                  build_failed=bool(a.build_branch and not branch_sha))
     if a.out:
         with open(a.out, "w", encoding="utf-8") as f:
             f.write(text)

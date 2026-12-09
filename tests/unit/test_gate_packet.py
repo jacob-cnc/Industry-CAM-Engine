@@ -211,3 +211,24 @@ def test_a_conflict_builds_no_branch_at_all(repo):
     assert subprocess.run(["git", "rev-parse", "--verify", "-q", "gate/t"], cwd=work).returncode != 0
     assert _run(work, "rev-parse", "--abbrev-ref", "HEAD") == "base"
     assert _run(work, "status", "--porcelain") == ""
+
+
+def _rendered_pr(**kw):
+    return _pr(sha="b" * 40, title="t", url="u", stale_reviews=[], not_ready=[], **kw)
+
+
+def test_a_failed_gate_build_renders_no_deploy_command():
+    """re-review #12: a single ready PR must not fall back to `git switch <PR branch>`
+    when the requested combined build failed."""
+    text = gp.render([_rendered_pr()], "claude/debug-campaign", "gate/2026-12-09", None,
+                     ["PR #7 does not merge cleanly"], "2026-12-09", build_failed=True)
+    assert "git switch" not in text.split("**Rollback**")[0]
+    assert "STOP" in text
+
+
+def test_review_links_point_at_the_signing_comment():
+    links = gp.review_links([{"body": "Reviewed: kiro-review @ abc1234", "association": "OWNER",
+                              "url": "https://example/c/1"},
+                             {"body": "Reviewed: codex @ abc1234", "association": "NONE",
+                              "url": "https://example/c/2"}], "abc1234ff")
+    assert links == [("kiro-review", "https://example/c/1")]
