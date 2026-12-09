@@ -586,3 +586,65 @@ def test_owner_194_bore_generates_clean_through_the_program_tab(tmp_path):
     run, canon = mb.rs274(code, tmp_path)
     assert "PROGRAM_END" in canon, (run.stdout + run.stderr)[-400:]
     assert mb.tool_changes(canon) == [1]
+
+
+# --------------------------------------------------------------------------
+# Allowance 0 through the Program tab's own Generate (PR #32 review): the
+# finish panel's tool is not resolved, checked or required, a saved finish
+# tool is ignored and the allowance-0 Generate note says so.
+# --------------------------------------------------------------------------
+
+_RS274_MISSING = "The gouge / rapid check could not run"
+
+
+@pytest.mark.parametrize("finish_tool", [
+    98,   # stale: not in the tool table (used to fail: "Tool T98 (finishing) ... is not in the tool table")
+    1,    # exists but the wrong type for an OD block (T1 is a boring bar, Q3)
+])
+def test_zero_allowance_generate_ignores_a_saved_finish_tool(finish_tool, tmp_path):
+    import copy
+    from PyQt5.QtWidgets import QApplication
+    from tests.integration import test_multiblock_program as mb
+
+    app = QApplication.instance() or QApplication([])
+    block = mb._profile(1, mb.OD_SEGS, tool=4, finish_tool=finish_tool)
+    block["params"]["roughing"]["fin_allowance"] = 0.0
+    block["params"]["finishing"]["spring_pass"] = True     # also ignored at allowance 0
+
+    from gui.program_tab import ProgramTab, ProgramState
+    tab = ProgramTab()
+    try:
+        tab.set_tool_resolver(mb._resolver())
+        tab._load_program_data({"version": 2, "blocks": copy.deepcopy([block])})
+        tab.set_state(ProgramState.READY)
+        tab._on_generate_clicked()
+        code = getattr(tab, "_last_gcode_text", None) or ""
+        errors = list(getattr(tab, "_program_errors", []))
+        notes = list(getattr(tab, "_generate_notes", []))
+        status = tab._status_label.text()
+    finally:
+        from gui.components.sim_viewer import wait_for_material_workers
+        wait_for_material_workers()
+        tab.close()
+        tab.deleteLater()
+        app.processEvents()
+
+    # nothing about the finish tool stops Generate
+    assert f"T{finish_tool}" not in status, status
+    assert not any(f"T{finish_tool} (finishing)" in e for e in errors), errors
+    # one Generate note: the ignored finish settings and the ignored saved tool
+    zero_notes = [n for n in notes if "Finish allowance 0" in n]
+    assert len(zero_notes) == 1, notes
+    assert "spring pass, feed and speed are not used" in zero_notes[0]
+    assert f"(T{finish_tool}) is ignored; T4 cuts the final contour" in zero_notes[0]
+
+    if shutil.which("rs274") is None:
+        # without LinuxCNC the whole-program check fails closed; that is the only error
+        assert all(e.startswith(_RS274_MISSING) for e in errors), errors
+        return
+    assert code and errors == [], errors
+    assert _loaded_tools(code) == [4]
+    assert "; === CLEANUP PASS" not in code and code.count("; === FINISH PASS") == 1
+    run, canon = mb.rs274(code, tmp_path)
+    assert "PROGRAM_END" in canon, (run.stdout + run.stderr)[-400:]
+    assert mb.tool_changes(canon) == [4]
