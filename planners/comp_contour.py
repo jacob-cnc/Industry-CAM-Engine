@@ -96,7 +96,19 @@ def plan_comp_contour(moves, start: Point, tool, is_id: bool, z_clear_stock: flo
         # chamfer (up to .005 left proud; G-code section check 2026-11-11).
         near_radial = (abs(mv.z - pz) <= 0.002 and abs(mv.x - px) / 2.0 > 5.0 * abs(mv.z - pz)
                        and abs(mv.x - px) > 1e-9)
-        if is_id and near_radial and not radial:
+        # The same mouth lead on a nearly-closed bore is too steep for that
+        # 5:1 ratio and was left in as a cut: opening .193 to .194 leads
+        # .0005 out while dropping .001 in Z, so it read as axial. The nose
+        # cannot resolve a lead this short in any case - it is shorter than
+        # its own radius, so the nose sweeps the whole of it entering down the
+        # wall - while comp WILL abort on the corner at its end ("straight
+        # feed in concave corner cannot be reached", owner's .194 bore
+        # 2026-11-19). Below the nose radius, at or in front of the face, it
+        # is the same air lead and goes the same way.
+        lead_len = math.hypot((mv.x - px) / 2.0, mv.z - pz)
+        short_mouth_lead = (lead_len < r and abs(mv.x - px) > 1e-9
+                            and mv.z >= -1e-9 and pz >= -1e-9)
+        if is_id and (near_radial or short_mouth_lead) and not radial:
             radial = True
         # OD with the face already at Z0 (operator Z start <= allowance, no stock in front):
         # a lead moving INWARD from X start to the contour start runs over the

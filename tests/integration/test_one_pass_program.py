@@ -1,0 +1,246 @@
+"""A one-pass program is a valid input (owner 2026-11-19).
+
+The engine's normal program is rough -> cleanup -> finish, with the finish
+allowance as the band between roughing and the final surface. The operator may
+not want to rough and then finish - the owner's case was a bore opening .193 to
+.194, .001" on the diameter, one cut - so both ends of the allowance range have
+to produce exactly ONE surface-making pass:
+
+  allowance 0                 roughing's contour pass makes the surface, at the
+                              roughing feed. No finish pass.
+  allowance >= whole removal  the finish pass makes it alone, at the finish
+                              feed. No roughing, no cleanup.
+
+Before this, allowance 0 emitted the finished diameter twice over (three times
+on an OD: roughing, cleanup AND finish), an OD was BLOCKED_BY_ERROR by a gouge
+flagged on the approach to that duplicate, and an allowance covering the whole
+removal crashed with a RuntimeError out of the empty material-to-rough zone.
+"""
+
+import pytest
+
+from models.moves import MoveType, PassType
+from models.tool import ToolDef, ToolDirection, ToolOrientation, ToolType
+from models.validation import PipelineStatus, Severity
+from outputs.gcode_writer import GCodeWriter
+from pipeline.model_builder import build_from_fields
+from pipeline.pipeline import execute
+
+ID_TOOL = ToolDef(1, 0.008, 55.0, 0.10, ToolOrientation.ID_FRONT_RIGHT,
+                  ToolDirection.RIGHT, ToolType.BORING)
+OD_TOOL = ToolDef(1, 0.0156, 80.0, 0.5, ToolOrientation.OD_FRONT_RIGHT,
+                  ToolDirection.RIGHT, ToolType.TURNING)
+
+OK = (PipelineStatus.SUCCESS, PipelineStatus.SUCCESS_WITH_WARNINGS)
+
+
+def _plan(*, mode, x_profile, x_start, allow, depth=-0.400, doc=0.020,
+          stock_dia=None, strategy="staircase", passes=1, tool=None):
+    """Execute a straight OD turn / ID bore at one finish allowance.
+
+    On an OD the stock IS the starting diameter, so the removal is x_start ->
+    x_profile; leaving stock larger than x_start would put material outside the
+    cut and no allowance could ever cover the whole removal.
+    """
+    tool = tool or (ID_TOOL if mode == "id" else OD_TOOL)
+    if stock_dia is None:
+        stock_dia = x_start if mode == "od" else 1.5
+    profile, stock, roughing, finishing = build_from_fields(
+        segments=[{"type": "line", "x": x_profile, "z": 0.0},
+                  {"type": "line", "x": x_profile, "z": depth}],
+        stock_dia=stock_dia, x_start=x_start, z_start=0.05, z_end=depth,
+        mode=mode, pilot_hole_dia=(x_start if mode == "id" else 0.0),
+        doc_dia=doc, feed=0.006, strategy=strategy, fin_allowance=allow,
+        peck_enabled=False, peck_length=None, spindle_rpm=800,
+        finish_passes=passes, finish_doc_dia=0.002, finish_feed=0.003,
+        tool_def=tool)
+    return execute(profile, stock, tool, roughing, finishing), tool
+
+
+def _surface_passes(plan, x_profile):
+    """Every planned pass whose cut lies on the finished profile line."""
+    return [p for p in (list(plan.roughing_passes) + list(plan.cleanup_passes)
+                        + list(plan.finish_passes))
+            if any(abs(m.x - x_profile) < 1e-6 for m in p.moves)]
+
+
+# --------------------------------------------------------------------------
+# allowance 0 -> the contour pass makes the surface, and nothing repeats it
+# --------------------------------------------------------------------------
+
+@pytest.mark.parametrize("mode,x_profile,x_start", [
+    ("id", 0.600, 0.500),
+    ("od", 0.900, 1.000),
+])
+@pytest.mark.parametrize("strategy", ["staircase", "offset_contour"])
+def test_zero_allowance_cuts_the_profile_exactly_once(mode, x_profile, x_start, strategy):
+    result, _ = _plan(mode=mode, x_profile=x_profile, x_start=x_start,
+                      allow=0.0, strategy=strategy)
+    assert result.status in OK, [v.message for v in result.validations]
+    plan = result.plan_result
+
+    # Exactly one pass lands on the finished profile. An OD at DOC .020 used to
+    # put a roughing level there as well (1.000 - 5 x .020 = .900 exactly), so
+    # the finished diameter was cut twice before the finish pass cut it again.
+    on_profile = _surface_passes(plan, x_profile)
+    assert len(on_profile) == 1, (
+        f"{len(on_profile)} passes cut Ø{x_profile}: "
+        + str([(p.pass_type.value, p.x_level) for p in on_profile]))
+
+    # A zero allowance leaves a finish pass nothing to remove, so there is none.
+    assert plan.finish_passes == []
+    # The program must still cut something.
+    assert plan.tool_moves
+
+
+@pytest.mark.parametrize("strategy", ["staircase", "offset_contour"])
+def test_zero_allowance_still_reaches_final_size(strategy):
+    """Dropping the finish pass must not leave the bore undersize.
+
+    The contour pass is what lands on the part line - roughing stops a DOC
+    short of it on an ID and plans no passes at all under offset-contour - so
+    suppressing the cleanup here would have left this bore .020 small.
+    """
+    result, _ = _plan(mode="id", x_profile=0.600, x_start=0.500, allow=0.0,
+                      strategy=strategy)
+    plan = result.plan_result
+    deepest = max(m.x for p in (list(plan.roughing_passes) + list(plan.cleanup_passes))
+                  for m in p.moves)
+    assert deepest == pytest.approx(0.600, abs=1e-6)
+
+
+def test_zero_allowance_warns_which_feed_cuts_the_surface():
+    """The operator has to know the surface comes off at the ROUGHING feed."""
+    result, _ = _plan(mode="id", x_profile=0.600, x_start=0.500, allow=0.0)
+    notes = [v for v in result.validations
+             if v.severity == Severity.WARNING and "One-pass" in v.message]
+    assert len(notes) == 1
+    assert "roughing feed" in notes[0].message
+
+
+def test_zero_allowance_od_is_not_blocked_by_a_gouge():
+    """The duplicate roughing level's approach was flagged as a gouge."""
+    result, _ = _plan(mode="od", x_profile=0.900, x_start=1.000, allow=0.0)
+    gouges = [v.message for v in result.validations
+              if v.severity == Severity.ERROR and "GOUGE" in v.message]
+    assert gouges == []
+    assert result.status in OK
+
+
+# --------------------------------------------------------------------------
+# allowance == the whole removal -> the finish pass alone
+# --------------------------------------------------------------------------
+
+@pytest.mark.parametrize("mode,x_profile,x_start,allow", [
+    ("id", 0.600, 0.500, 0.100),   # exactly the removal
+    ("id", 0.600, 0.500, 0.250),   # more than the removal
+    ("od", 0.900, 1.000, 0.100),
+])
+def test_allowance_covering_the_removal_plans_finish_only(mode, x_profile, x_start, allow):
+    """Used to raise RuntimeError from the empty material-to-rough zone."""
+    result, _ = _plan(mode=mode, x_profile=x_profile, x_start=x_start, allow=allow)
+    assert result.status in OK, [v.message for v in result.validations]
+    plan = result.plan_result
+    assert plan.roughing_passes == []
+    assert plan.cleanup_passes == []
+    assert len(plan.finish_passes) == 1
+    assert [m.x for m in plan.finish_passes[0].moves] == pytest.approx(
+        [x_profile] * len(plan.finish_passes[0].moves))
+
+
+def test_finish_only_warns_that_nothing_is_roughed():
+    result, _ = _plan(mode="id", x_profile=0.600, x_start=0.500, allow=0.100)
+    notes = [v for v in result.validations
+             if v.severity == Severity.WARNING and "One-pass" in v.message]
+    assert len(notes) == 1
+    assert "nothing to rough" in notes[0].message
+    assert "finish feed" in notes[0].message
+
+
+# --------------------------------------------------------------------------
+# the owner's actual job: a .194 bore opened .001 on the diameter
+# --------------------------------------------------------------------------
+
+@pytest.mark.parametrize("allow,expect", [
+    (0.0, "cleanup"),      # one roughing-feed pass
+    (0.001, "finish"),     # one finish-feed pass
+])
+def test_owner_194_bore_one_pass(allow, expect):
+    """.193 pilot -> .194 bore, .001 on the diameter, one cut.
+
+    At a .008 nose this also used to abort in cutter-comp planning: the pass
+    led .0005 out and .001 down across the bore mouth, and comp needs .0019
+    before the corner at the wall. That lead is air and shorter than the nose
+    radius, so the pass now enters straight down the wall line.
+    """
+    result, tool = _plan(mode="id", x_profile=0.194, x_start=0.193,
+                         allow=allow, doc=0.020)
+    assert result.status in OK, [v.message for v in result.validations]
+    plan = result.plan_result
+
+    passes = {"cleanup": plan.cleanup_passes, "finish": plan.finish_passes}
+    assert len(passes[expect]) == 1
+    other = "finish" if expect == "cleanup" else "cleanup"
+    assert passes[other] == []
+    assert plan.roughing_passes == []
+
+    cut = passes[expect][0]
+    assert [m.x for m in cut.moves] == pytest.approx([0.194] * len(cut.moves))
+    assert min(m.z for m in cut.moves) == pytest.approx(-0.400)
+
+    # It has to post, and cut the bore once.
+    code = GCodeWriter().write(plan)
+    assert "X0.1940" in code
+    assert code.count("; === FINISH PASS") == (1 if expect == "finish" else 0)
+
+
+def test_owner_194_bore_feed_matches_the_surviving_pass():
+    """Roughing feed when the allowance is 0, finish feed when it is the removal."""
+    rough_only, _ = _plan(mode="id", x_profile=0.194, x_start=0.193, allow=0.0)
+    finish_only, _ = _plan(mode="id", x_profile=0.194, x_start=0.193, allow=0.001)
+
+    feeds = {}
+    for name, result in (("rough", rough_only), ("finish", finish_only)):
+        plan = result.plan_result
+        only = (list(plan.cleanup_passes) + list(plan.finish_passes))[0]
+        feeds[name] = {m.feed for m in only.moves if m.move_type == MoveType.FEED}
+
+    assert feeds["rough"] == {0.006}
+    assert feeds["finish"] == {0.003}
+
+
+# --------------------------------------------------------------------------
+# refusals and the unchanged multi-pass path
+# --------------------------------------------------------------------------
+
+def test_zero_allowance_refuses_multiple_finish_passes():
+    """Several finish passes need an allowance to divide between them."""
+    with pytest.raises(ValueError, match="finish allowance is zero"):
+        _plan(mode="id", x_profile=0.600, x_start=0.500, allow=0.0, passes=3)
+
+
+def test_removing_nothing_at_all_is_an_error_not_a_crash():
+    """Stock already at the profile and no allowance: nothing to cut."""
+    result, _ = _plan(mode="id", x_profile=0.194, x_start=0.194, allow=0.0)
+    assert result.status == PipelineStatus.BLOCKED_BY_ERROR
+    assert result.plan_result is None
+    errors = [v.message for v in result.validations if v.severity == Severity.ERROR]
+    assert any("removes no material" in m for m in errors), errors
+
+
+@pytest.mark.parametrize("mode,x_profile,x_start", [
+    ("id", 0.600, 0.500),
+    ("od", 0.900, 1.000),
+])
+def test_ordinary_allowance_still_roughs_then_finishes(mode, x_profile, x_start):
+    """Regression guard: a normal allowance keeps all three stages."""
+    result, _ = _plan(mode=mode, x_profile=x_profile, x_start=x_start, allow=0.010)
+    assert result.status in OK, [v.message for v in result.validations]
+    plan = result.plan_result
+    assert plan.roughing_passes
+    assert len(plan.cleanup_passes) == 1
+    assert len(plan.finish_passes) == 1
+    # Only the finish pass is on the profile; cleanup stands off by the allowance.
+    assert [p.pass_type for p in _surface_passes(plan, x_profile)] == [PassType.FINISH]
+    assert not any(v.severity == Severity.WARNING and "One-pass" in v.message
+                   for v in result.validations)
