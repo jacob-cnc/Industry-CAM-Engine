@@ -1,4 +1,4 @@
-# Team protocol (revision 2)
+# Team protocol (revision 2.1)
 
 Revised by the owner on 2026-12-09. Revision 1 (claims on file paths, polling
 every five minutes, a coordination clone in `/tmp`) is retired.
@@ -38,6 +38,7 @@ The live copy of this file is `docs/coordination/README.md` on branch
 | `needs-gate` | Reviewed; waiting for the Gate (motion-affecting and machine-control only) |
 | `gate-pass` / `gate-fail` | The Gate's verdict, with evidence on the PR |
 | `ready-to-merge` | Everything required is done; the owner merges |
+| `kiro-build` | Built by Kiro on its own branch; the Gate and the owner integrate it at the lathe |
 
 ## Flow
 
@@ -63,17 +64,28 @@ The live copy of this file is `docs/coordination/README.md` on branch
    Local runs (the lathe, the Windows twin) are quick checks. The CI run is the
    evidence of record for "software-verified".
 5. **Review.** A different agent from the author reviews. Prefer a different
-   model family. Findings go on the PR; the author answers or fixes each one.
-   The reviewer approves with a comment `Reviewed: <agent> @ <commit>`, then
-   labels the PR `needs-gate` (motion-affecting or machine-control) or
-   `ready-to-merge` (software-only).
+   model family. For a Kiro-authored PR, an **independent Kiro reviewer**
+   counts (owner, 2026-12-09): a fresh-context reviewer on a different model
+   family from the builder, working from `docs/REVIEW_CHECKLIST.md`, signing
+   `Reviewed: kiro-review @ <commit>`. Findings go on the PR; the author answers
+   or fixes each one. The reviewer approves with a comment
+   `Reviewed: <agent> @ <commit>`, then labels the PR `needs-gate`
+   (motion-affecting or machine-control) or `ready-to-merge` (software-only).
 6. **Gate.** The Gate batches `needs-gate` PRs into one deploy session, because
    the owner's machine time is the scarce resource. A gate packet lists the
    PRs, one combined checklist, the deploy and rollback commands, and the report
    block. The Gate records PASS, FAIL or SKIP per check, with raw error text, on
    each PR, then labels it `gate-pass` or `gate-fail`. A fix after `gate-fail`
    goes through review again.
-7. **Merge.** The owner merges, with a milestone tag first.
+7. **Merge.** Nothing merges to `main` until the Gate (Claude on the lathe PC)
+   and the owner have reviewed its live machine and software behavior together.
+   The owner merges, with a milestone tag first.
+
+**Kiro builds** stay on their own `kiro/*` branches, labelled `kiro-build`,
+stacked on `kiro/lathe-twin` so CI runs on them. Kiro does not merge them into
+the integration branch; the Gate and the owner integrate them at the lathe, one
+PR at a time or through a `gate/<date>` branch from the gate packet, so nothing
+is missed.
 
 ## Safety rules (unchanged)
 
@@ -133,5 +145,6 @@ rebase and retry.
 
 | Date | Change |
 |---|---|
+| 2026-12-09 | **r2.1 (owner):** independent Kiro reviewers count for Kiro PRs; nothing merges to main without the Gate and the owner reviewing live machine and software behavior; Kiro builds stay on `kiro/*` branches (`kiro-build`) for the Gate and the owner to integrate. |
 | 2026-12-09 | **r2 (owner):** equal scope with the lathe Claude as the Gate; issues and PRs are the board; claims by item instead of file paths; no fixed polling; short status files. |
 | 2026-11-08 | r1: two-agent protocol (Codex and Claude) with path claims. |
