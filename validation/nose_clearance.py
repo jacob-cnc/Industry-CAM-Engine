@@ -39,8 +39,12 @@ class NoseClearance:
             from validation.polygon_builder import ValidationPolygons
             vp = ValidationPolygons.from_zone_query(zone_query)
             keep = vp.finished_part_poly.union(vp.finish_allowance_poly)
-        except Exception:
-            return None
+        except Exception as exc:
+            # Fail closed (campaign A4f, 2026-12-08): None means "no nose limit
+            # for roughing" - never the answer to a failed polygon build.
+            raise RuntimeError(
+                f"Roughing nose clearance could not be computed (keep-zone polygons "
+                f"failed: {exc}); refusing to rough without it.") from exc
         if keep.is_empty or tool.nose_radius <= 0:
             return None
         off = nose_centre_offset(tool)

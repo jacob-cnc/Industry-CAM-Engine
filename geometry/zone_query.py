@@ -95,12 +95,14 @@ class ZoneQueryAPI:
         p1 = gp_Pnt(x_radius, 10.0, 0.0)
         p2 = gp_Pnt(x_radius, -10.0, 0.0)
 
+        # A kernel failure must not read as "no material at this X" (an empty
+        # list): raise instead (campaign A4f, 2026-12-08).
         try:
             line_edge = BRepBuilderAPI_MakeEdge(p1, p2).Edge()
-        except Exception:
-            return []
+        except Exception as exc:
+            raise RuntimeError(f"Zone query at X{x_dia:.4f}: could not build the probe line ({exc})") from exc
 
-        # Get the underlying OCP face
+        # Get the underlying OCP face (none = an empty zone: genuinely no material)
         ocp_face = self._get_ocp_face(face)
         if ocp_face is None:
             return []
@@ -109,10 +111,10 @@ class ZoneQueryAPI:
         try:
             section = BRepAlgoAPI_Section(ocp_face, line_edge)
             section.Build()
-            if not section.IsDone():
-                return []
-        except Exception:
-            return []
+        except Exception as exc:
+            raise RuntimeError(f"Zone query at X{x_dia:.4f}: the kernel section failed ({exc})") from exc
+        if not section.IsDone():
+            raise RuntimeError(f"Zone query at X{x_dia:.4f}: the kernel section did not complete")
 
         # Extract intersection vertices (Z values where line crosses face boundary)
         z_values = []

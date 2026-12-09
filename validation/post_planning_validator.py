@@ -30,6 +30,10 @@ def validate_all_moves(
     moves: List[ToolMove],
     polygons: ValidationPolygons,
     mode: MachiningMode,
+    *,
+    boundary_tol: float = 0.0002,
+    reset_at_phase_change: bool = False,
+    contour_overlap_check: bool = True,
 ) -> List[ValidationResult]:
     """Post-planning safety validation using Shapely polygons.
 
@@ -42,6 +46,16 @@ def validate_all_moves(
         moves: Complete ordered toolpath (all passes + transitions)
         polygons: Shapely validation polygons (cached from zone construction)
         mode: OD or ID
+        boundary_tol: radius margin for boundary-tracing (finish / cleanup)
+            moves. Was .001 (= .002 on diameter of undetected gouge, and the
+            allowance check vanished for allowances <= .002); .0002 since
+            2026-12-08 (campaign A4e): the zone polygons' chord error is
+            < .000025, and no corpus program or test fixture moved.
+        reset_at_phase_change: legacy - skip the path check of the first move
+            of each pass type (so most roughing feeds and pull-offs were only
+            end-point checked). Off since 2026-12-08 (campaign A4a).
+        contour_overlap_check: finish / cleanup segments lying INSIDE the
+            part (not just crossing it) are gouges too (A4e).
 
     Returns:
         List of ValidationResult (empty = all moves safe).
@@ -62,13 +76,14 @@ def validate_all_moves(
         end_z = move.z
         end_point = Point(end_x_r, end_z)
 
-        # Other phase boundaries retain the legacy reset because the writer
-        # inserts approaches not represented here. A planned contour exit must
-        # keep its cutting endpoint so the entire diagonal is checked.
+        # Every move's path is checked from the previous move's end
+        # (reset_at_phase_change=False). The legacy reset assumed the writer
+        # inserts approaches not represented here; approaches and retracts are
+        # planned since rough_links (2026-11-12).
         if move.pass_type != prev_pass_type:
             contour_exit = (prev_pass_type in (PassType.CLEANUP, PassType.FINISH)
                             and move.pass_type == PassType.TRANSITION)
-            if not contour_exit:
+            if reset_at_phase_change and not contour_exit:
                 prev_x = None
                 prev_z = None
             prev_pass_type = move.pass_type
@@ -116,7 +131,7 @@ def validate_all_moves(
                 # the finished part). Both are derived from OCCT geometry.
                 # A small buffer handles densification sampling differences.
                 if move.pass_type in (PassType.FINISH, PassType.CLEANUP):
-                    fp_check = finished_part.buffer(-0.001)
+                    fp_check = finished_part.buffer(-boundary_tol)
                     if fp_check.is_empty:
                         fp_check = finished_part
                 else:
@@ -133,7 +148,9 @@ def validate_all_moves(
                     gouge_detected = False
                     if seg.crosses(fp_check):
                         gouge_detected = True
-                    elif move.pass_type == PassType.ROUGH:
+                    elif move.pass_type == PassType.ROUGH or (
+                            contour_overlap_check
+                            and move.pass_type in (PassType.FINISH, PassType.CLEANUP)):
                         # Extra check for roughing: a line that overlaps the
                         # polygon boundary without crossing is still a gouge if
                         # it has significant interior overlap. This catches the
@@ -168,7 +185,7 @@ def validate_all_moves(
                 if move.pass_type == PassType.CLEANUP:
                     if not finish_allowance.is_empty:
                         # Buffer inward by 0.001" to allow boundary-tracing tolerance
-                        fa_check = finish_allowance.buffer(-0.001)
+                        fa_check = finish_allowance.buffer(-boundary_tol)
                         if not fa_check.is_empty:
                             for seg in sub_segments:
                                 if seg.crosses(fa_check):

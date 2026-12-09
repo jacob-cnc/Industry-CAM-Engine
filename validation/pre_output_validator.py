@@ -71,7 +71,11 @@ def validate_gcode_geometry(moves: List[ToolMove]) -> List[ValidationResult]:
                     move_index=i,
                 ))
 
-        # Arc validation (roughing arcs only — cleanup/finish arcs from kernel may differ)
+        # Arc validation (roughing arcs only — cleanup/finish arcs from kernel may differ).
+        # Tried for all arcs 2026-12-08 (campaign A4f): false positives - a dome's
+        # finish arc measured from a non-adjacent planner point. The EMITTED arcs
+        # are checked by LinuxCNC's own interpreter (validation/cut_regions.run_rs274),
+        # which fails closed since Phase 2a.
         if move.move_type in (MoveType.ARC_CW, MoveType.ARC_CCW):
             if move.pass_type not in (PassType.CLEANUP, PassType.FINISH):
                 if prev_x is not None and prev_z is not None:
