@@ -16,6 +16,7 @@ from models.profile import SegmentType, CornerBreakType
 from models.tool import ToolDef, ToolDirection
 from models.program import ThreadingParams, GroovingParams
 from models.results import ThreadPlan
+from models.stock import stock_front_z
 from models.constants import TOLERANCE, CONTOUR_FEED_IN_DIA
 
 
@@ -126,8 +127,7 @@ class GCodeWriter:
         lines.append(f"; Z End: {pr.stock.z_end * conv:{fmt}}")
         # where the bar's face is (Z start can be approach clearance only): the
         # sim's material removal reads it back (outputs/program_header.py)
-        face = 0.0 if getattr(pr.stock, "face_at_z0", False) else max(pr.stock.z_start, 0.0)
-        lines.append(f"; Stock Face Z: {face * conv:{fmt}}")
+        lines.append(f"; Stock Face Z: {stock_front_z(pr.stock) * conv:{fmt}}")
         lines.append(f"; X Park: {pr.stock.x_park * conv:{fmt}}")
         lines.append(f"; Z Park: {pr.stock.z_park * conv:{fmt}}")
         if pr.stock.pilot_hole_dia > 0:

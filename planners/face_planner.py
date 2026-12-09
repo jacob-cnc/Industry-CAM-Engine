@@ -3,6 +3,7 @@
 Plans face passes to remove the True Face Zone.
 OD: Feed from Stock OD toward X_start, stepping Z by DOC from Z_start toward Z=0+fin_allowance
 ID: Feed from Pilot Hole toward X_start, stepping Z by DOC from Z_start toward Z=0+fin_allowance
+A pass is planned only where it removes stock (models.stock.stock_front_z).
 
 Imports from: models/, intervals/ (Fiber not needed — face is rectangular)
 """
@@ -13,7 +14,7 @@ from models.results import TurningPass, SweptRegion
 from models.moves import ToolMove, MoveType, PassType
 from models.tool import ToolDef
 from models.params import RoughingParams
-from models.stock import StockDef
+from models.stock import StockDef, stock_front_z
 from models.profile import MachiningMode
 from models.constants import TOLERANCE
 
@@ -71,6 +72,21 @@ class FacePlanner:
         if abs(x_feed_start_dia - x_feed_end_dia) < TOLERANCE * 2:
             return []  # No face zone (X_start == stock boundary)
 
+        # A face pass exists only if it removes material (owner ruling
+        # 2026-12-09, issue #23), as the stock model reads it: the bar spans
+        # the axis (OD) / pilot hole (ID) to the stock OD in X and runs up to
+        # stock_front_z in Z - the same model the cut-region and rapid checks
+        # use. Its X band must overlap the bar (an OD X start outside the stock
+        # OD, or an ID X start inside the pilot, faces only air) ...
+        bar_lo = stock.pilot_hole_dia if mode == MachiningMode.ID else 0.0
+        band_lo = max(min(x_feed_start_dia, x_feed_end_dia), bar_lo)
+        band_hi = min(max(x_feed_start_dia, x_feed_end_dia), stock.diameter)
+        if band_hi - band_lo < TOLERANCE * 2:
+            return []
+        # ... and its level must be below the bar's front (Z start at or below
+        # the allowance means the face is already at Z0: no stock in front).
+        z_front = stock_front_z(stock)
+
         # Generate Z levels for face passes (stepping from Z_start toward Z=0+fin_allowance)
         z_levels = []
         z_current = z_top
@@ -78,7 +94,8 @@ class FacePlanner:
             z_current -= doc_radius
             if z_current < z_bottom:
                 z_current = z_bottom
-            z_levels.append(z_current)
+            if z_current < z_front - TOLERANCE:
+                z_levels.append(z_current)
 
         # Create passes
         passes = []
@@ -106,7 +123,7 @@ class FacePlanner:
             ))
 
             # Swept region for this face pass
-            prev_z = z_levels[i - 1] if i > 0 else z_top
+            prev_z = z_levels[i - 1] if i > 0 else min(z_top, z_front)
             swept = SweptRegion(
                 x_min=min(x_feed_start_dia, x_feed_end_dia),
                 x_max=max(x_feed_start_dia, x_feed_end_dia),
