@@ -1734,6 +1734,15 @@ class ProgramTab(QWidget):
         # campaign D9 (2026-12-08): a tool with no hand (card type Custom,
         # Grooving, Threading, Knurling) gets a G40 contour - its nose radius
         # is never compensated and tapers / arcs come out off size.
+        # campaign D8: with no edge angles (I/J both 0) geometry/tool_reach
+        # skips its check, so the insert's back edge could rub or gouge a flank
+        # falling toward the chuck with no warning.
+        if (abs(getattr(tool_def, "front_angle", 0.0)) < 1e-9
+                and abs(getattr(tool_def, "back_angle", 0.0)) < 1e-9):
+            raise ValueError(
+                f"{name} ({role}) has no edge angles in the tool table (I and J are 0), so "
+                f"the engine can't tell which flanks of block '{block.display_label}' it can "
+                f"reach. Enter the insert's front and back angles for {name} in the Tools tab.")
         if tool_def.direction == ToolDirection.NEUTRAL and tool_def.nose_radius > 1e-4:
             raise ValueError(
                 f"{name} ({role}) has no cutting hand (its Tools-tab type is not Turning "
