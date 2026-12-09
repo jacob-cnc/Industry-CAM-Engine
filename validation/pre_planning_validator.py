@@ -11,6 +11,7 @@ from typing import List
 
 from models.profile import ClosedProfile, SegmentType, MachiningMode
 from models.stock import StockDef
+from models.tool import OD_ORIENTATIONS
 from models.validation import ValidationResult, Severity
 from models.constants import TOLERANCE
 from geometry.arc_helpers import compute_arc_x_extremum, is_arc_within_x_bounds
@@ -184,3 +185,34 @@ def validate_profile(profile: ClosedProfile, stock: StockDef) -> List[Validation
             ))
 
     return results
+
+
+def validate_id_block_tool(tool, block_label: str, operation: str,
+                           role: str) -> List[ValidationResult]:
+    """Gate 1 for an inside (ID) block: refuse an outside (OD) tool.
+
+    An OD orientation (Q1/Q2/Q6, models.tool.OD_ORIENTATIONS) points the
+    cutting corner at the centreline, so inside a bore the insert faces away
+    from the wall it has to cut and its body sits where that wall is. Owner
+    slip 2026-11-09 (a boring bar on an OD profile) added this for profiles;
+    F5 (2026-12-09) applies it to ID grooves and ID threads, which before were
+    caught only by the whole-program rapid check, late and with a message
+    about a rapid. Q5/Q7/Q9 (along Z, centre) are not refused.
+
+    operation: what the block is, for the message ("ID profile", "ID groove",
+    "ID thread"); role: what the tool does in it ("roughing", "grooving", ...).
+    """
+    q = int(getattr(tool.orientation, "value", tool.orientation) or 0)
+    if q not in OD_ORIENTATIONS:
+        return []
+    name = f"T{tool.tool_number}"
+    return [ValidationResult(
+        severity=Severity.ERROR,
+        category="safety",
+        message=(f"{name} ({role}) is an OD tool: its orientation Q{q} points the cutting "
+                 f"corner toward the centreline. Block '{block_label}' is an {operation}, "
+                 f"which needs an inside tool with the corner pointing at the bore wall "
+                 f"(orientation Q3, Q4 or Q8)."),
+        recommendation=(f"Choose an inside tool for block '{block_label}', or, if {name} "
+                        f"really is an inside tool, correct its orientation in the Tools tab."),
+    )]
