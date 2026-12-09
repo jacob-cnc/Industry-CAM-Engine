@@ -7,7 +7,7 @@ Imports from: all modules above in the dependency chain.
 """
 
 import time
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from typing import List, Tuple
 
 from models.profile import ClosedProfile, MachiningMode
@@ -165,12 +165,32 @@ def _execute(
     zone_query = ZoneQueryAPI(zone_set)
     contour_intersect = ContourIntersect(zone_set)
 
+    # Step 2a: Which passes does this input actually call for? (owner 2026-11-19)
+    # A one-pass program is a valid input: the operator may not want to rough
+    # and then finish. The kernel's own zone areas say which stage has material,
+    # so this is a schedule decision, never substitute geometry. See
+    # _pass_schedule() for which stage survives and why.
+    schedule = _pass_schedule(zone_query, roughing_params, profile, stock)
+    all_validations.extend(schedule.notes)
+    if schedule.nothing_to_cut:
+        return PipelineResult(
+            plan_result=None,
+            validations=all_validations,
+            warnings_overridden=False,
+            status=PipelineStatus.BLOCKED_BY_ERROR,
+        )
+
     # Step 2b: Extract zone boundary coordinates for PlanResult (display)
     # Built directly from input coordinates — not from OCCT wire extraction
     # Extract zone boundaries from Build123d via wire extraction (NO hand math)
     finished_part_boundary = _extract_zone_boundary(zone_query, "finished_part")
     finish_allowance_boundary = _extract_zone_boundary_optional(zone_query, "finish_allowance")
-    material_to_rough_boundary = _extract_zone_boundary(zone_query, "material_to_rough")
+    # An empty material-to-rough zone is a legitimate finish-only program, not a
+    # kernel failure, so it is only required to extract when there IS roughing.
+    material_to_rough_boundary = (
+        _extract_zone_boundary_optional(zone_query, "material_to_rough")
+        if schedule.finish_only else
+        _extract_zone_boundary(zone_query, "material_to_rough"))
     profile_boundary = _extract_zone_boundary(zone_query, "finished_part")
     stock_boundary = _compute_stock_boundary(stock)
     # Step 3: Build validation polygons
@@ -191,7 +211,12 @@ def _execute(
         face_passes = face_planner.plan(stock, tool, roughing_params, profile.mode, zone_query)
 
     # Step 5: Plan roughing passes
-    if roughing_params.strategy == RoughingStrategy.STAIRCASE:
+    # Finish-only one-pass program: the allowance is the whole removal, so the
+    # material-to-rough zone is empty and there is nothing for roughing to plan
+    # against. The finish pass makes the surface by itself.
+    if schedule.finish_only:
+        roughing_passes = []
+    elif roughing_params.strategy == RoughingStrategy.STAIRCASE:
         staircase = StaircasePlanner()
         roughing_passes = staircase.plan(
             zone_query, tool, roughing_params, stock, profile.mode,
@@ -211,6 +236,15 @@ def _execute(
     face_passes = _no_degenerate_arcs(face_passes)
     roughing_passes = _no_degenerate_arcs(roughing_passes)
 
+    # With no allowance, the contour pass runs ON the material-to-rough zone's
+    # inner boundary, so a roughing level that lands on that same line is the
+    # same cut twice (owner 2026-11-19). Whether a level lands there at all was
+    # down to floating point - an OD 1.000->0.900 at DOC .020 did, the matching
+    # ID did not - so the duplicate is dropped by asking the kernel, not by
+    # trusting the arithmetic.
+    if schedule.rough_only:
+        roughing_passes = _without_contour_duplicates(roughing_passes, zone_query)
+
     # Step 5b: Roughing retracts / approaches (owner rule 2026-11-12,
     # planners/rough_links.py): what the writer emits and the validator checks.
     from planners.rough_links import plan_rough_links
@@ -224,12 +258,45 @@ def _execute(
     # the innermost roughing pass is at fin_allowance + DOC from the profile,
     # so the cleanup removes that last DOC of material, leaving only
     # fin_allowance for the finish pass.
-    cleanup_planner = CleanupPlanner()
-    cleanup_passes = cleanup_planner.plan(zone_query, tool, roughing_params, stock, profile.mode, profile)
+    #
+    # With no finish allowance the cleanup pass IS the single surface-making
+    # pass: it traces the finish-allowance boundary, and with no allowance that
+    # boundary is the part itself. It is kept, at roughing feed, and the finish
+    # pass is what goes (step 7). Roughing alone could not do this job - its
+    # levels are straight Z passes, so on a shaped profile only the contour pass
+    # follows shoulders and arcs. A finish-only program has no cleanup: there is
+    # no roughing for it to clean up after.
+    if schedule.finish_only:
+        cleanup_passes = []
+    else:
+        cleanup_planner = CleanupPlanner()
+        cleanup_passes = cleanup_planner.plan(zone_query, tool, roughing_params, stock, profile.mode, profile)
+
+    # A rough-only program's contour pass IS the finished surface, so it has to
+    # run through the contour's start. It does not when an OD's X start is
+    # outside that point: the planner then runs from X start straight to the
+    # next point - a cone from the stock to the far end of the part (issue #14,
+    # rs274 cut-region check). Refused, not posted.
+    if schedule.rough_only:
+        refusal = _contour_start_missed(cleanup_passes, profile, stock)
+        if refusal is not None:
+            all_validations.append(refusal)
+            return PipelineResult(
+                plan_result=None,
+                validations=all_validations,
+                warnings_overridden=False,
+                status=PipelineStatus.BLOCKED_BY_ERROR,
+            )
 
     # Step 7: Plan finish pass
-    finish_planner = FinishPlanner()
-    finish_passes = finish_planner.plan(zone_query, finish_tool or tool, finishing_params, stock, profile.mode, profile, roughing_params.fin_allowance)
+    # Rough-only one-pass program: with a zero allowance there is no allowance
+    # band left for a finish pass to remove, and the cleanup pass kept in step 6
+    # is already cutting the profile itself.
+    if schedule.rough_only:
+        finish_passes = []
+    else:
+        finish_planner = FinishPlanner()
+        finish_passes = finish_planner.plan(zone_query, finish_tool or tool, finishing_params, stock, profile.mode, profile, roughing_params.fin_allowance)
     cleanup_passes = _no_degenerate_arcs(cleanup_passes)
     finish_passes = _no_degenerate_arcs(finish_passes)
 
@@ -328,6 +395,188 @@ def _execute(
 def _has_errors(results: List[ValidationResult]) -> bool:
     """Check if any result is an ERROR."""
     return any(r.severity == Severity.ERROR for r in results)
+
+
+def _without_contour_duplicates(roughing_passes, zone_query: ZoneQueryAPI):
+    """Roughing passes minus any that run along the material-to-rough boundary.
+
+    Only meaningful with a zero finish allowance, where that boundary is the
+    finished profile and the contour (cleanup) pass already traces it. A
+    roughing level sitting exactly on it is the identical cut a second time.
+
+    "On it" is the kernel's own strict classification: contains_any_region is
+    IN only, so a tip path strictly inside the zone (every ordinary roughing
+    level) is kept, and one the kernel places on the boundary is dropped. No
+    coordinate comparison against the profile. It has to be the any-region
+    form: this zone comes out of a boolean op, so it is a compound that plain
+    contains() cannot classify, and it can hold disjoint regions either side of
+    a shoulder.
+    """
+    kept = []
+    for turning_pass in roughing_passes:
+        if not turning_pass.moves:
+            kept.append(turning_pass)
+            continue
+        # The tip path starts at the pass's own (x_level, z_start) - the moves
+        # list holds only where it feeds TO - so the first leg is included here.
+        # Sample leg midpoints, not endpoints: an ordinary pass legitimately
+        # ends on the zone boundary (it stops where the material stops), while a
+        # pass that merely runs along the boundary has no midpoint inside.
+        path = [(turning_pass.x_level, turning_pass.z_start)]
+        path += [(move.x, move.z) for move in turning_pass.moves]
+        if any(zone_query.contains_any_region("material_to_rough",
+                                              (a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0)
+               for a, b in zip(path, path[1:])):
+            kept.append(turning_pass)
+    return kept
+
+
+def _as_printed(x_dia: float, z: float):
+    """(X diameter, Z) exactly as outputs/gcode_writer.py prints them, in both of
+    its unit modes: inch ``z.4f``, metric ``z.3f`` after x 25.4.
+
+    Rounded the writer's way, not compared within a tolerance: a tolerance
+    (TOLERANCE = .0005 here until review of PR #21) let X0.9010 count as
+    X0.9000 and post a taper, and any tolerance can still straddle a rounding
+    boundary. Equal in both modes means no program the writer can emit shows
+    the difference. The writer picks the unit after planning, so both must agree.
+    """
+    return (format(x_dia, "z.4f"), format(z, "z.4f"),
+            format(x_dia * 25.4, "z.3f"), format(z * 25.4, "z.3f"))
+
+
+def _contour_start_missed(cleanup_passes, profile: ClosedProfile, stock: StockDef):
+    """None if the rough-only contour pass runs through the contour's start
+    point, else the ERROR that refuses the program.
+
+    The start is the contour as cut (corner breaks applied), the same point the
+    cut-region check judges from. No geometry is made here: a planned point
+    counts as the start only if it PRINTS as the start (_as_printed).
+    """
+    from geometry.tool_reach import densify_coords
+    from geometry.zone_builder import profile_to_radius_coords
+    start_r, start_z = densify_coords(profile_to_radius_coords(profile))[0][0]
+    start = _as_printed(2.0 * start_r, start_z)
+    for contour_pass in cleanup_passes:
+        path = [(contour_pass.x_level, contour_pass.z_start)]
+        path += [(move.x, move.z) for move in contour_pass.moves]
+        if any(_as_printed(x, z) == start for x, z in path):
+            return None
+    return ValidationResult(
+        severity=Severity.ERROR, category="planning",
+        message=(
+            f"With a finish allowance of 0 the contour pass cuts the finished surface, "
+            f"but it does not run through the profile's first point "
+            f"(X{2.0 * start_r:.4f} Z{start_z:.4f}). X start is "
+            f"Ø{stock.x_start:.4f}, outside that point, and the engine cannot yet "
+            f"lead the contour pass in along the face from there: it would cut a "
+            f"taper instead of the profile."),
+        recommendation=(
+            f"Set X start to X{2.0 * start_r:.4f} or less (with Z start at 0 if the "
+            f"face is already finished, so nothing is faced), or set the finish "
+            f"allowance to the whole amount being removed so the finish pass makes "
+            f"the cut by itself."),
+        consequence="No program is generated.",
+    )
+
+
+@dataclass(frozen=True)
+class _PassSchedule:
+    """Which cutting stages this input calls for (owner 2026-11-19).
+
+    The engine's normal program is rough -> cleanup -> finish, with the finish
+    allowance as the band between them. A one-pass program is a valid input and
+    collapses that to a single surface-making pass:
+
+    ``rough_only``  the finish allowance is zero, so there is no allowance band
+                    for a finish pass to remove. The roughing stage's contour
+                    (cleanup) pass traces the allowance boundary, which with no
+                    allowance IS the profile, so THAT pass makes the finished
+                    surface, at roughing feed and speed. No finish pass.
+
+    ``finish_only`` the allowance is as large as the whole removal, so the
+                    material-to-rough zone is empty. The finish pass makes the
+                    surface by itself, at finish feed and speed. No roughing,
+                    no cleanup.
+
+    Both are read from the kernel's own zone areas rather than compared by
+    hand, so the schedule and the planned geometry can never disagree.
+    """
+    rough_only: bool
+    finish_only: bool
+    nothing_to_cut: bool
+    notes: Tuple[ValidationResult, ...]
+
+    @property
+    def one_pass(self) -> bool:
+        return self.rough_only or self.finish_only
+
+
+def _pass_schedule(zone_query: ZoneQueryAPI, roughing_params: RoughingParams,
+                   profile: ClosedProfile, stock: StockDef) -> _PassSchedule:
+    """The cutting stages this input calls for, from the kernel's zone areas.
+
+    ``material_to_rough`` empty  -> nothing to rough  -> finish-only.
+    ``finish_allowance`` empty   -> nothing to finish -> rough-only.
+    Both empty                   -> nothing to cut at all; that is an error,
+    because a program that removes no material is never what the operator
+    meant and would otherwise post as an empty file.
+    """
+    nothing_to_rough = zone_query.zone_is_empty("material_to_rough")
+    nothing_to_finish = zone_query.zone_is_empty("finish_allowance")
+
+    if nothing_to_rough and nothing_to_finish:
+        return _PassSchedule(False, False, True, (ValidationResult(
+            severity=Severity.ERROR, category="geometry",
+            message=(
+                f"This operation removes no material: there is nothing to rough "
+                f"and no finish allowance to cut. Stock Ø{stock.diameter:.4f} "
+                f"(pilot Ø{stock.pilot_hole_dia:.4f}, X start "
+                f"Ø{stock.x_start:.4f}) is already at the profile, and the "
+                f"finish allowance is {roughing_params.fin_allowance:.4f}."),
+            recommendation=(
+                "Check the profile against the stock and X start. If the cut is "
+                "meant to be a single small pass, set the finish allowance to the "
+                "amount to remove (for a finish-feed pass) or leave it at 0 and "
+                "set the roughing DOC (for a roughing-feed pass)."),
+            consequence="No program is generated.",
+        ),))
+
+    if nothing_to_rough:
+        return _PassSchedule(False, True, False, (ValidationResult(
+            severity=Severity.WARNING, category="planning",
+            message=(
+                f"One-pass program: the finish allowance "
+                f"({roughing_params.fin_allowance:.4f} on the diameter) covers the "
+                f"whole removal, so there is nothing to rough. The finish pass "
+                f"alone cuts the profile, at the finish feed and speed."),
+            recommendation=(
+                "Nothing to change if a single finish-feed pass is what you want. "
+                "To rough first, reduce the finish allowance below the total "
+                "amount being removed."),
+            consequence=(
+                "The program contains no roughing or cleanup passes. The finish "
+                "tool takes the full depth in one cut."),
+        ),))
+
+    if nothing_to_finish:
+        return _PassSchedule(True, False, False, (ValidationResult(
+            severity=Severity.WARNING, category="planning",
+            message=(
+                "One-pass program: the finish allowance is 0, so there is no "
+                "allowance left for a finish pass. The roughing contour pass cuts "
+                "the finished surface itself, at the roughing feed and speed."),
+            recommendation=(
+                "Nothing to change if a single roughing-feed pass is what you "
+                "want. For a finish-feed pass instead, set the finish allowance "
+                "to the amount being removed."),
+            consequence=(
+                "The program contains no cleanup or finish passes, and the "
+                "finished surface is cut at the roughing feed with the roughing "
+                "tool. Size comes straight off the roughing pass."),
+        ),))
+
+    return _PassSchedule(False, False, False, ())
 
 
 def _extract_boundary_coords(zone_query: ZoneQueryAPI, zone_name: str) -> List[Tuple[float, float]]:

@@ -29,6 +29,14 @@ from models.constants import TOLERANCE
 from models.profile import MachiningMode
 from geometry.zone_builder import ZoneSet
 
+# A zone face at or below this area (square inches in the radius/Z sketch
+# plane) is empty. The kernel returns exactly 0.0 for an empty boolean result,
+# so this is not a "near enough" band: it only absorbs OCCT round-off around
+# that exact zero. It is deliberately far smaller than any real zone - the
+# thinnest allowance band this engine plans (.0001" over a .1" length) is
+# 1e-5 sq in, four orders of magnitude above it.
+ZONE_EMPTY_AREA = 1e-9
+
 
 class EdgeData:
     """Extracted edge descriptor for boundary wire extraction."""
@@ -343,7 +351,15 @@ class ZoneQueryAPI:
 
     def contains(self, zone_name: str, x_dia: float, z: float) -> bool:
         """Is (x_dia, z) strictly INSIDE the zone (not on its boundary)?
-        Kernel face classification (BRepClass_FaceClassifier, 1e-7)."""
+        Kernel face classification (BRepClass_FaceClassifier, 1e-7).
+
+        Classifies the zone's FIRST face only, which is the long-standing
+        behaviour every caller here was verified against. ``part_contains`` /
+        ``stock_contains`` feed the cutter-comp lead-out, so widening this to
+        every region of a zone carrying retained stock behind the cut would
+        change comp plans with no test asking for it. Left alone deliberately;
+        use ``contains_any_region`` where every region has to count.
+        """
         from OCP.BRepClass import BRepClass_FaceClassifier
         from OCP.TopAbs import TopAbs_IN
         from OCP.gp import gp_Pnt
@@ -354,6 +370,94 @@ class ZoneQueryAPI:
         # face's UV parameters are not (r, z) in general).
         cls = BRepClass_FaceClassifier(ocp, gp_Pnt(x_dia / 2.0, z, 0.0), 1e-7)
         return cls.State() == TopAbs_IN
+
+    def contains_any_region(self, zone_name: str, x_dia: float, z: float) -> bool:
+        """Is (x_dia, z) strictly inside ANY region of the zone?
+
+        Same strict ``IN`` classification as ``contains``, but over every face
+        of the zone. A zone that came out of a boolean op is an OCCT compound,
+        which ``_get_ocp_face`` hands back raw and the classifier rejects
+        outright, so ``contains('material_to_rough', ...)`` cannot be asked at
+        all; and a zone can hold several disjoint regions (material either side
+        of a shoulder), where the first face answers for the wrong one.
+        """
+        from OCP.BRepClass import BRepClass_FaceClassifier
+        from OCP.TopAbs import TopAbs_IN
+        from OCP.gp import gp_Pnt
+        point = gp_Pnt(x_dia / 2.0, z, 0.0)
+        return any(BRepClass_FaceClassifier(face, point, 1e-7).State() == TopAbs_IN
+                   for face in self._zone_ocp_faces(self._get_face(zone_name)))
+
+    @staticmethod
+    def _zone_ocp_faces(face_or_sketch) -> List[object]:
+        """Every TopoDS_Face in a zone shape, in kernel order.
+
+        ``_get_ocp_face`` returns one face and, for a Build123d Face wrapping a
+        boolean result, hands back the raw compound - which the classifier
+        rejects outright. This walks the shape instead, so compounds and
+        multi-region zones work.
+        """
+        from OCP.TopAbs import TopAbs_FACE
+        if face_or_sketch is None:
+            return []
+        shape = getattr(face_or_sketch, "wrapped", face_or_sketch)
+        if shape is None:
+            return []
+        faces = []
+        explorer = TopExp_Explorer(shape, TopAbs_FACE)
+        while explorer.More():
+            faces.append(TopoDS.Face_s(explorer.Current()))
+            explorer.Next()
+        return faces
+
+    def zone_is_empty(self, zone_name: str) -> bool:
+        """Does the kernel report this zone as having no area at all?
+
+        A zone can be legitimately empty, and that is NOT a kernel failure:
+
+        * ``material_to_rough`` is empty when the finish allowance is as large
+          as the material to remove - there is nothing left to rough, and the
+          finish pass alone makes the part (a one-pass program).
+        * ``finish_allowance`` is empty when the allowance is zero - there is
+          nothing left for a finish pass, and roughing alone makes the part
+          (the other one-pass program).
+
+        The emptiness comes from the kernel's own area for the face the boolean
+        op produced - no hand math and no reconstructed geometry. A MISSING
+        face (the zone was never built) is a real failure and raises, so this
+        can never mask one as "empty".
+        """
+        face = self._get_face(zone_name)
+        if face is None:
+            raise RuntimeError(
+                f"Zone '{zone_name}' was never built, so it cannot be tested "
+                f"for emptiness. This is a zone-construction failure, not an "
+                f"empty zone. Do NOT treat it as empty."
+            )
+        return self._zone_area(zone_name, face) <= ZONE_EMPTY_AREA
+
+    @staticmethod
+    def _zone_area(zone_name: str, face) -> float:
+        """The kernel's area for a zone face (0.0 when the boolean left nothing).
+
+        An empty boolean result carries no faces, and Build123d's ``.area`` is
+        0.0 for it. Anything else (a face that exists but cannot report an
+        area) is a kernel failure and raises rather than reading as empty.
+        """
+        try:
+            area = face.area
+        except Exception as exc:
+            raise RuntimeError(
+                f"The geometry kernel could not report an area for zone "
+                f"'{zone_name}', so whether it is empty is unknown "
+                f"({type(exc).__name__}: {exc}). Do NOT assume it is empty."
+            ) from exc
+        if area is None or not math.isfinite(area) or area < 0.0:
+            raise RuntimeError(
+                f"The geometry kernel reported a nonsensical area {area!r} for "
+                f"zone '{zone_name}'. Do NOT assume it is empty."
+            )
+        return float(area)
 
     def _get_face(self, zone_name: str) -> Optional[object]:
         """Get the Build123d Face/Sketch for a named zone."""
