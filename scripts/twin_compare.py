@@ -19,6 +19,9 @@ import xml.etree.ElementTree as ET
 # Parts of a failure message that change from run to run without meaning anything.
 _VOLATILE = [
     (re.compile(r"0x[0-9a-fA-F]+"), "0x?"),                              # object addresses
+    # Where pytest's temp root lives depends on the session (TEMP, a sandbox scratch
+    # folder, another worktree): drop everything before "pytest-of-<user>".
+    (re.compile(r"""[^\s'"]*?(?=pytest-of-)"""), "<tmp>/"),
     (re.compile(r"pytest-\d+"), "pytest-N"),                             # pytest tmp root
     (re.compile(r"(test_[A-Za-z0-9_]{0,40}?)\d+(?=[\\/'\"])"), r"\1N"),  # tmp_path leaf
     (re.compile(r"\d+\.\d+s\b"), "Ts"),                                  # durations

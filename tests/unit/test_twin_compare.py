@@ -66,6 +66,17 @@ def test_run_to_run_noise_is_ignored(tmp_path):
     assert tc.main(_junit(tmp_path / "r1.xml", {("t", "t1"): m2}), b, False, True) == 0
 
 
+def test_the_temp_root_location_is_ignored(tmp_path):
+    """Another session puts pytest's temp root somewhere else; that is not a new failure."""
+    b = str(tmp_path / "b.txt")
+    m1 = r"FileNotFoundError: 'C:\\Users\\j\\AppData\\Local\\Temp\\pytest-of-j\\pytest-0\\test_x0\\part.ngc'"
+    m2 = r"FileNotFoundError: 'C:\\Users\\j\\.kiro\\crew\\scratch\\39859bb4\\pytest-of-j\\pytest-4\\test_x2\\part.ngc'"
+    tc.main(_junit(tmp_path / "r0.xml", {("t", "t1"): m1}), b, True, True)
+    assert tc.main(_junit(tmp_path / "r1.xml", {("t", "t1"): m2}), b, False, True) == 0
+    m3 = r"FileNotFoundError: 'C:\\x\\pytest-of-j\\pytest-4\\test_x2\\other.ngc'"
+    assert tc.main(_junit(tmp_path / "r2.xml", {("t", "t1"): m3}), b, False, True) == 1
+
+
 def test_an_old_id_only_baseline_is_refused(tmp_path):
     old = tmp_path / "old.txt"
     old.write_text("t.a::test_one\nt.a::test_two\n", encoding="utf-8")
