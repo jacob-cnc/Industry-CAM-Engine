@@ -12,7 +12,8 @@
 #   * Qt 5.15.2 from the PyQt5 wheel instead of Debian's 5.15.8, Windows fonts;
 #   * the Linux-only runtime checks (tests/test_runtime_env.py) skip.
 # Because of that, a run is compared with a saved list of the failures expected
-# on this twin, and only NEW failures fail the run.
+# on this twin (test id + normalized failure message). A new failure, or an
+# expected one that now fails with a different message, fails the run.
 #
 #   scripts\twin.ps1 -Setup                 # build or refresh the venv
 #   scripts\twin.ps1                        # whole suite, compared with the baseline
