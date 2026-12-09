@@ -382,3 +382,61 @@ def test_backups_are_numbered_newest_highest_and_bounded(tmp_path):
     assert archived == ["tool.tbl.bak", "tool.tbl.bak.1", "tool.tbl.bak.2", "tool.tbl.bak.3"]
     assert (tmp_path / "tool.tbl.bak.6").read_text() == "version 6\n"
     assert (tmp_path / "backups" / "tool-table" / "tool.tbl.bak").read_text() == "version 0\n"
+
+
+# --- blade width keeps 4 decimals; old 3-decimal values save byte-identical (PR #28) ---
+
+def _groover(blade, desc=""):
+    return ToolCardData(tool_number=5, tool_type="Grooving/Parting", insert_code="Grooving",
+                        orientation=2, description=desc, nose_radius=0.008, front_angle=0.0,
+                        back_angle=0.0, x_offset=0.0, z_offset=0.0, x_wear=0.0, z_wear=0.0,
+                        blade_width=blade)
+
+
+@pytest.mark.parametrize("blade,text", [(0.0394, "0.0394"), (0.0396, "0.0396"),
+                                        (0.05, "0.050"), (0.125, "0.125"), (0.0, "0.000"),
+                                        (0.1, "0.100"), (0.0625, "0.0625")])
+def test_blade_width_saves_4_decimals_without_rewriting_old_values(blade, text, tmp_path):
+    line = serialize_tool(_groover(blade))
+    assert f"|blade={text}|" in line
+    path = tmp_path / "t.tbl"
+    save_tool_table([_groover(blade)], str(path))
+    reloaded = load_tool_table(str(path))[0]
+    assert reloaded.blade_width == pytest.approx(blade, abs=1e-9)
+    assert serialize_tool(reloaded) == line                     # stable on re-save
+
+
+@pytest.mark.parametrize("table", ["tests/fixtures/tool.tbl", "tool.tbl"])
+def test_table_rows_round_trip_byte_identical_with_4_decimal_blades(table):
+    """The frozen fixture and the live machine table (read only, never
+    written) load and save back byte for byte under the new blade format."""
+    path = os.path.join(os.path.dirname(__file__), "..", "..", table)
+    if not os.path.exists(path):
+        pytest.skip(f"{table} not present")
+    with open(path, encoding="utf-8") as f:
+        rows = [ln.rstrip("\n") for ln in f if ln.strip() and not ln.startswith(";")]
+    assert rows
+    for line in rows:
+        assert serialize_tool(deserialize_tool(line)) == line
+
+
+def test_four_decimal_blade_still_respects_the_linuxcnc_row_limit():
+    """Every row serialize_tool returns fits LinuxCNC's 256-byte entry (both
+    the row as written and LinuxCNC's own G10 L1 rewrite); longer ones raise."""
+    returned = refused = 0
+    for n in range(0, 200):
+        tool = _groover(0.0394, "x" * n)
+        try:
+            line = serialize_tool(tool)
+        except ValueError as exc:
+            assert "255" in str(exc) or "200" in str(exc)
+            refused += 1
+            continue
+        returned += 1
+        assert len((line + "\n").encode("utf-8")) < 256
+        nose_d = tool.nose_radius * 2.0
+        meta = line.partition(";")[2]
+        rewritten = (f"T{tool.tool_number:<3d} P{tool.tool_number:<3d} D{nose_d:+f} "
+                     f"X{0.0:+f} Z{0.0:+f} I{0.0:+f} J{0.0:+f} Q{tool.orientation} ;{meta}\n")
+        assert len(rewritten.encode("utf-8")) < 256
+    assert returned and refused

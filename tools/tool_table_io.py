@@ -82,7 +82,7 @@ def serialize_tool(tool: ToolCardData) -> str:
 
     # Build metadata comment
     type_key = _TYPE_TO_KEY.get(tool.tool_type, "custom")
-    blade_str = f"{tool.blade_width:.3f}"
+    blade_str = _blade_text(tool.blade_width)
     metadata = (
         f"ice=2|xwear={tool.x_wear:.9f}|zwear={tool.z_wear:.9f}|"
         f"type={type_key}|insert={quote(tool.insert_code, safe=' ')}|blade={blade_str}|"
@@ -261,6 +261,15 @@ def _parse_metadata(comment: str) -> dict:
             key, _, value = pair.partition("=")
             result[key.strip()] = value
     return result
+
+
+def _blade_text(width: float) -> str:
+    """Blade width for the row comment: 4 decimals (a measured .0394 blade
+    stays .0394 - the groove planner steps by it, PR #28 re-review), with one
+    trailing zero dropped so every value the old 3-decimal format wrote saves
+    byte-identical (.0500 -> 0.050, 0 -> 0.000)."""
+    text = f"{width:.4f}"
+    return text[:-1] if text.endswith("0") else text
 
 
 def _chars(n: int) -> str:

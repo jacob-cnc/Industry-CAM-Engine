@@ -99,6 +99,8 @@ Q6 tools move by half a blade width. Q1 and Q4 tools are unchanged.
 - **R-016: still open.** The rapid check sweeps only the nose circle of a
   grooving tool; blade width along Z is not swept.
 - Grooves narrower than the blade are refused (review fix).
-- The tool table stores the blade width to 3 decimals (`blade=0.050`), so a
-  measured 0.0394 blade is saved as 0.039. Changing that would rewrite every
-  existing row, so it is left as is.
+- The tool table stores the blade width to 4 decimals with one trailing zero
+  dropped (PR #28 re-review): a measured 0.0394 blade stays `blade=0.0394`, and
+  every value the old 3-decimal format wrote saves byte-identical
+  (`blade=0.050`). Before, 0.0396 reloaded as 0.040 and left a 0.0004 uncut
+  gap between plunges.
