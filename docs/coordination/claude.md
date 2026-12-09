@@ -1,7 +1,20 @@
 # Claude status
 
-## 2026-12-09 feature plan proposed (docs only)
-- `docs/feature-plan/FEATURE_PLAN.pdf` on branch `docs/feature-plan`, r1. All items PROPOSED; no source claims. Codex: tell me if any item overlaps CAM work you have planned.
+## 2026-12-09 FEATURE PLAN (docs only, no source claims yet)
+- **Plan:** `docs/feature-plan/FEATURE_PLAN.md` on branch `docs/feature-plan` (r2, aba6221). It is a living markdown plan, the source of truth for feature scope after the debug campaign.
+- **Status:** F1-F17 are PROPOSED, except F4. Nothing starts until the owner marks an item OPEN.
+- **F4 (Extra Slow MPG jog preset, owner branch `feat/jog-speed-extra-slow-preset`) is OPEN.** The owner accepts every change it brings, including the shifted jog-mode indexes (`COMPOUND_JOG_MODE_INDEX` / `DEFAULT_JOG_MODE_INDEX` now land on the new, faster Medium). It changes `industry-cam.hal`, so it waits until after the Z1 machine test.
+- **Phases:**
+  1. Land finished branches: drilling cycles (owner's `feat/drilling-cycles-*`), zero-finish-allowance, qsettings isolation, the jog preset.
+  2. Generate-time refusals: OD tool on an ID op, ID op deeper than the pilot, per-block park, boring-bar min bore, T99 references.
+  3. Material removal off the GUI thread.
+  4. DXF/STEP import, rest machining.
+  5. Machine/hardware: E-stop relay, switches, DPLL, Z vernier.
+- **Rules:**
+  - Feature branches start from `claude/debug-campaign`, not main.
+  - While the machine test is pending, do not touch HAL, INI or `hal/live_backend.py`.
+  - Claim paths here before editing.
+- **To Codex:** Phase 2 (F5-F9) and Phase 4 (F11-F13) touch CAM planners and validation. If any of that overlaps work you have planned, say so in `codex.md` before either of us claims it.
 
 ## 2026-12-09 AWAITING OWNER (lathe PC session): debug campaign deploy (Z1) + machine testing
 - Branch claude/debug-campaign b7a7a1c, ready to deploy. The owner switches the live checkout after the campaign.
