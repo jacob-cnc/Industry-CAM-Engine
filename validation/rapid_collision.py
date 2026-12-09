@@ -54,7 +54,28 @@ class RapidReport:
         return self.hit_depth > HIT_DEPTH
 
 
+def _drill_silhouette(tool) -> Polygon:
+    """A drill as the screens draw it (geometry/tool_outline, Q9): tip at the
+    controlled point (0, 0), conical point to the full diameter, body +Z."""
+    from geometry.tool_outline import tool_outline
+    from models.tool import InsertSpec
+    spec = InsertSpec(orientation=9, nose_radius=tool.nose_radius, front_angle=0.0,
+                      back_angle=0.0, shape="drill", ic=2.0 * tool.nose_radius,
+                      point_angle=tool.tip_angle)
+    return Polygon(tool_outline(spec).outline)
+
+
 def _sweep(tool, pts, mode_id: bool):
+    from models.tool import ToolType
+    if tool.tool_type == ToolType.DRILLING:
+        # A drill is not a nose circle: a circle of radius D/2 about the tip
+        # reaches D/2 ahead of the point (a false hit on every approach to a
+        # clearance plane closer than D/2 to the face) and is wider than the
+        # point's cone. Straight moves only (a drill never arcs).
+        w = _drill_silhouette(tool)
+        hulls = [Polygon(_translate(w, *a) + _translate(w, *b)).convex_hull
+                 for a, b in zip(pts, pts[1:], strict=False)]
+        return unary_union(hulls or [Polygon(_translate(w, *pts[0]))])
     off = nose_offset(tool)
     cpts = [(r + off[0], z + off[1]) for r, z in pts]
     R = max(tool.nose_radius, 1e-6)
@@ -129,18 +150,19 @@ def program_material(plan_results, ops=()):
     Union of every profile block's bar (material_at_start), minus the largest
     pilot hole any of them records (an OD block on a drilled bar usually leaves
     its pilot at 0). With no profile block, an approximation from the thread /
-    groove blocks: ops = [(internal, diameter, lowest_z)] -> OD: solid to that
-    diameter; ID: a 1" wall outside it; from Z0 to .25 past the lowest Z."""
+    groove / drilling blocks: ops = [(internal, diameter, lowest_z[, face_z])]
+    -> OD: solid to that diameter; ID: a 1" wall outside it; from the face
+    (Z0 unless given: a drilling block's Z Start) to .25 past the lowest Z."""
     from models.profile import MachiningMode
     parts, r_pilot = [], 0.0
     for pr in plan_results:
         parts.append(material_at_start(pr, pr.profile.mode == MachiningMode.ID))
         r_pilot = max(r_pilot, pr.stock.pilot_hole_dia / 2.0)
     if not parts:
-        for internal, dia, z_low in ops:
-            r = dia / 2.0
-            parts.append(box(r, z_low - 0.25, r + 1.0, 0.0) if internal
-                         else box(0.0, z_low - 0.25, r, 0.0))
+        for internal, dia, z_low, *face in ops:
+            r, z_top = dia / 2.0, (face[0] if face else 0.0)
+            parts.append(box(r, z_low - 0.25, r + 1.0, z_top) if internal
+                         else box(0.0, z_low - 0.25, r, z_top))
     if not parts:
         return Polygon()
     mat = unary_union(parts)
