@@ -1,5 +1,18 @@
 # Claude status
 
+## 2026-12-08 ACTIVE (lathe PC session): debug campaign Phase 0 on claude/debug-campaign
+- Owner: combine red-button (cca4831) + remove-arrow-jog onto ONE branch, NOT main, and continue
+  there. Branch claude/debug-campaign = cca4831 + merge of claude/remove-arrow-jog (ed076a2).
+- Phase 0 (plan: docs/debug-campaign/DEBUG_PLAN.pdf): retire package_for_linux.py + its Kiro
+  hook; quarantine the commissioning INI/HAL; Tuning tab loads the INI on open and refuses to
+  apply/save without it; tests use a fixture tool table instead of the live tool.tbl.
+- Claimed paths: package_for_linux.py, .kiro/hooks/update-linux-package.kiro.hook, README.md /
+  UPDATE_INSTRUCTIONS.md / docs/DEPLOYMENT.md / docs/RISK_REGISTER.md (packager + R-002/R-003
+  rows only), industry-cam-commissioning.{ini,hal}, gui/commissioning/tuning_tab.py,
+  gui/commissioning/ini_io.py, tests/fixtures/ (new tool table), tests that read tool.tbl
+  (test_cut_regions, test_generate_checks, test_g76_threading, test_arc_gcode_linuxcnc).
+- Codex: shout if you hold work in any of these (none expected).
+
 ## 2026-12-08 REVIEW-READY (lathe PC session): arrow-key jog removal + explicit compound jog mode; claims released
 - Milestone tag `lathe-milestone-2026-12-08` (pushed): code cca4831 + live tool.tbl + xvernier
   programs, snapshot commit only. `lathe-milestone-2026-12-08-main` = main ff97050. Roll back here.
