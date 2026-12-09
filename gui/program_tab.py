@@ -1777,6 +1777,8 @@ class ProgramTab(QWidget):
             block.tool_number = int(data["tool_number"])
         tool_def = self._resolve_tool_for_block(block)        # refuses a missing tool
         params = DrillingParams.from_saved(data, block.tool_number)
+        if data.get("load_note"):            # converted from the pre-rework format
+            self._generate_notes.append(f"{block.display_label}: {data['load_note']}")
         try:
             moves = DrillingPlanner().plan(params, tool_def)
         except ValueError as exc:
@@ -2206,6 +2208,13 @@ class ProgramTab(QWidget):
                 tool_number=entry.get("tool_number", 1), enabled=entry.get("enabled", True),
                 label=entry.get("label", ""), visible=entry.get("visible", True))
             block.params_data = deepcopy(params)
+            if block.is_drilling and "r_plane" in params:
+                # saved before the 2026-12-09 rework: convert once, here, with
+                # the block's tool (a depth to full diameter needs its point)
+                from models.program import migrate_legacy_drilling
+                tn = int(params.get("tool_number") or block.tool_number)
+                tool = self._tool_resolver(tn) if self._tool_resolver else None
+                block.params_data = migrate_legacy_drilling(params, tool)
             blocks.append(block)
         selected = next((b for b in blocks if b.block_id == data.get("active_block_id")), None)
         if selected is None:

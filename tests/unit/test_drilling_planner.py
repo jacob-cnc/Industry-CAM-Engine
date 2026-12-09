@@ -125,3 +125,60 @@ def test_new_format_round_trips():
                                        "peck_style", "peck_amount", "retract_amount",
                                        "dwell")}
     assert DrillingParams.from_saved(data, 6) == p
+
+
+# --- review on PR #20: legacy shoulder / through depth, absurd peck counts ---
+
+from models.program import migrate_legacy_drilling  # noqa: E402
+from planners.drilling_planner import MAX_PECKS  # noqa: E402
+
+LEGACY = {"operation": "drill", "z_start": 0.0, "depth": 0.5, "depth_to_tip": False,
+          "through_hole": False, "clearance": 0.1, "r_plane": 0.1, "peck_enabled": True,
+          "peck_increment": 0.15, "full_retract": True, "dwell": 0.0, "feed": 0.003,
+          "spindle_rpm": 800, "tool_number": 6, "stock_dia": 1.0, "stock_length": 2.0}
+
+
+@pytest.mark.parametrize("kw", [dict(depth_to_tip=False, through_hole=False),
+                                dict(depth_to_tip=True, through_hole=True),
+                                dict(depth_to_tip=False, through_hole=True)])
+def test_legacy_shoulder_or_through_depth_keeps_the_tip_where_the_old_program_put_it(kw):
+    # reviewer's example: D.250 118 deg, face Z0, depth .500 to the shoulder ->
+    # the pre-rework planner put the tip at Z-0.5751
+    out = migrate_legacy_drilling(dict(LEGACY, **kw), make_tool(dia=0.25))
+    assert round(out["z_end"], 4) == -0.5751
+    assert "converted" in out["load_note"] and "Z-0.5751" in out["load_note"]
+    assert DrillingParams.from_saved(out, 6).z_end == out["z_end"]
+
+
+def test_legacy_depth_to_tip_is_unchanged_and_has_no_note():
+    out = migrate_legacy_drilling(dict(LEGACY, depth_to_tip=True), make_tool())
+    assert out["z_end"] == -0.5 and "load_note" not in out
+
+
+@pytest.mark.parametrize("tool", [None, make_tool(dia=0.0)])
+def test_legacy_shoulder_depth_with_unknown_drill_is_not_guessed(tool):
+    out = migrate_legacy_drilling(LEGACY, tool)
+    assert out["z_end"] == -0.5
+    assert "Check Z end" in out["load_note"]
+
+
+def test_a_flat_point_legacy_tool_adds_no_tip_length():
+    t = ToolDef(tool_number=6, nose_radius=0.125, tip_angle=180.0, edge_length=0.0,
+                orientation=ToolOrientation.CENTER, direction=ToolDirection.NEUTRAL,
+                tool_type=ToolType.DRILLING)
+    assert migrate_legacy_drilling(LEGACY, t)["z_end"] == -0.5
+
+
+@pytest.mark.parametrize("style", ["full_retract", "chip_break"])
+def test_a_hand_edited_tiny_peck_is_refused_before_planning(style):
+    # reviewer's example: Z start .100, Z end -.500, peck .000001 = 600,000 pecks
+    p = make_params(peck_style=style, peck_amount=0.000001)
+    with pytest.raises(ValueError, match=r"0\.6000 from Z start.*more than 1000 pecks"):
+        DrillingPlanner().plan(p, make_tool())
+
+
+def test_the_peck_limit_itself_still_plans():
+    p = make_params(peck_style="chip_break", z_start=0.0, z_end=-1.0,
+                    peck_amount=1.0 / MAX_PECKS)
+    feeds = [m for m in DrillingPlanner().plan(p, make_tool()) if m.move_type == MoveType.FEED]
+    assert len(feeds) == MAX_PECKS

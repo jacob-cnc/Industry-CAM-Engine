@@ -248,3 +248,54 @@ def test_old_saved_drill_block_loads_into_the_panel():
                                                     800, 6)
     assert set(v) == {"tool_number", "spindle_rpm", "feed", "z_start", "z_end",
                       "peck_style", "peck_amount", "retract_amount", "dwell"}
+
+
+def _loaded_tab(blocks, tmp_path):
+    from gui.program_tab import ProgramTab
+    tab = ProgramTab()
+    tab.set_tool_resolver(_resolver(_table_path(str(tmp_path / "tbl"))))
+    tab._load_program_data({"version": 2, "blocks": copy.deepcopy(blocks)})
+    return tab
+
+
+def _close(tab):
+    tab.close()
+    tab.deleteLater()
+    _app.processEvents()
+
+
+def test_a_legacy_shoulder_depth_block_is_converted_once_on_load(tmp_path):
+    """Review on PR #20: T6 is D.250 118 deg; depth .500 to the full diameter
+    from Z0 put the tip at Z-0.5751 in the old program, and still does."""
+    old = copy.deepcopy(OLD_DRILL)
+    old["params"]["depth_to_tip"] = False
+    tab = _loaded_tab([old], tmp_path)
+    try:
+        params = tab._block_list.get_blocks()[0].params_data
+        assert "r_plane" not in params and round(params["z_end"], 4) == -0.5751
+        tab._drilling_panel.set_values(params)
+        assert round(tab._drilling_panel.get_values()["z_end"], 4) == -0.5751
+        assert "converted" in tab._drilling_panel._load_note.text()
+        assert "load_note" not in tab._drilling_panel.get_values()     # one time only
+    finally:
+        _close(tab)
+
+
+def test_a_legacy_shoulder_depth_block_with_an_unknown_tool_asks_to_check(tmp_path):
+    old = copy.deepcopy(OLD_DRILL)
+    old["params"].update(depth_to_tip=False, tool_number=42)
+    old["tool_number"] = 42
+    tab = _loaded_tab([old], tmp_path)
+    try:
+        params = tab._block_list.get_blocks()[0].params_data
+        assert params["z_end"] == -0.5 and "Check Z end" in params["load_note"]
+    finally:
+        _close(tab)
+
+
+def test_a_hand_edited_tiny_peck_is_refused(tmp_path):
+    # the bad block is not the one shown, so the panel's .001 minimum never sees it
+    raised = []
+    code, status, _errors = _generate([_drill(1), _drill(2, peck=0.000001)], tmp_path, raised)
+    assert not code
+    assert raised and "more than 1000 pecks" in str(raised[0]), (status, raised)

@@ -6,6 +6,7 @@ multi-operation conversational programming system.
 Zero external dependencies.
 """
 
+import math
 from dataclasses import dataclass, field
 
 
@@ -159,15 +160,7 @@ class DrillingParams:
         is the new Z start, the tip goes to (face Z - depth), and the peck
         flags become a peck style. Fields the path doesn't use (operation,
         stock, depth reference, through hole) are ignored."""
-        d = dict(data)
-        if "r_plane" in d:                         # pre-rework format
-            style = ("none" if not d.get("peck_enabled", True)
-                     else "full_retract" if d.get("full_retract", True) else "chip_break")
-            d = {"spindle_rpm": d.get("spindle_rpm", 1200), "feed": d.get("feed", 0.004),
-                 "z_start": d["r_plane"],
-                 "z_end": d.get("z_start", 0.0) - d.get("depth", 0.5),
-                 "peck_style": style, "peck_amount": d.get("peck_increment", 0.1),
-                 "retract_amount": 0.010, "dwell": d.get("dwell", 0.0)}
+        d = migrate_legacy_drilling(data) if "r_plane" in data else dict(data)
         return cls(
             tool_number=int(tool_number),
             spindle_rpm=float(d.get("spindle_rpm", 1200)),
@@ -179,6 +172,55 @@ class DrillingParams:
             retract_amount=float(d.get("retract_amount", 0.010)),
             dwell=float(d.get("dwell", 0.0)),
         )
+
+
+def legacy_tip_length(drill_diameter: float, point_angle: float) -> float:
+    """Axial length of a drill's conical point, (D/2) / tan(point/2), exactly as
+    the pre-rework planner computed it; 0 for a flat point (>= 180 deg)."""
+    if point_angle >= 180.0:
+        return 0.0
+    return (drill_diameter / 2.0) / math.tan(math.radians(point_angle / 2.0))
+
+
+def migrate_legacy_drilling(data: dict, tool=None) -> dict:
+    """New-format fields for a drilling block saved before the 2026-12-09
+    rework (it has ``r_plane``). Its R plane becomes Z start, its peck flags a
+    peck style. Its depth was measured from the face (``z_start``):
+      to the tip (``depth_to_tip`` and not a through hole): Z end = face - depth;
+      to the full diameter (shoulder) or a through hole: the old planner put the
+        tip one point length deeper, Z end = face - depth - (D/2)/tan(point/2),
+        with D = 2 x tool nose radius and the point = tool tip angle.
+    The shoulder / through form needs ``tool`` (a ToolDef). Without it, or when
+    its diameter or point angle is unknown (<= 0), Z end stays face - depth and
+    ``load_note`` asks the operator to check Z end; a converted depth also gets
+    a ``load_note``, shown once in the drilling panel."""
+    face, depth = float(data.get("z_start", 0.0)), float(data.get("depth", 0.5))
+    style = ("none" if not data.get("peck_enabled", True)
+             else "full_retract" if data.get("full_retract", True) else "chip_break")
+    out = {"tool_number": data.get("tool_number"),
+           "spindle_rpm": data.get("spindle_rpm", 1200), "feed": data.get("feed", 0.004),
+           "z_start": data["r_plane"], "z_end": face - depth,
+           "peck_style": style, "peck_amount": data.get("peck_increment", 0.1),
+           "retract_amount": 0.010, "dwell": data.get("dwell", 0.0)}
+    if out["tool_number"] is None:
+        del out["tool_number"]
+    to_shoulder = data.get("through_hole", False) or not data.get("depth_to_tip", True)
+    if not to_shoulder:
+        return out
+    what = "through hole" if data.get("through_hole", False) else "depth to full diameter"
+    dia = 2.0 * tool.nose_radius if tool is not None else 0.0
+    point = tool.tip_angle if tool is not None else 0.0
+    if dia <= 0.0 or point <= 0.0:
+        out["load_note"] = (
+            f"Check Z end: this block was saved as {depth:.4f} deep ({what}). The old "
+            f"program put the drill tip deeper by the point length, but the tool's "
+            f"diameter or point angle is unknown, so Z end was left at Z{face - depth:.4f}.")
+        return out
+    out["z_end"] = face - depth - legacy_tip_length(dia, point)
+    out["load_note"] = (
+        f"Z end converted from the old {what} form: {depth:.4f} deep from Z{face:.4f} "
+        f"with a D{dia:.4f} {point:g} deg drill puts the tip at Z{out['z_end']:.4f}.")
+    return out
 
 
 @dataclass

@@ -8,8 +8,9 @@ contract: ``params_changed`` / ``get_values()`` / ``set_values()`` /
 """
 
 from PyQt5.QtCore import pyqtSignal
-from PyQt5.QtWidgets import QComboBox, QFormLayout, QSpinBox, QVBoxLayout, QWidget
+from PyQt5.QtWidgets import QComboBox, QFormLayout, QLabel, QSpinBox, QVBoxLayout, QWidget
 
+from gui.colors import COLORS, FONTS
 from gui.components.numeric_field import NumericField, NumericFieldConfig
 from models.program import DrillingParams
 
@@ -83,6 +84,13 @@ class DrillingPanel(QWidget):
         form.addRow("Bottom Dwell:", self._dwell)
 
         layout.addLayout(form)
+        # one-time note from loading a block saved in the pre-rework format
+        self._load_note = QLabel()
+        self._load_note.setWordWrap(True)
+        self._load_note.setStyleSheet(
+            f"color: {COLORS['status_warning']}; font-size: {FONTS['small_size']}pt;")
+        self._load_note.setVisible(False)
+        layout.addWidget(self._load_note)
         layout.addStretch()
         self._update_visibility()
 
@@ -142,6 +150,11 @@ class DrillingPanel(QWidget):
         self._peck_amount.set_value(p.peck_amount)
         self._retract_amount.set_value(p.retract_amount)
         self._dwell.set_value(p.dwell)
+        # shown once: get_values() does not carry it, so the block forgets it
+        # when its fields are saved back
+        note = data.get("load_note", "")
+        self._load_note.setText(note)
+        self._load_note.setVisible(bool(note))
         self._update_visibility()
 
     def get_tool_number(self) -> int:
