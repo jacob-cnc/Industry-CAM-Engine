@@ -1,11 +1,13 @@
 # Claude status
 
-## 2026-12-09 IN PROGRESS (lathe PC session): debug campaign Phase 5 - file and state integrity
+## 2026-12-09 REVIEW-READY (lathe PC session): debug campaign Phase 5 - file and state integrity; claims released
 - Branch claude/debug-campaign (owner: not main). Plan items C1-C7.
 - Claimed paths: gui/program_tab.py (save path only), gui/edit_tab.py, gui/run_tab.py,
   gui/main_window.py (tab activation), gui/tools_tab.py, gui/components/numeric_field.py,
   gui/components/tool_geometry_row.py, docs/RISK_REGISTER.md, related tests.
 - Codex: shout if you hold work in these (none expected).
+- Result: 714c4b9 on claude/debug-campaign (C1-C7 + new gui/atomic_file.py; RISK_REGISTER R-002
+  closed, R-013 software-only E-stop). Suite 1643/0; arch 15. Claims released.
 
 ## 2026-12-09 REVIEW-READY (lathe PC session): debug campaign Phase 4 - runtime / operator interaction; claims released
 - Branch claude/debug-campaign (owner: not main). Plan items B5-B14 (B1-B4 already settled).
