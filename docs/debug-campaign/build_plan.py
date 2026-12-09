@@ -23,7 +23,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 
 TITLE = "Industry-CAM Debug Campaign - Plan & Progress"
 STARTED = "2026-12-08"
-REVISION = 3  # bump on every rebuild that changes content
+REVISION = 4  # bump on every rebuild that changes content
 
 BASELINE = [
     ("Milestone (roll back here)",
@@ -33,12 +33,14 @@ BASELINE = [
     ("Test suite", "1544 passed / 2 failed (known: T4 VNMG R.032 vs R.025/R.03 arcs)"),
     ("Architecture check", "15 errors (= recorded baseline)"),
     ("GitHub sync", "local == GitHub; claude/zero-finish-allowance pushed 2026-12-08"),
+    ("Campaign branch", "claude/debug-campaign = red-button cca4831 + remove-arrow-jog; all campaign work "
+     "lands here, NOT on main (owner 2026-12-08). Worktree ~/linuxcnc/worktrees/debug-campaign"),
 ]
 
 RULES = [
     "Reproduce first: every fix starts as a failing test or a saved probe.",
     "One claude/* branch per phase; claim paths on agent-sync before editing.",
-    "Done = suite green with LinuxCNC down + architecture check not worse + rs274 runs the generated programs.",
+    "Done = on claude/debug-campaign with suite green with LinuxCNC down + architecture check not worse + rs274 runs the generated programs.",
     "Machine checks only with the owner present; one-shot halcmd reads, never pollers; low speed.",
     "Anything outside this list goes to the Parking Lot, not into the current branch.",
 ]
@@ -51,13 +53,17 @@ ITEMS = [
      "Annotated tags + config tarball before any change.", "done",
      "lathe-milestone-2026-12-08 pushed 2026-12-08"),
     ("A6a", "P0", "package_for_linux.py can rmtree the repo root",
-     "R-003 still true. Guard or retire the script.", "open", ""),
+     "R-003 still true. Guard or retire the script.", "done",
+     "Retired: script + Kiro auto-run hook removed, docs point to Git deploy, R-003 closed (ec9e394)"),
     ("A6b", "P0", "Commissioning INI = Z runaway",
-     "industry-cam-commissioning.ini uses the live HAL with +27093 / +5080 Z signs. Quarantine.", "open", ""),
+     "industry-cam-commissioning.ini uses the live HAL with +27093 / +5080 Z signs. Quarantine.", "done",
+     "Moved to archive/commissioning-2026-05/*.DO-NOT-RUN with README (0ce0237)"),
     ("A6c", "P0", "Tuning tab writes stale defaults",
-     "Never loads the INI at construction (step 8000, P 1000). Load on open; refuse save without it.", "open", ""),
+     "Never loads the INI at construction (step 8000, P 1000). Load on open; refuse save without it.", "done",
+     "INI loaded at construction; fields start empty; Save/Apply disabled + refused until loaded; 4 tests (92abe91)"),
     ("E1", "P3", "Tests pinned to the live tool.tbl",
-     "Use a fixture table so results don't depend on the machine's table (fixes the 2 known failures).", "open", ""),
+     "Use a fixture table so results don't depend on the machine's table (fixes the 2 known failures).", "done",
+     "tests/fixtures/tool.tbl + tests/fixture_paths.py; suite with live VNMG table: 1564 passed / 0 failed (a6403a6)"),
 
     # ---------------- Phase 1 ----------------
     ("PHASE", "1", "Multi-block program assembly", "", "", ""),
@@ -120,7 +126,7 @@ ITEMS = [
     ("B4", "P1", "Compound activation forces velocity mode", "", "review",
      "REVISED: owner accepts velocity mode. Explicit COMPOUND_JOG_MODE_INDEX = 4 (Medium) "
      "in hal/constants.py; activation always selects it; velocity pick no longer exits compound. "
-     "branch claude/remove-arrow-jog (dd28c25 + d-test fix) - suite 1553/0; awaiting owner GUI/machine check + merge"),
+     "on claude/debug-campaign (dd28c25) - suite green; awaiting owner GUI/machine check"),
     ("B5", "P1", "Long MDI (>~6 s) aborted; GUI frozen meanwhile", "", "open", ""),
     ("B6", "P1", "GUI-thread blocking undermines red pause; resume halui-only", "", "open", ""),
     ("B7", "P1", "Tools tab Set X/Z ignores mm mode; raw MDI switch", "", "open", ""),
@@ -153,7 +159,7 @@ ITEMS = [
 
 PARKING_LOT = [
     "Drilling-cycle branches (feat/drilling-cycles-phase1/2/2b) on GitHub, unmerged.",
-    "claude/red-button-via-gui (cca4831) review-ready, unmerged; live checkout runs it.",
+    "Live checkout still on claude/red-button-via-gui; moving it to claude/debug-campaign is the owner's call.",
     "PR #7/#8 superseded (close); PR #9 docs open.",
 ]
 
@@ -165,6 +171,10 @@ LOG = [
                    "COMPOUND_JOG_MODE_INDEX added. B1-B3 dropped, B4 revised -> review."),
     ("2026-12-08", "Full suite on claude/remove-arrow-jog: 1553 passed / 0 failed (committed tool.tbl). "
                    "Fixed a test-isolation issue in the new compound tests."),
+    ("2026-12-08", "Owner: combine red-button + remove-arrow-jog on one branch (claude/debug-campaign), not main; "
+                   "continue Phase 0 there."),
+    ("2026-12-08", "Phase 0 complete: A6a ec9e394, A6b 0ce0237, A6c 92abe91, E1 a6403a6. Suite (live VNMG table) "
+                   "1564/0; architecture 15 errors (baseline)."),
 ]
 
 # ---------------------------------------------------------------------------
