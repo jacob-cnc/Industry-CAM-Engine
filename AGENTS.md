@@ -6,7 +6,7 @@ machine safety, traceability, and verified behavior as primary requirements.
 ## Start Here
 
 Follow the team protocol: `docs/coordination/README.md` on branch `agent-sync`
-(revision 2, owner, 2026-12-09). Read the live copy, not the one in your feature
+(revision 2.1, owner, 2026-12-09). Read the live copy, not the one in your feature
 branch:
 
 ```bash
@@ -15,9 +15,13 @@ git fetch origin agent-sync && git show origin/agent-sync:docs/coordination/READ
 
 In short: Kiro Crew, Codex and Claude have equal scope. Work items are GitHub
 issues; claim one with your `claimed:<agent>` label and open a draft PR. Every
-PR is reviewed by a different agent. Claude on the lathe PC is the **Gate**: the
-only agent that deploys to the live checkout and records machine evidence, with
-the owner present. The owner merges. Check GitHub at the start of a session,
+PR is reviewed by a different agent; for a Kiro PR an independent Kiro reviewer
+on another model family counts. Claude on the lathe PC is the **Gate**: the only
+agent that deploys to the live checkout and records machine evidence, with the
+owner present. Nothing merges to `main` until the Gate and the owner have
+reviewed its live machine and software behavior; the owner merges. Kiro builds
+stay on their own `kiro/*` branches for the Gate and the owner to integrate.
+Check GitHub at the start of a session,
 before claiming, before pushing and before a deploy.
 
 Before substantial work, read:

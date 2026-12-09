@@ -128,6 +128,10 @@ A branch is ready to merge when:
 - Current-state and risk documents are updated when needed.
 - Motion-affecting work clearly states software-verified versus machine-verified.
 - Deployment and rollback implications are known.
+- An agent other than the author has reviewed the head commit (`Reviewed: <agent> @ <commit>`);
+  for a Kiro-authored PR an independent `kiro-review` reviewer counts (protocol r2.1).
+- For `main`: the Gate (Claude on the lathe PC) and the owner have reviewed its live
+  machine and software behavior together. Only the owner merges.
 
 ## Release and Known-Good Markers
 
@@ -150,5 +154,5 @@ At the end of a meaningful session:
 2. Write or update the handoff.
 3. Update `docs/CURRENT_STATE.md` if machine or project status changed.
 4. Update `docs/RISK_REGISTER.md` if a risk was created, changed, or closed.
-5. Push the branch or known-good main state.
+5. Push your own branch (Kiro builds stay on `kiro/*`). Only the owner merges to `main`.
 6. Notify the project-coordination thread with the commit and exact next step.
