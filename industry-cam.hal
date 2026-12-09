@@ -40,7 +40,7 @@ loadrt near names=near-spindle
 loadrt mux8 names=mux8.jogscale-x,mux8.jogscale-z
 
 # OR gate for jog-vel-mode: velocity mode when sel1 OR sel2 is HIGH
-loadrt or2 names=or2.jog-vel-mode,or2.program-active
+loadrt or2 names=or2.jog-vel-mode,or2.program-active,or2.program-or-auto,or2.estop-fault
 
 # Compound-slide jog routing (see section 11 below)
 #   mux-gen.00 = X jog-counts mux, mux-gen.01 = Z jog-counts mux (s32 in -> s32 out)
@@ -58,6 +58,7 @@ setp debounce.0.delay 5
 # 2. Add functions to servo thread
 # ----------------------------------------------------------------------------
 addf hm2_7i96s.0.read          servo-thread
+addf or2.estop-fault                servo-thread   # button OR Mesa watchdog bite
 addf estop-latch.0                  servo-thread   # right after the read: E-stop input first
 # Jog routing must run between hm2 read and motion-controller so the joints see
 # this cycle's MPG counts and the current jog-enable gate.
@@ -65,6 +66,7 @@ addf mux-gen.00                     servo-thread
 addf mux-gen.01                     servo-thread
 addf not.compound-jog-inhibit       servo-thread
 addf or2.program-active             servo-thread
+addf or2.program-or-auto            servo-thread
 addf not.program-active             servo-thread
 addf and2.mpg-jog-gate              servo-thread
 addf and2.mpg-jog-idle              servo-thread
@@ -226,7 +228,14 @@ net spindle-at-speed near-spindle.out        => spindle.0.at-speed
 # user-enable-out TRUE through an external E-stop.) A HAL net has one driver,
 # so the button can never just be added to the old estop-loop net.
 net estop-user-enable  iocontrol.0.user-enable-out      =>  estop-latch.0.ok-in
-net estop-button-fault hm2_7i96s.0.gpio.004.in_not      =>  estop-latch.0.fault-in
+# Mesa watchdog (debug campaign B10, 2026-12-09): after an Ethernet stall the
+# 7i96s stops stepping and its inputs go stale (the E-stop could read
+# "released"); LinuxCNC kept running on them. A bite now latches ESTOP too.
+# has_bit stays TRUE until LinuxCNC restarts, so Reset is refused until then -
+# deliberate: restart before trusting the Mesa I/O again.
+net estop-button-fault hm2_7i96s.0.gpio.004.in_not      =>  or2.estop-fault.in0
+net estop-watchdog     hm2_7i96s.0.watchdog.has_bit     =>  or2.estop-fault.in1
+net estop-fault        or2.estop-fault.out              =>  estop-latch.0.fault-in
 net estop-reset        iocontrol.0.user-request-enable  =>  estop-latch.0.reset
 net estop-loop         estop-latch.0.ok-out             =>  iocontrol.0.emc-enable-in
 
@@ -379,9 +388,15 @@ net mpg-jog-enable       and2.mpg-jog-idle.out => joint.0.jog-enable joint.1.jog
 # halui absorbs count changes while count-enable is FALSE (halui.cc keeps its
 # old count either way), so enabling at cycle start causes no jump. Limits:
 # feed 0 .. [DISPLAY]MAX_FEED_OVERRIDE (2.0), rapid 0 .. 1.0 (halui, fixed).
+# Also while in AUTO (debug campaign B11, 2026-12-09): is-running drops once
+# the interpreter has read the whole file, with motion still queued (lathe
+# 2026-11-08: IDLE with 82 moves left) - the knobs went dead for the last cuts.
+# The GUI returns to MANUAL once the program has no work left.
 net program-running      halui.program.is-running => or2.program-active.in0
 net program-paused       => or2.program-active.in1
-net program-active       or2.program-active.out => not.program-active.in halui.feed-override.count-enable halui.rapid-override.count-enable
+net program-run-or-pause or2.program-active.out => or2.program-or-auto.in0
+net mode-is-auto         halui.mode.is-auto => or2.program-or-auto.in1
+net program-active       or2.program-or-auto.out => not.program-active.in halui.feed-override.count-enable halui.rapid-override.count-enable
 net program-not-active   not.program-active.out => and2.mpg-jog-idle.in1
 net mpg-x-counts         => halui.feed-override.counts
 net mpg-z-counts         => halui.rapid-override.counts
