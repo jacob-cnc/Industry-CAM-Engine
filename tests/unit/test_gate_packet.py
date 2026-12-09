@@ -119,6 +119,11 @@ def test_report_block_numbers_every_checklist_item():
     ("industry-cam.hal", True), ("industry-cam.ini", True), ("postgui.hal", True),
     ("hal/live_backend.py", True), ("tool.tbl", True),
     ("planners/finish_planner.py", False), ("docs/industry-cam.hal.md", False),
+    # review #12 (Claude): offsets, RT component, jog/compound routing, launchers
+    ("industry-cam.var", True), ("rtcomp/xvernier.comp", True), ("hal/compound_router.py", True),
+    ("hal/compound_logic.py", True), ("x-vernier-close.hal", True), ("display_gui.sh", True),
+    ("set-cpu-performance.sh", True), ("hal/mock_backend.py", False),
+    ("archive/industry-cam-commissioning.hal", False), ("scripts/xvernier/fit.sh", False),
 ])
 def test_machine_files(path, machine):
     assert bool(gp.MACHINE_FILES.match(path)) is machine
@@ -149,9 +154,9 @@ def test_rendered_deploy_command_quotes_the_branch():
     pr = _pr(head="kiro/f1-drilling", sha="a" * 40, title="t", url="u", reviewed=["codex"],
              stale_reviews=[], not_ready=[])
     text = gp.render([pr], "claude/debug-campaign", None, None, [], "2026-12-09")
-    assert "git switch kiro/f1-drilling" in text
+    assert f"git switch -C kiro/f1-drilling {'a' * 40}" in text
     weird = dict(pr, head="kiro/odd name")
-    assert "git switch 'kiro/odd name'" in gp.render([weird], "claude/debug-campaign", None, None, [], "2026-12-09")
+    assert "git switch -C 'kiro/odd name'" in gp.render([weird], "claude/debug-campaign", None, None, [], "2026-12-09")
 
 
 # --- build_branch against a throwaway local origin ------------------------------
@@ -240,3 +245,55 @@ def test_review_links_point_at_the_signing_comment():
 def test_checklist_written_as_a_heading_is_found(heading):
     body = f"## Summary\n\nx\n\n{heading}\n\n1. Air cut.\n2. Soft metal.\n\n## Safety Impact\n\nnone\n"
     assert gp.extract_checklist(body) == ["Air cut.", "Soft metal."]
+
+
+# --- review #12 (Claude, the Gate) ------------------------------------------------
+
+def _run_(conclusion, status="completed", name="suite"):
+    return {"name": name, "status": status, "conclusion": conclusion}
+
+
+@pytest.mark.parametrize("runs,verdict", [
+    ([], "not run"),
+    ([_run_("success", name="lint")], "not run"),
+    ([_run_("success")], "success"),
+    ([_run_("success"), _run_("success")], "success"),
+    ([_run_("success"), _run_("failure")], "failure"),      # push run green, merge run red
+    ([_run_("failure"), _run_("success")], "failure"),
+    ([_run_("success"), _run_(None, status="in_progress")], "pending"),
+    ([_run_("failure"), _run_(None, status="queued")], "failure"),
+    ([_run_("cancelled")], "cancelled"),
+])
+def test_every_ci_run_on_the_head_must_pass(runs, verdict):
+    assert gp.ci_conclusion(runs) == verdict
+
+
+def test_level3_checklist_stops_at_the_next_level3_heading():
+    body = ("## Summary\nx\n### Machine checklist for the Gate\n- air cut A\n"
+            "### Rollback\n- revert 2 commits\n## Other\n")
+    assert gp.extract_checklist(body) == ["air cut A"]
+
+
+def test_plain_checklist_line_stops_at_any_heading():
+    body = "Machine checklist for the Gate:\n1. Air cut.\n### Rollback\n- revert\n"
+    assert gp.extract_checklist(body) == ["Air cut."]
+
+
+def test_deploy_resets_a_stale_local_branch_and_checks_the_commit():
+    sha = "c" * 40
+    text = gp.render([_rendered_pr()], "claude/debug-campaign", "gate/2026-12-09", sha, [], "2026-12-09")
+    deploy = text.split("**Rollback**")[0]
+    assert f"git switch -C gate/2026-12-09 {sha}" in deploy
+    assert f'test "$(git rev-parse HEAD)" = {sha}' in deploy and "WRONG COMMIT - STOP" in deploy
+    assert "Deploy (the Gate, with the owner present)" in text
+
+
+def test_a_refused_push_gives_no_deployable_sha(repo):
+    work, heads = repo
+    sha, _ = gp.build_branch([_p(1, "kiro/a", heads)], "base", "gate/t", True)
+    assert sha                                            # first build pushed
+    _run(work, "branch", "-D", "gate/t")
+    sha2, notes = gp.build_branch([_p(2, "kiro/b", heads)], "base", "gate/t", True)
+    assert sha2 is None                                   # remote differs: no traceback, no deploy
+    assert any("refused" in n and "gate/t-2" in n for n in notes)
+    assert _run(work, "rev-parse", "--abbrev-ref", "HEAD") == "base"

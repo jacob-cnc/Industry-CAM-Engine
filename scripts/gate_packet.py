@@ -36,9 +36,12 @@ REPO = "jacob-cnc/Industry-CAM-Engine"
 CI_CHECK = "suite"                    # job name in .github/workflows/lathe-twin.yml
 CI_WORKFLOW = "lathe-twin"
 # Files whose change makes a PR machine-control whatever its label says.
+# HAL/INI/offsets/tool table, every hal/ module except the mock backend (jog and
+# compound routing live there), RT components, and the root shell scripts (launchers, CPU/RT tuning).
 MACHINE_FILES = re.compile(
-    r"^(industry-cam\.(hal|ini)|postgui\.hal|custom\.hal|x-vernier-[a-z]+\.hal|tool\.tbl"
-    r"|hal/live_backend\.py|hal/constants\.py|hal/ini_values\.py)$")
+    r"^(?:[^/]+\.hal|industry-cam\.(?:ini|var)|tool\.tbl"
+    r"|hal/(?!mock_backend\.py$)[^/]+\.py|rtcomp/.+"
+    r"|[^/]+\.sh)$")
 # r2.1: "kiro-review" is an independent Kiro reviewer and counts for a kiro-authored PR.
 REVIEWED = re.compile(r"Reviewed:\s*(kiro-review|kiro|codex|claude)\s*@\s*([0-9a-f]{7,40})\b", re.I)
 # Only comments from people with write access count. Every agent posts through the
@@ -95,7 +98,8 @@ class GitHub:
 def extract_checklist(body: str) -> list[str]:
     """The PR template's 'Machine checklist for the Gate' block, as item lines.
 
-    Everything after the heading line up to the next '## ' heading. Bullets and
+    Everything after the heading line up to the next heading of the same or a
+    higher level (any heading, when the checklist line is not a heading itself). Bullets and
     numbered lines become items; other non-empty lines are kept as items too, so
     nothing the author wrote is dropped. HTML comments are removed."""
     if not body:
@@ -105,7 +109,8 @@ def extract_checklist(body: str) -> list[str]:
     if not m:
         return []
     rest = body[m.end():]
-    end = re.search(r"^##\s", rest, re.M)
+    level = len(re.match(r"#*", m.group(0)).group(0)) or 6
+    end = re.search(r"^#{1,%d}\s" % level, rest, re.M)
     block = rest[:end.start()] if end else rest
     items = []
     for line in block.split("\n"):
@@ -148,6 +153,36 @@ def review_links(comments: list[dict], head_sha: str) -> list[tuple[str, str]]:
             if head_sha.lower().startswith(sha.lower()):
                 out.append((agent.lower(), c.get("url") or ""))
     return out
+
+
+def ci_conclusion(runs: list[dict]) -> str:
+    """One verdict over every CI_CHECK run on the head commit.
+
+    A PR has several runs of the same job on one SHA (the push run and the
+    pull_request run, which tests the merge with the base); they can differ, so
+    all of them must pass. Any failure wins over pending; pending over success."""
+    mine = [r for r in runs if r.get("name") == CI_CHECK]
+    if not mine:
+        return "not run"
+    bad = [r.get("conclusion") for r in mine
+           if r.get("status") == "completed" and r.get("conclusion") != "success"]
+    if bad:
+        return bad[0] or "failure"
+    if any(r.get("status") != "completed" for r in mine):
+        return "pending"
+    return "success"
+
+
+def deploy_lines(ref: str, sha: str) -> list[str]:
+    """Switch the live checkout to exactly `sha`, and stop loudly if it is not there.
+
+    `switch -C` resets a stale local branch of the same name (a re-gate on the
+    same day) instead of silently reusing it."""
+    q = shlex.quote(ref)
+    return [f"git fetch origin {q}",
+            f"git switch -C {q} {sha}",
+            f'test "$(git rev-parse HEAD)" = {sha} && echo "OK: at {sha[:7]}" '
+            f'|| echo "WRONG COMMIT - STOP, do not start LinuxCNC"']
 
 
 def author_agent(branch: str) -> str:
@@ -206,7 +241,7 @@ def gather(gh: GitHub, numbers: list[int], bases=DEFAULT_BASES) -> list[dict]:
         comments += [{"body": r.get("body") or "", "association": r.get("author_association"), "url": r.get("html_url")}
                      for r in gh.get(f"repos/{{repo}}/pulls/{n}/reviews?per_page=100")]
         runs = gh.get(f"repos/{{repo}}/commits/{sha}/check-runs?per_page=100").get("check_runs", [])
-        ci = next((r["conclusion"] or r["status"] for r in runs if r["name"] == CI_CHECK), "not run")
+        ci = ci_conclusion(runs)
         reviewed, stale = reviews_at(comments, sha)
         links = review_links(comments, sha)
         labels = [lab["name"] for lab in p["labels"]]
@@ -252,8 +287,14 @@ def build_branch(prs: list[dict], base: str, name: str, push: bool) -> tuple[str
                 break                       # a partial branch is never deployable
         sha = None if conflicts else git("rev-parse", "HEAD").stdout.strip()
         if sha and push:
-            git("push", "-q", "origin", f"{name}:{name}")
-            notes.append(f"pushed {name}")
+            r = git("push", "-q", "origin", f"{name}:{name}", check=False)
+            if r.returncode:
+                notes.append(f"push of {name} was refused ({r.stderr.strip() or 'no message'}); "
+                             f"the remote branch probably exists from an earlier build. The local "
+                             f"branch is kept; rebuild under a new name (e.g. {name}-2). Nothing to deploy.")
+                sha = None
+            else:
+                notes.append(f"pushed {name}")
     finally:
         git("switch", "-q", start, check=False)
     if conflicts:
@@ -285,22 +326,20 @@ def render(prs: list[dict], base: str, branch: str | None, branch_sha: str | Non
             "commit with a name other than the author's. Open each review link before deploying.",
             "", "## Rules at the machine", "", STANDING_RULES, ""]
 
-    out += ["## Deploy (owner), with LinuxCNC closed", "", "```bash",
+    out += ["## Deploy (the Gate, with the owner present), with LinuxCNC closed", "", "```bash",
             "cd ~/linuxcnc/configs/industry-cam",
             "git rev-parse --abbrev-ref HEAD; git rev-parse HEAD   # write both down: this is the rollback",
             f"cp tool.tbl ~/linuxcnc/configs/backups/tool.tbl.pre-gate-{today}",
             "cp industry-cam.var ~/linuxcnc/configs/backups/industry-cam.var.pre-gate-" + today,
-            "git status                # stop if anything is modified that you did not expect",
-            "git fetch origin"]
+            "git status                # stop if anything is modified that you did not expect"]
     if build_failed:
         out += ["# STOP: the combined gate branch was not built (see Notes below).",
                 "# Do not deploy any PR from this packet; fix the build and make a new packet."]
     elif branch and branch_sha:
-        out += [f"git switch {shlex.quote(branch)}      # pushed with --push; otherwise push it first",
-                f"git log --oneline -1    # expect {branch_sha[:7]}"]
+        out += [f"# {branch} must be on GitHub (built with --push)", *deploy_lines(branch, branch_sha)]
     elif len(ready) == 1:
         p = ready[0]
-        out += [f"git switch {shlex.quote(p['head'])}", f"git log --oneline -1    # expect {p['sha'][:7]}"]
+        out += deploy_lines(p["head"], p["sha"])
     else:
         out += ["# several PRs: build the combined branch first:",
                 "#   python3 scripts/gate_packet.py --build-branch --push"]
