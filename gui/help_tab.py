@@ -35,6 +35,65 @@ logger = logging.getLogger(__name__)
 # Help Content — structured as (title, html_body) tuples per category
 # =============================================================================
 
+def _machine_tables() -> Dict[str, str]:
+    """Axis / PID pages built from the active INI (debug campaign E6: the
+    hand-written tables had drifted - travel 0-4.25, P 100, FERROR .020 ...)."""
+    from hal.ini_values import ini_num, ini_path
+    import os
+
+    def v(sec, key, fmt="{:g}", scale=1.0):
+        x = ini_num(sec, key, float("nan"))
+        return "-" if x != x else fmt.format(x * scale)
+
+    src = f"<p><i>Read from {os.path.basename(ini_path())} - the INI is the source of truth.</i></p>"
+    axis = f"""
+<h2>Axis Travel and Limits</h2>
+<table border="1" cellpadding="6" cellspacing="0">
+<tr><th>Parameter</th><th>X Axis (diameter)</th><th>Z Axis</th></tr>
+<tr><td>Soft limits (machine)</td><td>{v("JOINT_0","MIN_LIMIT",scale=2)} to {v("JOINT_0","MAX_LIMIT",scale=2)}"</td>
+<td>{v("JOINT_1","MIN_LIMIT")} to {v("JOINT_1","MAX_LIMIT")}"</td></tr>
+<tr><td>Home position (machine)</td><td>{v("JOINT_0","HOME",scale=2)}"</td><td>{v("JOINT_1","HOME")}"</td></tr>
+<tr><td>Max velocity (axis / joint)</td><td>{v("AXIS_X","MAX_VELOCITY")} / {v("JOINT_0","MAX_VELOCITY")} in/s (radius)</td>
+<td>{v("AXIS_Z","MAX_VELOCITY")} / {v("JOINT_1","MAX_VELOCITY")} in/s</td></tr>
+<tr><td>Max acceleration (axis)</td><td>{v("AXIS_X","MAX_ACCELERATION")} in/s²</td><td>{v("AXIS_Z","MAX_ACCELERATION")} in/s²</td></tr>
+<tr><td>Encoder resolution</td><td>5µm (0.0002")</td><td>5µm (0.0002")</td></tr>
+</table>
+<p>No home or limit switches: the machine homes in place; machine zero is the power-up reference.</p>{src}"""
+    pid = f"""
+<h2>PID Tuning Reference</h2>
+<h3>Current Settings</h3>
+<table border="1" cellpadding="6" cellspacing="0">
+<tr><th>Parameter</th><th>X Axis (Joint 0)</th><th>Z Axis (Joint 1)</th></tr>
+<tr><td>P</td><td>{v("JOINT_0","P")}</td><td>{v("JOINT_1","P")}</td></tr>
+<tr><td>I</td><td>{v("JOINT_0","I")}</td><td>{v("JOINT_1","I")}</td></tr>
+<tr><td>D</td><td>{v("JOINT_0","D")}</td><td>{v("JOINT_1","D")}</td></tr>
+<tr><td>FF1</td><td>{v("JOINT_0","FF1")}</td><td>{v("JOINT_1","FF1")}</td></tr>
+<tr><td>Deadband</td><td>{v("JOINT_0","DEADBAND")}"</td><td>{v("JOINT_1","DEADBAND")}"</td></tr>
+<tr><td>FERROR</td><td>{v("JOINT_0","FERROR")}"</td><td>{v("JOINT_1","FERROR")}"</td></tr>
+<tr><td>MIN_FERROR</td><td>{v("JOINT_0","MIN_FERROR")}"</td><td>{v("JOINT_1","MIN_FERROR")}"</td></tr>
+<tr><td>STEP_SCALE</td><td>{v("JOINT_0","STEP_SCALE","{:.3f}")}</td><td>{v("JOINT_1","STEP_SCALE","{:.3f}")}</td></tr>
+<tr><td>ENCODER_SCALE</td><td>{v("JOINT_0","ENCODER_SCALE")}</td><td>{v("JOINT_1","ENCODER_SCALE")}</td></tr>
+</table>
+<p><b>Signs:</b> both STEP_SCALEs are negative and the ENCODER_SCALE signs differ per axis.
+Never flip one sign alone - the loop goes unstable.</p>
+<h3>Tuning Rules for Closed-Loop Steppers</h3>
+<ul>
+<li><b>FF1 = 1.0</b> — does the heavy lifting (velocity feedforward)</li>
+<li><b>P</b> — light proportional correction</li>
+<li><b>I = 0</b> — not needed for steppers</li>
+<li><b>D</b> — small damping if needed</li>
+<li><b>Deadband ≈ 1 encoder count</b> — prevents hunting</li>
+</ul>
+<h3>Diagnostic Patterns</h3>
+<ul>
+<li><b>Hunting at rest</b> → Deadband too small or P too high</li>
+<li><b>FERROR on fast jog only</b> → Motor velocity ceiling hit</li>
+<li><b>Instant FERROR on first click</b> → Sign mismatch (STEP_SCALE vs ENCODER_SCALE)</li>
+<li><b>FERROR on direction reversal</b> → Mechanical backlash</li>
+</ul>{src}"""
+    return {"@@AXIS_LIMITS@@": axis, "@@PID_TUNING@@": pid}
+
+
 HELP_CONTENT: Dict[str, List[Tuple[str, str]]] = {
     "Getting Started": [
         ("Quick Start", """
@@ -260,48 +319,8 @@ code number, keyword, or category.</p>
 <tr><td>Tool Post</td><td>Quick-change, 6 positions</td></tr>
 </table>
 """),
-        ("Axis Limits", """
-<h2>Axis Travel and Limits</h2>
-<table border="1" cellpadding="6" cellspacing="0">
-<tr><th>Parameter</th><th>X Axis</th><th>Z Axis</th></tr>
-<tr><td>Travel</td><td>0 – 4.25" (diameter)</td><td>0 – 23.5"</td></tr>
-<tr><td>Max Velocity</td><td>1.7 in/s</td><td>0.20 in/s *</td></tr>
-<tr><td>Max Acceleration</td><td>10.0 in/s²</td><td>10.0 in/s²</td></tr>
-<tr><td>Encoder Resolution</td><td>0.0002" (5µm)</td><td>0.0002" (5µm)</td></tr>
-<tr><td>Home Position</td><td>4.25" (full retract)</td><td>0.0" (near headstock)</td></tr>
-</table>
-<p>* Z velocity is temporarily capped at 0.20 in/s pending motor investigation.
-The UIM8696PM motor ceiling on Z is ~0.25 in/s.</p>
-"""),
-        ("PID Tuning", """
-<h2>PID Tuning Reference</h2>
-<h3>Current Settings</h3>
-<table border="1" cellpadding="6" cellspacing="0">
-<tr><th>Parameter</th><th>X Axis</th><th>Z Axis</th></tr>
-<tr><td>P</td><td>125</td><td>100</td></tr>
-<tr><td>I</td><td>0</td><td>0</td></tr>
-<tr><td>D</td><td>0.001</td><td>0.0001</td></tr>
-<tr><td>FF1</td><td>1.0</td><td>1.0</td></tr>
-<tr><td>Deadband</td><td>0.0002"</td><td>0.0002"</td></tr>
-<tr><td>FERROR</td><td>0.020"</td><td>0.500"</td></tr>
-<tr><td>MIN_FERROR</td><td>0.005"</td><td>0.100"</td></tr>
-</table>
-<h3>Tuning Rules for Closed-Loop Steppers</h3>
-<ul>
-<li><b>FF1 = 1.0</b> — does the heavy lifting (velocity feedforward)</li>
-<li><b>P = 50–200</b> — light proportional correction</li>
-<li><b>I = 0</b> — not needed for steppers</li>
-<li><b>D = 0.0001–0.001</b> — small damping if needed</li>
-<li><b>Deadband = 1 encoder count</b> (0.0002") — prevents hunting</li>
-</ul>
-<h3>Diagnostic Patterns</h3>
-<ul>
-<li><b>Hunting at rest</b> → Deadband too small or P too high</li>
-<li><b>FERROR on fast jog only</b> → Motor velocity ceiling hit</li>
-<li><b>Instant FERROR on first click</b> → Sign mismatch (STEP_SCALE vs ENCODER_SCALE)</li>
-<li><b>FERROR on direction reversal</b> → Mechanical backlash</li>
-</ul>
-"""),
+        ("Axis Limits", "@@AXIS_LIMITS@@"),
+        ("PID Tuning", "@@PID_TUNING@@"),
     ],
     "Troubleshooting": [
         ("Common Issues", """
@@ -313,8 +332,12 @@ The UIM8696PM motor ceiling on Z is ~0.25 in/s.</p>
 <li>Then click "Machine On"</li>
 </ul>
 <h3>Following Error on Machine On</h3>
-<p>Usually means encoder direction is wrong. Quick fix: negate ENCODER_SCALE
-in the INI file for the affected joint. See Setup → Tuning for live diagnostics.</p>
+<p>Usually a sign mismatch between STEP_SCALE and ENCODER_SCALE, or a wiring /
+encoder fault. Do NOT just negate ENCODER_SCALE: on this machine the signs were
+set together (2026-05-20 "triple flip") and flipping one alone makes the loop
+unstable (positive feedback). See CLAUDE.md and
+session-notes/2026-05-20-axis-convention-triple-flip.md before changing any sign.
+Setup → Tuning shows live following error.</p>
 <h3>MPG doesn't move the axis</h3>
 <ol>
 <li>Machine must be ON (not just E-Stop Reset)</li>
@@ -362,6 +385,10 @@ in the INI file for the affected joint. See Setup → Tuning for live diagnostic
 """),
     ],
 }
+
+_TABLES = _machine_tables()
+HELP_CONTENT = {cat: [(t, _TABLES.get(h, h)) for t, h in pages]
+                for cat, pages in HELP_CONTENT.items()}
 
 
 # =============================================================================

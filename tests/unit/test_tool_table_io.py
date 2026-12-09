@@ -351,3 +351,21 @@ class TestBackup:
     def test_backup_nonexistent_raises(self):
         with pytest.raises(FileNotFoundError):
             create_backup("/nonexistent/file.tbl")
+
+
+def test_backups_are_numbered_newest_highest_and_bounded(tmp_path):
+    """Campaign E3: never more than `keep` beside the table; older ones are
+    moved to backups/tool-table/, not deleted; a gap is never refilled."""
+    src = tmp_path / "tool.tbl"
+    made = []
+    for i in range(7):
+        src.write_text(f"version {i}\n")
+        made.append(create_backup(str(src), keep=3))
+    assert made[0].endswith("tool.tbl.bak") and made[1].endswith(".bak.1")
+    assert made[-1].endswith(".bak.6")
+    beside = sorted(p.name for p in tmp_path.glob("tool.tbl.bak*"))
+    assert beside == ["tool.tbl.bak.4", "tool.tbl.bak.5", "tool.tbl.bak.6"]
+    archived = sorted(p.name for p in (tmp_path / "backups" / "tool-table").iterdir())
+    assert archived == ["tool.tbl.bak", "tool.tbl.bak.1", "tool.tbl.bak.2", "tool.tbl.bak.3"]
+    assert (tmp_path / "tool.tbl.bak.6").read_text() == "version 6\n"
+    assert (tmp_path / "backups" / "tool-table" / "tool.tbl.bak").read_text() == "version 0\n"

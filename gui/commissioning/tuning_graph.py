@@ -85,6 +85,9 @@ class FollowingErrorGraph(QWidget):
         # Limit lines
         self._ferror = 0.005
         self._min_ferror = 0.001
+        # Z has its own limits ([JOINT_1]); campaign E7: Z used X's.
+        self._z_ferror = None
+        self._z_min_ferror = None
 
         # Display state
         self._auto_scale = True
@@ -129,13 +132,31 @@ class FollowingErrorGraph(QWidget):
         if not self._frozen:
             self.update()
 
-    def set_ferror_limits(self, ferror: float = None, min_ferror: float = None):
-        """Set FERROR limit lines."""
+    def set_ferror_limits(self, ferror: float = None, min_ferror: float = None,
+                          z_ferror: float = None, z_min_ferror: float = None):
+        """Set FERROR limit lines: X (ferror/min_ferror) and, if given, Z."""
         if ferror is not None:
             self._ferror = ferror
         if min_ferror is not None:
             self._min_ferror = min_ferror
+        if z_ferror is not None:
+            self._z_ferror = z_ferror
+        if z_min_ferror is not None:
+            self._z_min_ferror = z_min_ferror
         self.update()
+
+    def _limits(self):
+        """[(ferror, min_ferror, colour or None)] - one pair per axis shown."""
+        zf = self._z_ferror if self._z_ferror is not None else self._ferror
+        zm = self._z_min_ferror if self._z_min_ferror is not None else self._min_ferror
+        if (zf, zm) == (self._ferror, self._min_ferror):
+            return [(self._ferror, self._min_ferror, None)]
+        out = []
+        if self._show_x:
+            out.append((self._ferror, self._min_ferror, self.COLOR_X))
+        if self._show_z:
+            out.append((zf, zm, self.COLOR_Z))
+        return out
 
     def set_frozen(self, frozen: bool):
         """Freeze/unfreeze the display."""
@@ -268,8 +289,9 @@ class FollowingErrorGraph(QWidget):
             max_val = max(max_val, max(abs(v) for v in self._z_data))
 
         # Include FERROR in range if data is near it
-        if max_val > self._min_ferror * 0.5:
-            max_val = max(max_val, self._ferror * 1.1)
+        for ferr, min_ferr, _c in self._limits():
+            if max_val > min_ferr * 0.5:
+                max_val = max(max_val, ferr * 1.1)
 
         return max_val * 1.2 * self._y_zoom_factor
 
@@ -291,8 +313,10 @@ class FollowingErrorGraph(QWidget):
         """Draw plot background with warning tint if near limits."""
         warn = False
         if self._x_data or self._z_data:
-            recent = list(self._x_data)[-20:] + list(self._z_data)[-20:]
-            if recent and max(abs(v) for v in recent) > self._min_ferror * 0.8:
+            zm = self._z_min_ferror if self._z_min_ferror is not None else self._min_ferror
+            rx, rz = list(self._x_data)[-20:], list(self._z_data)[-20:]
+            if ((rx and max(abs(v) for v in rx) > self._min_ferror * 0.8)
+                    or (rz and max(abs(v) for v in rz) > zm * 0.8)):
                 warn = True
 
         if warn:
@@ -323,24 +347,19 @@ class FollowingErrorGraph(QWidget):
     def _draw_limits(self, painter, x, y, w, h, y_range):
         if y_range <= 0:
             return
-
-        # MIN_FERROR (orange, dashed)
-        min_frac = self._min_ferror / y_range
-        if min_frac <= 1.0:
-            painter.setPen(QPen(self.COLOR_MIN_LIMIT, 1, Qt.DashLine))
-            y_up = int(y + h * (0.5 - min_frac * 0.5))
-            y_dn = int(y + h * (0.5 + min_frac * 0.5))
-            painter.drawLine(x, y_up, x + w, y_up)
-            painter.drawLine(x, y_dn, x + w, y_dn)
-
-        # FERROR (red, solid)
-        ferr_frac = self._ferror / y_range
-        if ferr_frac <= 1.0:
-            painter.setPen(QPen(self.COLOR_LIMIT, 2, Qt.SolidLine))
-            y_up = int(y + h * (0.5 - ferr_frac * 0.5))
-            y_dn = int(y + h * (0.5 + ferr_frac * 0.5))
-            painter.drawLine(x, y_up, x + w, y_up)
-            painter.drawLine(x, y_dn, x + w, y_dn)
+        for ferror, min_ferror, axis_colour in self._limits():
+            # MIN_FERROR (orange, dashed), FERROR (red, solid); with separate X/Z
+            # limits each pair is drawn in its axis's trace colour.
+            for value, colour, width, style in (
+                    (min_ferror, axis_colour or self.COLOR_MIN_LIMIT, 1, Qt.DashLine),
+                    (ferror, axis_colour or self.COLOR_LIMIT, 2, Qt.SolidLine)):
+                frac = value / y_range
+                if frac <= 1.0:
+                    painter.setPen(QPen(colour, width, style))
+                    y_up = int(y + h * (0.5 - frac * 0.5))
+                    y_dn = int(y + h * (0.5 + frac * 0.5))
+                    painter.drawLine(x, y_up, x + w, y_up)
+                    painter.drawLine(x, y_dn, x + w, y_dn)
 
     def _draw_trace(self, painter, data, color, x, y, w, h, y_range):
         if len(data) < 2 or y_range <= 0:
@@ -436,8 +455,8 @@ class FollowingErrorPanel(QWidget):
     def add_sample(self, x_error: float, z_error: float):
         self.graph.add_sample(x_error, z_error)
 
-    def set_ferror_limits(self, ferror=None, min_ferror=None):
-        self.graph.set_ferror_limits(ferror, min_ferror)
+    def set_ferror_limits(self, ferror=None, min_ferror=None, z_ferror=None, z_min_ferror=None):
+        self.graph.set_ferror_limits(ferror, min_ferror, z_ferror, z_min_ferror)
 
     def clear(self):
         self.graph.clear()

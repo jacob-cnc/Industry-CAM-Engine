@@ -482,7 +482,8 @@ class RunTab(QWidget):
         """
         if not self._gcode_text or not hasattr(self._backend, "get_tool_entry"):
             return []
-        metric = bool(re.search(r"^\s*N\d+\s+G21\b", self._gcode_text, re.M))
+        # G21 with or without an N number, outside comments (campaign E7)
+        metric = bool(re.search(r"^[^;(\n]*\bG21\b", self._gcode_text, re.M))
         problems, seen = [], set()
         for m in self._TOOL_CHECK_RE.finditer(self._gcode_text):
             t, dia, q = int(m.group(1)), float(m.group(2)), int(m.group(3))

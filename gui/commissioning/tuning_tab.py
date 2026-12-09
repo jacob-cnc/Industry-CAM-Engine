@@ -591,7 +591,9 @@ class TuningTab(QWidget):
         try:
             ferror = float(j0.get('FERROR', str(FERROR)))
             min_ferror = float(j0.get('MIN_FERROR', str(MIN_FERROR)))
-            self._error_panel.set_ferror_limits(ferror, min_ferror)
+            z_ferror = float(j1.get('FERROR', str(ferror)))
+            z_min_ferror = float(j1.get('MIN_FERROR', str(min_ferror)))
+            self._error_panel.set_ferror_limits(ferror, min_ferror, z_ferror, z_min_ferror)
         except ValueError:
             pass
 

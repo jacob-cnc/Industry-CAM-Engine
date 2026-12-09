@@ -13,6 +13,16 @@ from hal.compound_logic import (
 from hal.constants import JOG_INCREMENTS
 
 
+@pytest.fixture(autouse=True)
+def _legacy_default_limits(monkeypatch):
+    """These tests were written against the old hand-copied default limits
+    (X 0..4.25 dia, Z -0.01..23.5). hal/constants.py now reads the INI (debug
+    campaign E5); the live compound slide always passes LinuxCNC's real joint
+    limits, so the defaults are only a fallback - pin the old ones here."""
+    import hal.compound_logic as cl
+    monkeypatch.setattr(cl, "_DEFAULT_LIMITS", (-0.005, 2.125, -0.01, 23.5))
+
+
 # ======================================================================
 # CompoundLinearLogic Tests
 # ======================================================================

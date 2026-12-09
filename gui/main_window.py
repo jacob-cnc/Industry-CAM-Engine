@@ -218,10 +218,9 @@ class MainWindow(QMainWindow):
         # 3. Tool table edited → log and mark program stale
         self._tools_tab.tool_changed.connect(self._on_tool_changed)
 
-        # 4. Program state changes → update status bar state indicator
-        self._program_tab.state_changed.connect(
-            self._status_bar.update_state
-        )
+        # 4. (removed, campaign E7) Program-tab CAM states (BUILDING, READY ...)
+        #    used to drive the ribbon's MACHINE state chip too; the 5 Hz machine
+        #    poll is now its only producer.
 
         # 5. Tool selected in Tools tab → update Program tab's active tool
         self._tools_tab.tool_selected.connect(self._on_tool_selected)

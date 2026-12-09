@@ -135,8 +135,10 @@ def save_ini_value(ini_path: str, section_name: str, key: str, value: str) -> bo
     if in_section and not found:
         new_lines.append(f"{key} = {value}\n")
 
-    with open(ini_path, 'w') as f:
-        f.writelines(new_lines)
+    # Atomic (campaign E7): a crash mid-write used to leave a truncated INI
+    # that LinuxCNC refuses to start with.
+    from gui.atomic_file import atomic_write
+    atomic_write(ini_path, "".join(new_lines))
 
     logger.info("INI: [%s] %s = %s", section_name, key, value)
     return True

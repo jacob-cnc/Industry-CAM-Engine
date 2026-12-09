@@ -203,6 +203,8 @@ class GCodeWriter:
         # --- Summary ---
         lines.append(f"; Passes: {pr.pass_count} total, Moves: {pr.move_count}")
         lines.append(f"; Generation time: {pr.generation_time_ms:.1f} ms")
+        from outputs.engine_version import header_line
+        lines.append(header_line())
         lines.append("")
 
         # Warnings. Wrapped: LinuxCNC refuses lines over 255 characters, and a long
@@ -1049,7 +1051,8 @@ class GCodeWriter:
         self._conv = 25.4 if self._metric else 1.0
         self._fmt = "z.3f" if self._metric else "z.4f"
         unit_code = "G21" if self._metric else "G20"
-        lines = ["%", "", "; Industry CAM Engine - Generated Program",
+        from outputs.engine_version import header_line
+        lines = ["%", "", "; Industry CAM Engine - Generated Program", header_line(),
                  f"; Units: {'metric (mm)' if self._metric else 'inch'}", ""]
         lines.append(self._line(f"{unit_code} G7 G18 G40 G49 G80",
                                 "Safety line - diameter mode, ZX plane, comp off"))

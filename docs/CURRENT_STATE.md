@@ -1,6 +1,6 @@
 # Current Project State
 
-**Last consolidated:** 2026-06-11
+**Last consolidated:** 2026-06-11 (debug-campaign addendum 2026-12-09 below)
 **Repository baseline:** `main` through the reference-governance handoff
 **Source:** Checked-in configuration and session notes through 2026-05-26, plus
 reference-governance work through 2026-06-11
@@ -76,6 +76,29 @@ Based on the latest commissioning notes:
   Software-verified only: tool-offset persistence (radius in tool.tbl), the
   runtime tool-check pause on the lathe, G7 G18 restore after M2.
   Session notes 2026-11-08-*.md.
+
+## Debug Campaign 2026-12-08 / 09 (branch `claude/debug-campaign`)
+
+Plan and progress: `docs/debug-campaign/DEBUG_PLAN.pdf` on branch
+`docs/debug-campaign`. Rollback tag: `lathe-milestone-2026-12-08`. Software-
+verified (suite 1650+ green, LinuxCNC stock lathe sim where noted); machine
+checks pending, listed in the plan.
+
+- Arrow-key jogging removed; compound slide runs in Medium (`COMPOUND_JOG_MODE_INDEX`).
+- Multi-block programs: one writer, one program end, tool changes from the tool
+  actually loaded, groove/thread approach along a clear line.
+- Generate checks fail closed; whole-program rapid check with carried material.
+- Arc-dip gouge, ID without pilot, handless / angle-less profile tools refused.
+- Runtime: non-blocking MDI (long moves no longer aborted - sim), red-button
+  watcher thread, failures and LinuxCNC errors shown, Tuning tab reads HAL pins
+  in-process (no halcmd storm), watchdog in the E-stop latch, override knobs live
+  in AUTO, AXIS_X MAX_VELOCITY 1.7.
+- Files: no stale .ngc on save (.ngc.stale), Edit tab never saves over the
+  opened file or a .json, Run tab reloads a changed file before starting.
+- Hygiene: tool.tbl backups bounded (50 beside the table, older moved to
+  backups/tool-table/), old scripts and commissioning INI in `archive/`,
+  hal/constants.py and Help tables read the INI, engine commit in G-code header.
+- E-stop is software-only through the Mesa card (RISK_REGISTER R-013).
 
 ## Current Machine Configuration
 

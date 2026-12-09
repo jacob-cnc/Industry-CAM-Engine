@@ -16,7 +16,7 @@ from pyqtgraph.Qt import QtCore
 
 from gui.colors import COLORS
 from gui.components.graph_widget import DiameterAxisItem, PrecisionZAxisItem
-from hal.constants import X_MAX_LIMIT, Z_MAX_LIMIT
+from hal.constants import X_MAX_LIMIT, Z_MAX_LIMIT, Z_MIN_LIMIT
 
 
 # Max trail points (at 10Hz polling = 50 seconds of history)
@@ -80,13 +80,14 @@ class PositionGraphWidget(pg.PlotWidget):
         # Machine travel envelope
         x_max_r = X_MAX_LIMIT / 2.0
         envelope_pen = pg.mkPen(COLORS['border_normal'], width=1, style=QtCore.Qt.DashLine)
-        env_z = [0, Z_MAX_LIMIT, Z_MAX_LIMIT, 0, 0]
+        # Z soft-limit span from the INI (machine Z, -5 .. +5 on 2026-12-09)
+        env_z = [Z_MIN_LIMIT, Z_MAX_LIMIT, Z_MAX_LIMIT, Z_MIN_LIMIT, Z_MIN_LIMIT]
         env_x = [0, 0, x_max_r, x_max_r, 0]
         self.plot(env_z, env_x, pen=envelope_pen)
 
         # Centerline (X=0 / spindle axis)
         cl_pen = pg.mkPen('#FFFFFF30', width=1, style=QtCore.Qt.DashDotLine)
-        self.plot([0, Z_MAX_LIMIT], [0, 0], pen=cl_pen)
+        self.plot([Z_MIN_LIMIT, Z_MAX_LIMIT], [0, 0], pen=cl_pen)
 
     def _setup_crosshair(self):
         """Crosshair lines for coordinate readout."""

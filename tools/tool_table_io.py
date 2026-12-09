@@ -368,8 +368,29 @@ def load_tool_table(path: str, *, unversioned_x_units: str | None = None) -> Lis
     return tools
 
 
-def create_backup(source_path: str) -> str:
+# Backups kept next to the table; older ones are MOVED (never deleted) to
+# <table dir>/backups/tool-table/ (debug campaign E3: 209 tool.tbl.bak.N had
+# piled up in the config folder).
+BACKUPS_KEPT = 50
+
+
+def _backup_number(source_path: str, path: str):
+    """0 for '<src>.bak', N for '<src>.bak.N', None for anything else."""
+    tail = path[len(source_path):]
+    if tail == ".bak":
+        return 0
+    if tail.startswith(".bak.") and tail[5:].isdigit():
+        return int(tail[5:])
+    return None
+
+
+def create_backup(source_path: str, keep: int = None) -> str:
     """Create a .bak backup of the source file.
+
+    The first backup is <src>.bak, then <src>.bak.N with N one past the
+    highest existing number (so the newest always has the highest N). Only the
+    newest `keep` (BACKUPS_KEPT) stay beside the table; older ones move to
+    <dir>/backups/tool-table/.
 
     Args:
         source_path: Path to the file to back up.
@@ -382,10 +403,31 @@ def create_backup(source_path: str) -> str:
     """
     if not os.path.exists(source_path):
         raise FileNotFoundError(f"Cannot back up non-existent file: {source_path}")
-    backup_path = source_path + ".bak"
-    suffix = 1
-    while os.path.exists(backup_path):
-        backup_path = source_path + f".bak.{suffix}"
-        suffix += 1
+    keep = BACKUPS_KEPT if keep is None else keep
+    folder = os.path.dirname(os.path.abspath(source_path))
+    base = os.path.basename(source_path)
+    src_abs = os.path.join(folder, base)
+    existing = {}
+    for name in os.listdir(folder):
+        n = _backup_number(src_abs, os.path.join(folder, name))
+        if n is not None:
+            existing[n] = os.path.join(folder, name)
+    if not existing:
+        backup_path = src_abs + ".bak"
+        number = 0
+    else:
+        number = max(existing) + 1
+        backup_path = src_abs + f".bak.{number}"
     shutil.copy2(source_path, backup_path)
+    existing[number] = backup_path
+
+    old = sorted(existing)[:-keep] if keep > 0 else []
+    if old:
+        archive = os.path.join(folder, "backups", "tool-table")
+        os.makedirs(archive, exist_ok=True)
+        for n in old:
+            dest = os.path.join(archive, os.path.basename(existing[n]))
+            if os.path.exists(dest):
+                dest += f".{int(os.path.getmtime(existing[n]))}"
+            shutil.move(existing[n], dest)
     return backup_path
