@@ -64,6 +64,15 @@ def build_zones(
 
     # Build the finished part face from closed contour
     finished_part_face = _build_face_from_coords(all_coords, profile)
+    # One region or nothing: the validators and queries read the FIRST face
+    # only, so a profile that closes into several regions would leave all but
+    # one unprotected (campaign A3, 2026-12-08).
+    n_faces = len(finished_part_face.faces()) if hasattr(finished_part_face, "faces") else 1
+    if n_faces != 1:
+        raise RuntimeError(
+            f"The profile closes into {n_faces} separate regions instead of one part "
+            f"outline (it crosses itself or its closure). Check the segment order and "
+            f"arc directions; nothing was generated.")
 
     # Preserve unmachined stock behind this operation in the protected part zone.
     # The operation depth must not truncate the physical workpiece for validation.
@@ -207,12 +216,17 @@ def profile_to_radius_coords(profile: ClosedProfile) -> List[dict]:
     return result.coords
 
 
+_DIP_CLOSURE_MARGIN = 0.002   # in: closure below a dipping arc's lowest point (A3)
+
+
 def _compute_closure_coords(profile: ClosedProfile, stock: StockDef,
                             profile_coords: List[dict] = None) -> List[dict]:
     """Compute the 3 (or fewer) closure line segments.
 
-    OD Mode: profile_end → (centerline, Z_end) → (centerline, Z=0) → profile_start
-    ID Mode: profile_end → (stock_OD_radius, Z_end) → (stock_OD_radius, Z=0) → profile_start
+    OD Mode: profile_end → [down to deepest Z] → (centerline, Z_deep) → (centerline, Z=0) → profile_start
+    ID Mode: profile_end → [down to deepest Z] → (stock_OD_radius, Z_deep) → (stock_OD_radius, Z=0) → profile_start
+    Z_deep = the contour's deepest Z (kernel, arc extrema included); the drop
+    is only added when an arc dips below the end vertex.
 
     Uses actual profile_coords endpoints (which may be trimmed by corner breaks)
     to ensure the closure connects correctly.
@@ -243,12 +257,33 @@ def _compute_closure_coords(profile: ClosedProfile, stock: StockDef,
         # Closure to stock OD
         closure_x = stock.diameter / 2.0
 
-    # Segment 1: profile_end → (closure_x, Z_end)
+    # The closure runs at the contour's DEEPEST Z, not the end vertex's Z: an
+    # arc can dip below its end point, and a closure at the end Z cuts back
+    # through the dip - the part splits into two faces and the dip is never
+    # protected (debug campaign A3, 2026-12-08). The kernel decides the depth.
+    z_close = profile_end_z
+    if profile_coords and len(profile_coords) > 1:
+        z_deep = contour_z_end(profile)
+        if z_deep < profile_end_z - 1e-10:
+            # a hair below the dip: closing exactly at its lowest point would
+            # touch the arc there and pinch the face (kernel: not a face). The
+            # strip is part material too (the part continues behind the dip).
+            z_close = z_deep - _DIP_CLOSURE_MARGIN
+    if z_close < profile_end_z - 1e-10:
+        # Segment 0: straight down from the end vertex to the deepest Z
+        closure.append({
+            "type": SegmentType.LINE,
+            "x_radius": profile_end_x_r,
+            "z": z_close,
+            "radius": 0.0,
+        })
+
+    # Segment 1: (profile end X, deepest Z) → (closure_x, deepest Z)
     if abs(profile_end_x_r - closure_x) > 1e-10:
         closure.append({
             "type": SegmentType.LINE,
             "x_radius": closure_x,
-            "z": profile_end_z,
+            "z": z_close,
             "radius": 0.0,
         })
 
