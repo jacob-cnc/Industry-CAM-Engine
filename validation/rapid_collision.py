@@ -54,7 +54,28 @@ class RapidReport:
         return self.hit_depth > HIT_DEPTH
 
 
+def _drill_silhouette(tool) -> Polygon:
+    """A drill as the screens draw it (geometry/tool_outline, Q9): tip at the
+    controlled point (0, 0), conical point to the full diameter, body +Z."""
+    from geometry.tool_outline import tool_outline
+    from models.tool import InsertSpec
+    spec = InsertSpec(orientation=9, nose_radius=tool.nose_radius, front_angle=0.0,
+                      back_angle=0.0, shape="drill", ic=2.0 * tool.nose_radius,
+                      point_angle=tool.tip_angle)
+    return Polygon(tool_outline(spec).outline)
+
+
 def _sweep(tool, pts, mode_id: bool):
+    from models.tool import ToolType
+    if tool.tool_type == ToolType.DRILLING:
+        # A drill is not a nose circle: a circle of radius D/2 about the tip
+        # reaches D/2 ahead of the point (a false hit on every approach to a
+        # clearance plane closer than D/2 to the face) and is wider than the
+        # point's cone. Straight moves only (a drill never arcs).
+        w = _drill_silhouette(tool)
+        hulls = [Polygon(_translate(w, *a) + _translate(w, *b)).convex_hull
+                 for a, b in zip(pts, pts[1:], strict=False)]
+        return unary_union(hulls or [Polygon(_translate(w, *pts[0]))])
     off = nose_offset(tool)
     cpts = [(r + off[0], z + off[1]) for r, z in pts]
     R = max(tool.nose_radius, 1e-6)

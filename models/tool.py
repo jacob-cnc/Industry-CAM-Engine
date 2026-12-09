@@ -41,6 +41,7 @@ class ToolType(Enum):
     BORING = "boring"
     THREADING = "threading"
     GROOVING = "grooving"
+    DRILLING = "drilling"      # on-center axial hole-making (drill / spot / reamer)
 
 
 # LinuxCNC orientation Q -> direction from the nose centre to the imaginary tip,
@@ -144,7 +145,7 @@ def reference_insert_warning(tool_number: int) -> str:
 
 # Insert body shapes the screen graphic can draw (geometry/tool_outline.py).
 # ISO 1832 / ANSI B212.4 shape letters plus the non-ISO kinds this shop uses.
-INSERT_SHAPES = ("C", "D", "V", "T", "S", "W", "R", "thread", "groove", "custom")
+INSERT_SHAPES = ("C", "D", "V", "T", "S", "W", "R", "thread", "groove", "drill", "custom")
 
 
 @dataclass(frozen=True)
@@ -154,8 +155,9 @@ class InsertSpec:
     orientation: LinuxCNC Q (1-9); nose_radius: inches; front/back angle: the
     tool table I / J (degrees, tool frame as in geometry/tool_reach.py);
     shape: one of INSERT_SHAPES; ic: inscribed-circle diameter in inches
-    (round: the insert diameter; groove: the visible blade length), 0 = unknown;
-    blade_width: grooving blade width, inches.
+    (round: the insert diameter; groove: the visible blade length; drill: the
+    drill diameter), 0 = unknown; blade_width: grooving blade width, inches;
+    point_angle: drill point included angle, degrees (drill only).
     """
     orientation: int
     nose_radius: float
@@ -164,3 +166,4 @@ class InsertSpec:
     shape: str
     ic: float = 0.0
     blade_width: float = 0.0
+    point_angle: float = 0.0

@@ -461,6 +461,14 @@ class ProgramTab(QWidget):
         params_layout.addWidget(self._section_parting)
         self._section_parting.setVisible(False)
 
+        # --- Drilling Parameters section (hidden by default) ---
+        from gui.components.drilling_panel import DrillingPanel
+        self._section_drilling = CollapsibleSection("Drilling Parameters", expanded=True)
+        self._drilling_panel = DrillingPanel()
+        self._section_drilling.add_widget(self._drilling_panel)
+        params_layout.addWidget(self._section_drilling)
+        self._section_drilling.setVisible(False)
+
         sections_layout.addWidget(self._section_parameters)
 
         # --- Profile Segments section (below Parameters; takes the height) ---
@@ -825,6 +833,7 @@ class ProgramTab(QWidget):
         self._threading_panel.side_changed.connect(self._on_thread_side_changed)
         self._grooving_panel.params_changed.connect(self._on_field_changed)
         self._parting_panel.params_changed.connect(self._on_field_changed)
+        self._drilling_panel.params_changed.connect(self._on_field_changed)
 
         # Stock fields
         self._stock_diameter.value_changed.connect(self._on_field_changed)
@@ -911,6 +920,10 @@ class ProgramTab(QWidget):
         self._section_grooving.setVisible(is_grooving)
         self._section_parting.setVisible(False)  # Parting is a separate block type in the list
 
+        # Drilling has no entry in this legacy combo; a combo change is never a
+        # drilling selection, so the drilling section is always hidden here.
+        self._section_drilling.setVisible(False)
+
         self._on_field_changed()
 
     def _on_thread_side_changed(self, internal: bool):
@@ -941,17 +954,21 @@ class ProgramTab(QWidget):
             "grooving_od": 3,
             "grooving_id": 3,
             "parting": 3,
+            "drilling": 0,          # hidden legacy combo has no drilling item
         }
         idx = type_to_index.get(block.block_type, 0)
         # Block the combo signal to avoid recursion
         self._block_type_combo.blockSignals(True)
         self._block_type_combo.setCurrentIndex(idx)
         self._block_type_combo.blockSignals(False)
-        # Trigger the section visibility update (no _on_field_changed to avoid saving again)
-        is_id = idx == 1
-        is_profile = idx in (0, 1)
-        is_threading = idx == 2
-        is_grooving = idx == 3
+        # Section visibility is driven by the BLOCK TYPE, not the 4-item legacy
+        # combo index, so a drilling block (which the combo cannot represent)
+        # shows its own section and hides the others.
+        is_id = block.block_type == "id_profile"
+        is_profile = block.is_profile
+        is_threading = block.is_threading
+        is_grooving = block.is_grooving
+        is_drilling = block.is_drilling
 
         self._pilot_hole_label.setVisible(is_id)
         self._stock_pilot_hole.setVisible(is_id)
@@ -962,6 +979,7 @@ class ProgramTab(QWidget):
         self._section_threading.setVisible(is_threading)
         self._section_grooving.setVisible(is_grooving)
         self._section_parting.setVisible(False)
+        self._section_drilling.setVisible(is_drilling)
 
         # Restore the new block's saved field data
         self._restore_block_data(block)
@@ -1002,6 +1020,12 @@ class ProgramTab(QWidget):
             gt = block.params_data.get("tool_number")
             if gt and block.tool_number != gt:
                 self._block_list.update_block_tool(block.block_id, gt)
+        elif block.is_drilling:
+            block.params_data = self._drilling_panel.get_values()
+            # the panel's Tool field is the block's tool (list label, tool change)
+            if block.tool_number != self._drilling_panel.get_tool_number():
+                self._block_list.update_block_tool(
+                    block.block_id, self._drilling_panel.get_tool_number())
 
     def _restore_block_data(self, block):
         """Restore field values from a block's params_data into the UI."""
@@ -1056,6 +1080,8 @@ class ProgramTab(QWidget):
                 self._parting_panel.set_values(data)
             else:
                 self._grooving_panel.set_values(data)
+        elif block.is_drilling:
+            self._drilling_panel.set_values(data)
 
     def _on_block_added(self, block_type: str):
         """Handle a new block being added to the list."""
@@ -1339,6 +1365,12 @@ class ProgramTab(QWidget):
                     if block.is_threading:
                         gcode_lines = self._generate_threading_block(
                             block, writer, clear_x=clear_x, first=first, marker=marker, env=env)
+                    elif block.is_drilling:
+                        # the hole's axis is the clear line: in front of the face
+                        # it is air, behind it the drill's own hole
+                        clear_x = 0.0
+                        gcode_lines = self._generate_drilling_block(
+                            block, writer, first=first, marker=marker, env=env)
                     else:
                         gcode_lines = self._generate_grooving_block(
                             block, writer, clear_x=clear_x, first=first, marker=marker, env=env)
@@ -1741,6 +1773,41 @@ class ProgramTab(QWidget):
             params, plunge_positions, tool_def, stock_dia=stock_dia,
             unit_mode=unit_state.mode.value, clear_x=clear_x,
         ))
+        return lines
+
+    def _generate_drilling_block(self, block, writer, first=False, marker="", env=None):
+        """G-code lines for an on-center axial drilling block, written into the
+        program's one writer (campaign Phase 1): program start or a tool change
+        only when the loaded tool differs, then the canned-cycle motion (rapid
+        to X0 at park Z, along the centreline to Z start, the pecks, back to
+        Z start); the caller departs along the centreline to park.
+
+        No stock: the path needs none. Fails closed on a missing tool, a tool
+        that can't drill on center, or nonsense input (planners/drilling_planner),
+        with the raw error chained."""
+        from models.program import DrillingParams
+        from planners.drilling_planner import DrillingPlanner
+
+        data = block.params_data
+        if not data:
+            raise ValueError(
+                f"Drilling block '{block.display_label}' has no parameters. Select the "
+                f"block, check its Drilling Parameters, then generate again.")
+        # the panel's Tool field is the block's tool (campaign A2b)
+        if data.get("tool_number"):
+            block.tool_number = int(data["tool_number"])
+        tool_def = self._resolve_tool_for_block(block)        # refuses a missing tool
+        params = DrillingParams.from_saved(data, block.tool_number)
+        if data.get("load_note"):            # converted from the pre-rework format
+            self._generate_notes.append(f"{block.display_label}: {data['load_note']}")
+        try:
+            moves = DrillingPlanner().plan(params, tool_def)
+        except ValueError as exc:
+            raise ValueError(f"Drilling block '{block.display_label}': {exc}") from exc
+        self._program_tools[tool_def.tool_number] = tool_def
+        lines = self._block_entry(writer, tool_def, params.spindle_rpm, first, marker, env)
+        lines.extend(writer.write_drilling_block(
+            params, moves, tool_def, unit_mode=unit_state.mode.value))
         return lines
 
     @staticmethod
@@ -2175,6 +2242,13 @@ class ProgramTab(QWidget):
                 tool_number=entry.get("tool_number", 1), enabled=entry.get("enabled", True),
                 label=entry.get("label", ""), visible=entry.get("visible", True))
             block.params_data = deepcopy(params)
+            if block.is_drilling and "r_plane" in params:
+                # saved before the 2026-12-09 rework: convert once, here, with
+                # the block's tool (a depth to full diameter needs its point)
+                from models.program import migrate_legacy_drilling
+                tn = int(params.get("tool_number") or block.tool_number)
+                tool = self._tool_resolver(tn) if self._tool_resolver else None
+                block.params_data = migrate_legacy_drilling(params, tool)
             blocks.append(block)
         selected = next((b for b in blocks if b.block_id == data.get("active_block_id")), None)
         if selected is None:
