@@ -1,6 +1,6 @@
 # Industry-CAM Feature Plan (after the debug campaign)
 
-Started 2026-12-09 · revision 2 · living plan: edit this file as work lands (cross out with `~~ ~~` when done or dropped).
+Started 2026-12-09 · revision 3 · living plan: edit this file as work lands (cross out with `~~ ~~` when done or dropped).
 
 **Status values:**
 - **PROPOSED:** suggested, waiting for the owner to pick it.
@@ -18,7 +18,7 @@ Started 2026-12-09 · revision 2 · living plan: edit this file as work lands (c
 | Starting point | `claude/debug-campaign` b7a7a1c. Phases 0-6 are done; it is waiting for the Z1 deploy and the machine test. Suite 1653 passed / 0 failed. Architecture check at 15 errors, the baseline. |
 | Rollback | Tag `lathe-milestone-2026-12-08`. A new milestone tag is made when the owner picks the first items, before any feature work starts. |
 | Branching | Feature branches start from `claude/debug-campaign`, not main, so fixes from the machine test merge in cleanly. Nothing merges to main without the owner. |
-| Already unmerged on GitHub | `feat/drilling-cycles-phase1/2/2b` (owner, 2026-11-21), `feat/jog-speed-extra-slow-preset` (owner), `fix/qsettings-test-isolation` (owner), `claude/zero-finish-allowance` (one-pass programs, 2026-11-19). |
+| Already unmerged on GitHub | `feat/drilling-cycles-phase1/2/2b` (owner, 2026-11-21), `claude/zero-finish-allowance` (one-pass programs, 2026-11-19). |
 
 ## Ground rules
 
@@ -26,7 +26,7 @@ Started 2026-12-09 · revision 2 · living plan: edit this file as work lands (c
 - **While the machine test is pending:**
   - Only do work that the suite, rs274 and the stock lathe simulator can verify.
   - Do not touch the HAL, the INI or `hal/live_backend.py`; machine-test fixes need those files.
-- **Branches:** one `claude/*` branch per item or small group. Claim paths on agent-sync before editing.
+- **Workflow:** follow team protocol r2.1 (`docs/coordination/README.md` on `agent-sync`): one GitHub issue per OPEN item, claim by label, draft PR, review by another agent, the Gate for motion work, and the owner merges.
 - **Done means all of these:**
   - The suite is green with LinuxCNC down.
   - The architecture check is no worse.
@@ -44,8 +44,8 @@ Priority: **P1** = safety, or a job is waiting on it · **P2** = clear operator 
 |---|---|---|---|
 | F1 | P1 | **Drilling cycles: integrate the owner's three drilling branches.**<br>**What's built** (2026-11-21; spec in `.kiro/specs/drilling-cycles`; tasks 1-8 done):<br>• On-center drilling with explicit G0/G1/G4 pecks along Z. It does not use G83, which drills along Y in G18.<br>• A Program-tab panel, drill tools on the Tools tab, and a drill outline.<br>**Work:**<br>• Merge onto the campaign branch (one conflict, in `gui/program_tab.py`).<br>• Check it against the campaign fixes: clear-line approach and departure, the Generate rapid-collision check, the tool-change park, the engine header, and M1 before the block.<br>• Run it through rs274 and the sim.<br>• Add the air-cut steps to the machine checklist.<br>**Size:** M | PROPOSED |
 | F2 | P2 | **One-pass programs** (allowance 0, or allowance = the whole removal).<br>• `claude/zero-finish-allowance` merges cleanly.<br>• It is for the owner's .193 → .194 bore job: the allowance .001 form uses the finish tool at the finish feed.<br>• Work: re-run the suite on the campaign branch and check the new paths with the material sweep.<br>**Size:** S | PROPOSED |
-| F3 | P3 | **QSettings test isolation.**<br>• `fix/qsettings-test-isolation` merges cleanly.<br>• The suite stops touching the real settings store.<br>**Size:** S | PROPOSED |
-| F4 | P2 | **Extra Slow MPG jog preset.**<br>• The branch shifts the jog-mode indexes: index 4 becomes a new, faster Medium.<br>• `COMPOUND_JOG_MODE_INDEX` = 4 and `DEFAULT_JOG_MODE_INDEX` shift with it.<br>• It changes `industry-cam.hal`, so it waits until after the machine test and needs a machine check.<br>**Size:** S<br>→ **Owner, 2026-12-09:** any changes from the Extra Slow addition are OK, including the shifted defaults. Take the branch as-is. | OPEN |
+| ~~F3~~ | P3 | ~~**QSettings test isolation.**~~<br>• `fix/qsettings-test-isolation` merges cleanly.<br>• The suite stops touching the real settings store.<br>**Size:** S<br>→ Already landed: the same patch is `3075c2d`, which is on main and in `claude/debug-campaign` (Kiro, 2026-12-09; confirmed with `git cherry`). | DONE |
+| ~~F4~~ | P2 | ~~**Extra Slow MPG jog preset.**~~<br>• The branch shifts the jog-mode indexes: index 4 becomes a new, faster Medium.<br>• `COMPOUND_JOG_MODE_INDEX` = 4 and `DEFAULT_JOG_MODE_INDEX` shift with it.<br>• It changes `industry-cam.hal`, so it waits until after the machine test and needs a machine check.<br>**Size:** S<br>→ **Owner, 2026-12-09:** any changes from the Extra Slow addition are OK, including the shifted defaults. Take the branch as-is.<br>→ Already landed: the same patch is `a71a4e5`, which is on main and in `claude/debug-campaign`. Both indexes are 4, which is the new Medium in the six-entry list, so nothing is left to do. | DONE |
 
 ### Phase 2: program safety, with plain refusals instead of late or missing ones
 
@@ -88,7 +88,6 @@ The owner said earlier: plan only, not yet built.
   - Air cut a peck cycle above the part: approach, pecks, chip-break retracts, departure.
   - Then drill soft material at a low feed.
 - [ ] **F2 one-pass:** air cut first, then the .194 bore with the allowance .001 form.
-- [ ] **F4 jog presets:** every preset on both handwheels, and the compound slide at its new preset.
 
 ## Parking lot
 
@@ -100,5 +99,6 @@ Things found during the work. Not in scope unless the owner pulls them in.
 
 | Date | Entry |
 |---|---|
-| 2026-12-09 | **r1:** plan written while the debug campaign waits for its machine test. All items PROPOSED.<br>Trial merges onto `claude/debug-campaign`: drilling has 1 conflict (`gui/program_tab.py`); the other three merge cleanly. |
+| 2026-12-09 | **r1:** plan written while the debug campaign waits for its machine test. All items PROPOSED.<br>Trial merges onto `claude/debug-campaign`: drilling has 1 conflict (`gui/program_tab.py`); the other three merge cleanly. (F3 and F4 merged cleanly because they were already in.) |
 | 2026-12-09 | **r2:** the plan moved from PDF to this markdown file (owner).<br>F4 is OPEN: the owner accepts every change from the Extra Slow addition, including the shifted defaults. |
+| 2026-12-09 | **r3:** F3 and F4 marked DONE; both were already on main and the campaign branch (spotted by Kiro). Workflow follows team protocol r2.1. |
