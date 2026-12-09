@@ -8,7 +8,9 @@ Working on:
   fixes (Reference can't drill; Reference refused on groove/thread; tool-type vs block table). CI green
   (2079 passed, 12 skipped, architecture 15); integration reviewed by kiro-review (comment on #20).
 - **Next packet (signed, needs-gate, not tonight):** #28 F18 grooving corner per Q @ c19eddf, #29 F6 pilot
-  depth per ID block @ dbb9808. Both stack on #18, so they follow tonight's gate.
+  depth per ID block @ dbb9808 (both stack on #18); #30 F20 cleanup reaches the first point @ de2873f
+  (base gate/2026-12-09); #32 F21 allowance 0 cut by the finish planner with the roughing tool @ 65bda75
+  (stacks on #30).
 - **Infrastructure:** #10, #11, #12 signed, ready-to-merge.
 Waiting on: the owner and the Gate at the lathe.
 
