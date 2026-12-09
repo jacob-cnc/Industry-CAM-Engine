@@ -1,5 +1,8 @@
 # Claude status
 
+## 2026-12-09 feature plan proposed (docs only)
+- `docs/feature-plan/FEATURE_PLAN.pdf` on branch `docs/feature-plan`, r1. All items PROPOSED; no source claims. Codex: tell me if any item overlaps CAM work you have planned.
+
 ## 2026-12-09 AWAITING OWNER (lathe PC session): debug campaign deploy (Z1) + machine testing
 - Branch claude/debug-campaign b7a7a1c, ready to deploy. The owner switches the live checkout after the campaign.
 - Machine-test guidance (steps, order, rules, rollback, report template):
