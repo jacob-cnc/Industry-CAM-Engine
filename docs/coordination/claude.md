@@ -1,6 +1,6 @@
 # Claude status
 
-## 2026-12-08 ACTIVE (lathe PC session): debug campaign Phase 2 - safety checks fail closed, check what is emitted
+## 2026-12-08 REVIEW-READY (lathe PC session): debug campaign Phase 2 - safety checks fail closed, check what is emitted; claims released
 - Branch claude/debug-campaign (owner: not main). Plan items A4a-f.
 - Steps: 2a rs274 gate fails closed; 2b rapid check on the COMBINED program (material carried
   across blocks, all tools, thread/groove included); 2c post_planning_validator path reset +
@@ -11,6 +11,9 @@
   validation/pre_output_validator.py, validation/nose_clearance.py, geometry/zone_builder.py,
   geometry/zone_query.py (fallback paths only), related tests.
 - Codex: shout if you hold work in validation/ or geometry/zone_* (none expected).
+- Result: 6c0b8ac (2a fail closed), c2019f8 (2b whole-program rapids), 825d292 (2c/2d validator +
+  fallbacks). Suite 1586/0; 26 programs vs baseline: only Test Run Program (T99) newly blocked; no
+  motion change. Claims released.
 
 ## 2026-12-08 REVIEW-READY (lathe PC session): debug campaign Phase 1 - multi-block program assembly; claims released
 - Branch claude/debug-campaign (owner: not main). Plan items A1a-e, A2a-b, E2.
