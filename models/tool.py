@@ -6,6 +6,7 @@ Zero external dependencies.
 
 from dataclasses import dataclass
 from enum import Enum
+from typing import Optional
 
 
 class ToolOrientation(Enum):
@@ -102,6 +103,10 @@ class ToolDef:
     # unknown or round: the reach check (geometry/tool_reach.py) is skipped.
     front_angle: float = 0.0
     back_angle: float = 0.0
+    # The insert as the tool table describes it (shape, IC size, ...), for
+    # checks that need the insert's body, not only its tip (F6: how far an
+    # internal threading insert reaches past Z end). None = not known.
+    insert: Optional["InsertSpec"] = None
 
 
 # Insert body shapes the screen graphic can draw (geometry/tool_outline.py).

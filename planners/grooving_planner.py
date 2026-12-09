@@ -7,12 +7,25 @@ multiple plunge positions are computed automatically.
 Imports from: models/
 """
 
-from typing import List
+from dataclasses import dataclass
+from typing import List, Tuple
 
 from models.program import GroovingParams
 from models.stock import StockDef
 from models.moves import ToolMove, MoveType, PassType
 from models.constants import TOLERANCE
+
+
+@dataclass(frozen=True)
+class GroovePlunges:
+    """What a groove block emits (F6): the plunge Z values the writer prints
+    and the blade width they were computed with. The blade sits at
+    [z - blade_width, z] at each plunge Z. The pilot-depth check measures the
+    blade from the PRINTED plunge Z
+    (validation.pre_planning_validator.validate_id_groove_pilot_depth), never
+    from these unrounded values (PR #29 re-review)."""
+    positions: Tuple[float, ...]
+    blade_width: float
 
 
 class GroovingPlanner:
@@ -181,6 +194,21 @@ class GroovingPlanner:
                     ))
 
         return moves
+
+    def blade_width(self, params: GroovingParams, tool=None) -> float:
+        """The blade width a groove is planned with: the ONE width source for
+        the plunges the writer emits and for the pilot-depth check (F6).
+
+        Today the groove panel's width (params.blade_width). PR #28 (F18)
+        plans with the tool table's width instead; when both are integrated,
+        this must return that width so the check keeps following emission."""
+        return float(params.blade_width)
+
+    def groove_plunges(self, params: GroovingParams, tool=None) -> GroovePlunges:
+        """Plunge Z values to emit, with the one blade width (blade_width())
+        they are computed from: for the writer and the pilot check alike."""
+        w = self.blade_width(params, tool)
+        return GroovePlunges(tuple(self.compute_plunge_positions(params.z_start, params.z_end, w)), w)
 
     def compute_plunge_positions(
         self, z_start: float, z_end: float, blade_width: float

@@ -178,6 +178,7 @@ def tool_card_to_tool_def(card: ToolCardData) -> ToolDef:
         z_wear=card.z_wear,
         front_angle=card.front_angle,
         back_angle=card.back_angle,
+        insert=insert_spec(card),
     )
 
 

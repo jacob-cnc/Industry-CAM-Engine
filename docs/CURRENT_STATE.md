@@ -96,6 +96,12 @@ checks pending, listed in the plan.
   defines an ID grooving tool; "Grooving/Parting" stays OD (Q2, Q1, Q6).
   Open: R-015 (OD grooving corner vs programmed edge), R-016 (blade width not
   swept by the rapid check).
+- ID groove and ID thread blocks have a Pilot Depth (the Z of the pilot's
+  bottom; blank = drilled through, as every program saved before F6 loads). A
+  block whose deepest Z, as the G-code prints it, is below its Pilot Depth is
+  refused before it is planned (F6, `validate_id_pilot_depth`; equal passes;
+  software-verified only). Open: R-017 (ID profiles and the rapid check still
+  treat the pilot as through).
 - Runtime: non-blocking MDI (long moves no longer aborted - sim), red-button
   watcher thread, failures and LinuxCNC errors shown, Tuning tab reads HAL pins
   in-process (no halcmd storm), watchdog in the E-stop latch, override knobs live

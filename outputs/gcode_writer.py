@@ -17,6 +17,7 @@ from models.tool import ToolDef, ToolDirection
 from models.program import ThreadingParams, GroovingParams
 from models.results import ThreadPlan
 from models.constants import TOLERANCE, CONTOUR_FEED_IN_DIA
+from models.gcode_format import coord_format
 
 
 class GCodeWriter:
@@ -85,8 +86,7 @@ class GCodeWriter:
         # cannot follow). The Program tab shows them after Generate.
         self.notes: List[str] = []
         self._metric = unit_mode == "metric"
-        self._conv = 25.4 if self._metric else 1.0
-        self._fmt = "z.3f" if self._metric else "z.4f"
+        self._conv, self._fmt = coord_format(unit_mode)
         lines = []
 
         pr = plan_result
@@ -771,8 +771,7 @@ class GCodeWriter:
         """
         if plan.errors:
             raise ValueError("Threading plan has errors: " + "; ".join(plan.errors))
-        conv = 25.4 if unit_mode == "metric" else 1.0
-        fmt = "z.3f" if unit_mode == "metric" else "z.4f"
+        conv, fmt = coord_format(unit_mode)
 
         def n(v):
             return f"{v * conv:{fmt}}"
@@ -856,8 +855,7 @@ class GCodeWriter:
         Returns:
             List of G-code lines (strings).
         """
-        conv = 25.4 if unit_mode == "metric" else 1.0
-        fmt = "z.3f" if unit_mode == "metric" else "z.4f"
+        conv, fmt = coord_format(unit_mode)
 
         lines = []
         is_id = params.is_internal
@@ -1048,8 +1046,7 @@ class GCodeWriter:
         self._feed, self._last_x_move = None, None
         self.notes = []
         self._metric = unit_mode == "metric"
-        self._conv = 25.4 if self._metric else 1.0
-        self._fmt = "z.3f" if self._metric else "z.4f"
+        self._conv, self._fmt = coord_format(unit_mode)
         unit_code = "G21" if self._metric else "G20"
         from outputs.engine_version import header_line
         lines = ["%", "", "; Industry CAM Engine - Generated Program", header_line(),

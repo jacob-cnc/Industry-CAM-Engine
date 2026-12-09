@@ -1008,6 +1008,8 @@ class ProgramTab(QWidget):
         data = block.params_data
         if block.is_threading and not data:
             self._threading_panel.set_side(block.block_type == "threading_id")
+        if block.is_grooving and block.block_type != "parting":
+            self._grooving_panel.set_internal(block.block_type == "grooving_id")
         if not data and not block.is_profile:
             return
 
@@ -1593,6 +1595,8 @@ class ProgramTab(QWidget):
         tool_def = self._resolve_tool_for_block(block)
         if internal:
             self._refuse_od_tool_in_bore(tool_def, block, "ID thread", "threading")
+            self._refuse_below_pilot(block, "ID thread", min(params.start_z, params.end_z),
+                                     thread_tool=tool_def)
         try:
             lim = _limits(self._ini_path())
         except OSError as exc:
@@ -1697,13 +1701,6 @@ class ProgramTab(QWidget):
             errors = validate_id_groove_corner(tool_def, block.display_label)
             if errors:
                 raise ValueError(f"{errors[0].message} {errors[0].recommendation}")
-        self._program_tools[tool_def.tool_number] = tool_def
-        self._program_ops.append((block.block_type == "grooving_id",
-                                  float(data.get("start_diameter", 1.0)),
-                                  min(float(data.get("z_start", -0.5)), float(data.get("z_end", -0.625)))))
-        lines = self._block_entry(writer, tool_def, data.get("spindle_rpm", 800),
-                                  first, marker, env)
-
         params = GroovingParams(
             groove_type=data.get("groove_type", "single"),
             is_internal=block.block_type == "grooving_id",
@@ -1719,13 +1716,23 @@ class ProgramTab(QWidget):
             tool_number=block.tool_number,
             blade_width=data.get("blade_width", 0.125),
         )
+        # ONE plan for what is emitted and what is checked (PR #29 review):
+        # whichever blade width the planner uses, the pilot check uses too.
+        from dataclasses import replace
+        from planners.grooving_planner import GroovingPlanner
+        plunges = GroovingPlanner().groove_plunges(params, tool_def)
+        params = replace(params, blade_width=plunges.blade_width)
+        if block.block_type == "grooving_id":
+            self._refuse_below_pilot(block, "ID groove", groove=plunges)
+        self._program_tools[tool_def.tool_number] = tool_def
+        self._program_ops.append((params.is_internal, float(params.start_diameter),
+                                  min(float(params.z_start), float(params.z_end))))
+        lines = self._block_entry(writer, tool_def, data.get("spindle_rpm", 800),
+                                  first, marker, env)
 
         stock_dia = data.get("start_diameter", 1.0) + 0.25   # legacy; clear_x wins
-        from planners.grooving_planner import GroovingPlanner
-        plunge_positions = GroovingPlanner().compute_plunge_positions(
-            params.z_start, params.z_end, params.blade_width)
         lines.extend(writer.write_grooving_block(
-            params, plunge_positions, tool_def, stock_dia=stock_dia,
+            params, list(plunges.positions), tool_def, stock_dia=stock_dia,
             unit_mode=unit_state.mode.value, clear_x=clear_x,
         ))
         return lines
@@ -1736,6 +1743,30 @@ class ProgramTab(QWidget):
         (validation.pre_planning_validator.validate_id_block_tool, F5)."""
         from validation.pre_planning_validator import validate_id_block_tool
         errors = validate_id_block_tool(tool_def, block.display_label, operation, role)
+        if errors:
+            raise ValueError(f"{errors[0].message} {errors[0].recommendation}")
+
+    @staticmethod
+    def _refuse_below_pilot(block, operation: str, end_z: float = 0.0, thread_tool=None,
+                            groove=None) -> None:
+        """Stop Generate, before the block is written, when an ID groove or ID
+        thread reaches below its own Pilot Depth (F6). Both are measured from
+        the Z the G-code prints: a groove from its plunges and blade width
+        (GroovingPlanner.groove_plunges, the same result the writer emits); a
+        thread from its Z end and its insert's reach (validation.
+        pre_planning_validator.validate_id_groove/thread_pilot_depth)."""
+        from validation.pre_planning_validator import (validate_id_groove_pilot_depth,
+                                                       validate_id_thread_pilot_depth)
+        # a file's value was checked on load (_load_program_data); the fields
+        # only hold blank or a Z of 0 or below
+        pilot = (block.params_data or {}).get("pilot_depth")
+        if groove is not None:
+            errors = validate_id_groove_pilot_depth(block.display_label, groove.positions,
+                                                    groove.blade_width, pilot,
+                                                    unit_state.mode.value)
+        else:
+            errors = validate_id_thread_pilot_depth(thread_tool, block.display_label, end_z,
+                                                    pilot, unit_state.mode.value)
         if errors:
             raise ValueError(f"{errors[0].message} {errors[0].recommendation}")
 
@@ -2148,6 +2179,16 @@ class ProgramTab(QWidget):
                         f"Block {index + 1} (id {block_id}) was saved with roughing "
                         f"strategy {strategy!r}, which this version cannot run. "
                         "Supported strategies: staircase, offset_contour.")
+            pilot = params.get("pilot_depth")
+            if pilot is not None and not (
+                    block_type in ("grooving_id", "threading_id")
+                    and isinstance(pilot, (int, float)) and not isinstance(pilot, bool)
+                    and math.isfinite(pilot) and pilot <= 0.0):
+                # F6: never guess a hand-edited pilot (a field would clamp or blank it)
+                raise ValueError(
+                    f"Block {index + 1} (id {block_id}) has pilot_depth={pilot!r}. Only an "
+                    "ID groove or ID thread has a Pilot Depth, and it is the Z of the pilot's "
+                    "bottom: 0 or negative, or left out for a pilot drilled through.")
             block = ProgramBlock(block_id=block_id, block_type=block_type,
                 tool_number=entry.get("tool_number", 1), enabled=entry.get("enabled", True),
                 label=entry.get("label", ""), visible=entry.get("visible", True))
