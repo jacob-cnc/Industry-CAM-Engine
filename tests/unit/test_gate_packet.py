@@ -357,6 +357,18 @@ def test_a_dirty_tree_stops_the_deploy(live):
     assert _run(livedir, "rev-parse", "HEAD") == base
 
 
+def test_a_failing_middle_step_stops_the_deploy(live):
+    """kiro-review of d9cf7d9: `( set -e; ... ) || echo` ignores set -e. A failed
+    backup copy (industry-cam.var missing) must stop before the switch."""
+    home, livedir, base, gate = live
+    _run(livedir, "rm", "-q", "industry-cam.var")
+    _run(livedir, "commit", "-q", "-m", "drop var")
+    moved = _run(livedir, "rev-parse", "HEAD")
+    out = _bash(home, gp.deploy_lines("gate/t", gate, "2026-12-09"))
+    assert "DEPLOY STOPPED" in out and "OK: at" not in out, out
+    assert _run(livedir, "rev-parse", "HEAD") == moved
+
+
 def test_a_wrong_commit_stops_the_deploy(live):
     home, livedir, base, gate = live
     out = _bash(home, gp.deploy_lines("gate/t", "f" * 40, "2026-12-09"))

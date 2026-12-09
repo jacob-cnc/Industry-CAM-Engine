@@ -204,7 +204,10 @@ def deploy_lines(ref: str, sha: str, today: str) -> list[str]:
         f"  git switch -C {q} {sha}",
         f'  if [ "$(git rev-parse HEAD)" != {sha} ]; then echo "WRONG COMMIT - STOP"; exit 1; fi',
         f'  echo "OK: at {sha[:7]}. Rollback record: $B.branch / $B.sha"',
-        ') || echo "DEPLOY STOPPED - do not start LinuxCNC; nothing below applies"',
+        # Not `( ... ) || echo`: bash ignores `set -e` inside a command on the left
+        # of `||` (kiro-review of d9cf7d9), so the status is tested afterwards.
+        ")",
+        'if [ $? -ne 0 ]; then echo "DEPLOY STOPPED - do not start LinuxCNC; nothing below applies"; fi',
     ]
 
 
@@ -218,7 +221,8 @@ def rollback_lines(today: str) -> list[str]:
         '  if [ "$br" = HEAD ]; then git switch --detach "$sha"; else git switch -C "$br" "$sha"; fi',
         '  if [ "$(git rev-parse HEAD)" != "$sha" ]; then echo "ROLLBACK FAILED - STOP"; exit 1; fi',
         '  echo "ROLLED BACK to $br @ $sha"',
-        ') || echo "ROLLBACK STOPPED - ask before doing anything else"',
+        ")",
+        'if [ $? -ne 0 ]; then echo "ROLLBACK STOPPED - ask before doing anything else"; fi',
         "# Then restore tool.tbl / industry-cam.var from $B.tool.tbl / $B.industry-cam.var only if they changed.",
     ]
 
