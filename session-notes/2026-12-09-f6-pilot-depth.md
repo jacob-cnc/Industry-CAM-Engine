@@ -1,4 +1,4 @@
-﻿# F6: ID groove or thread deeper than its pilot is refused (2026-12-09)
+# F6: ID groove or thread deeper than its pilot is refused (2026-12-09)
 
 Branch `kiro/f6-pilot-depth`, stacked on PR #18 (F5) at `c4bfa15`. Issue #16.
 Author: kiro. Classification: motion-affecting (a validation gate that refuses
@@ -50,10 +50,17 @@ Program tab before the block is planned (thread) or written (groove):
     G76 runs each pass to Z end with E0 L0. If the tool table gives no IC, a
     thread with a Pilot Depth is refused and asks for the insert size on the
     tool card; blank Pilot Depth is unaffected.
-- Comparison: both Z values are formatted as the G-code prints them (4 places
-  in inch, 3 in mm). The block is refused when the printed deepest Z is less
-  than the printed pilot depth. Equal passes. In inch mode, one printed digit
-  (.0001) deeper is refused. No other tolerance applies.
+- Comparison (revised after the PR #29 re-review): the tool body hangs off the
+  coordinate the machine receives. So the controlled-point Z (groove: lowest
+  plunge Z; thread: Z end) is first taken as the G-code prints it
+  (`models/gcode_format.printed`; the writer formats every coordinate with the
+  same `coord_format`: 4 places in inch, 3 in mm). Then the blade width or the
+  insert reach is subtracted. The block is refused when the result is below
+  the printed Pilot Depth; equal passes (float noise only, 1e-9). The earlier
+  rule rounded after subtracting and could pass a tool one printed digit into
+  solid.
+- The insert reach is for a laydown triangular threading insert. An on-edge
+  insert is not modelled; the tool card's IC tooltip and the refusal say so.
 - The refusal names the block and gives both Z values and the difference.
 - On load, a `pilot_depth` that is not a number at or behind Z0, or that sits
   on a block other than an ID groove or thread, is refused (a hand-edited

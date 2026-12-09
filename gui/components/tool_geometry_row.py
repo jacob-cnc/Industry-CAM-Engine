@@ -408,7 +408,9 @@ class ToolGeometryRow(QWidget):
         ))
         self._ic_field.setFixedWidth(90)
         self._ic_field.setToolTip("Insert inscribed circle (round: diameter; grooving: blade "
-                                  "length). 0 = from the ISO code.")
+                                  "length). 0 = from the ISO code.\nThreading: an ID thread's "
+                                  "Pilot Depth check uses it as a laydown triangular insert; "
+                                  "on-edge inserts are not modelled.")
         self._ic_field.value_changed.connect(self._on_field_changed)
         params_row.addWidget(self._ic_field)
         self._insert_note = QLabel("")

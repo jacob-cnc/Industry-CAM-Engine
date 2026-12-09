@@ -26,7 +26,8 @@ THREAD_IC = 0.25                  # 60 deg laydown insert, 1/4" IC (tool card IC
 # a triangle side toward the chuck: IC * sqrt(3) / 2 past the controlled tip.
 THREAD_REACH = THREAD_IC * math.sqrt(3) / 2        # 0.21651
 THREAD_END = -0.5
-THREAD_DEEPEST = round(THREAD_END - THREAD_REACH, 4)   # Z-0.7165 as printed
+THREAD_REACH_Z = THREAD_END - THREAD_REACH        # Z-0.716506: below a Z-0.7165 pilot
+THREAD_DEEPEST = math.floor(THREAD_REACH_Z * 1e4) / 1e4   # Z-0.7166, shallowest pilot that fits
 
 
 def _thread_card(ic=THREAD_IC):
@@ -106,14 +107,25 @@ def test_id_thread_with_its_tip_at_the_pilot_is_refused_for_the_insert_behind_it
     """PR #29 review: Z end = Pilot Depth puts the tip on the pilot bottom,
     but the insert's side runs on toward the chuck into solid stock."""
     msg = _refused(id_tools, [_thread(pilot_depth=THREAD_END)])
-    for part in ("'Thread'", "ID thread", f"Z{THREAD_DEEPEST:.4f} in", "Z-0.5000 in",
+    for part in ("'Thread'", "ID thread", f"Z{THREAD_REACH_Z:.5f} in", "Z-0.5000 in",
                  f"T{THREAD_T}'s insert reaches {THREAD_REACH:.4f} in toward the chuck"):
         assert part in msg, msg
 
 
-def test_id_thread_one_digit_past_the_pilot_with_its_insert_is_refused(id_tools):
-    msg = _refused(id_tools, [_thread(pilot_depth=THREAD_DEEPEST + 0.0001)])
-    assert f"Z{THREAD_DEEPEST:.4f} in, 0.0001 in below" in msg, msg
+def test_id_thread_whose_insert_ends_between_printed_digits_is_refused(id_tools):
+    """The insert reaches Z-0.716506: a Z-0.7165 pilot is .000006 too shallow."""
+    msg = _refused(id_tools, [_thread(pilot_depth=round(THREAD_DEEPEST + 0.0001, 4))])
+    assert f"Z{THREAD_REACH_Z:.5f} in" in msg and "pilot hole at Z-0.7165 in" in msg, msg
+    assert "laydown triangular threading insert" in msg
+
+
+def test_reviewer_groove_reproduction_through_generate(id_tools):
+    """Z-0.6000..-0.6099, blade .059: the writer prints plunge Z-0.5755, the
+    blade reaches Z-0.6345, and a Z-0.6344 pilot is refused."""
+    b = _groove(pilot_depth=-0.6344, z_start=-0.6, z_end=-0.6099)
+    b["params"]["blade_width"] = 0.059
+    msg = _refused(id_tools, [b])
+    assert "Z-0.6345 in, 0.0001 in below" in msg and "Z-0.6344 in" in msg, msg
 
 
 def test_id_thread_with_unknown_insert_size_is_refused_only_with_a_pilot_depth(

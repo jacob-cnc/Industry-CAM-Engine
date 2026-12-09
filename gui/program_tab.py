@@ -1723,7 +1723,7 @@ class ProgramTab(QWidget):
         plunges = GroovingPlanner().groove_plunges(params, tool_def)
         params = replace(params, blade_width=plunges.blade_width)
         if block.block_type == "grooving_id":
-            self._refuse_below_pilot(block, "ID groove", plunges.deepest_z)
+            self._refuse_below_pilot(block, "ID groove", groove=plunges)
         self._program_tools[tool_def.tool_number] = tool_def
         self._program_ops.append((params.is_internal, float(params.start_diameter),
                                   min(float(params.z_start), float(params.z_end))))
@@ -1747,24 +1747,26 @@ class ProgramTab(QWidget):
             raise ValueError(f"{errors[0].message} {errors[0].recommendation}")
 
     @staticmethod
-    def _refuse_below_pilot(block, operation: str, deepest_z: float = 0.0,
-                            thread_tool=None) -> None:
+    def _refuse_below_pilot(block, operation: str, end_z: float = 0.0, thread_tool=None,
+                            groove=None) -> None:
         """Stop Generate, before the block is written, when an ID groove or ID
-        thread reaches below its own Pilot Depth (F6). A groove passes the
-        blade's deepest Z (GroovingPlanner.groove_plunges); a thread passes
-        its tool and Z end as deepest_z, and the insert's reach past Z end is
-        added (validation.pre_planning_validator.validate_id_thread_pilot_depth)."""
-        from validation.pre_planning_validator import (validate_id_pilot_depth,
+        thread reaches below its own Pilot Depth (F6). Both are measured from
+        the Z the G-code prints: a groove from its plunges and blade width
+        (GroovingPlanner.groove_plunges, the same result the writer emits); a
+        thread from its Z end and its insert's reach (validation.
+        pre_planning_validator.validate_id_groove/thread_pilot_depth)."""
+        from validation.pre_planning_validator import (validate_id_groove_pilot_depth,
                                                        validate_id_thread_pilot_depth)
         # a file's value was checked on load (_load_program_data); the fields
         # only hold blank or a Z of 0 or below
         pilot = (block.params_data or {}).get("pilot_depth")
-        if thread_tool is not None:
-            errors = validate_id_thread_pilot_depth(thread_tool, block.display_label, deepest_z,
-                                                    pilot, unit_state.mode.value)
+        if groove is not None:
+            errors = validate_id_groove_pilot_depth(block.display_label, groove.positions,
+                                                    groove.blade_width, pilot,
+                                                    unit_state.mode.value)
         else:
-            errors = validate_id_pilot_depth(block.display_label, operation, deepest_z, pilot,
-                                             unit_state.mode.value)
+            errors = validate_id_thread_pilot_depth(thread_tool, block.display_label, end_z,
+                                                    pilot, unit_state.mode.value)
         if errors:
             raise ValueError(f"{errors[0].message} {errors[0].recommendation}")
 

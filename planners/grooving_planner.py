@@ -18,19 +18,14 @@ from models.constants import TOLERANCE
 
 @dataclass(frozen=True)
 class GroovePlunges:
-    """What a groove block emits, and the Z the blade body reaches (F6).
-
-    positions: the plunge Z values the writer emits; blade_width: the width
-    they were computed with; blade_spans: (chuck-side Z, tailstock-side Z) of
-    the blade at each plunge. deepest_z is the lowest Z any part of the blade
-    reaches."""
+    """What a groove block emits (F6): the plunge Z values the writer prints
+    and the blade width they were computed with. The blade sits at
+    [z - blade_width, z] at each plunge Z. The pilot-depth check measures the
+    blade from the PRINTED plunge Z
+    (validation.pre_planning_validator.validate_id_groove_pilot_depth), never
+    from these unrounded values (PR #29 re-review)."""
     positions: Tuple[float, ...]
     blade_width: float
-    blade_spans: Tuple[Tuple[float, float], ...]
-
-    @property
-    def deepest_z(self) -> float:
-        return min(lo for lo, _hi in self.blade_spans)
 
 
 class GroovingPlanner:
@@ -210,13 +205,10 @@ class GroovingPlanner:
         return float(params.blade_width)
 
     def groove_plunges(self, params: GroovingParams, tool=None) -> GroovePlunges:
-        """Plunge Z values to emit and the blade's Z footprint at each, from
-        one blade width (blade_width()). The blade sits at [z - width, z]
-        (compute_plunge_positions), so deepest_z includes a blade wider than
-        the groove (one centred plunge)."""
+        """Plunge Z values to emit, with the one blade width (blade_width())
+        they are computed from: for the writer and the pilot check alike."""
         w = self.blade_width(params, tool)
-        positions = self.compute_plunge_positions(params.z_start, params.z_end, w)
-        return GroovePlunges(tuple(positions), w, tuple((z - w, z) for z in positions))
+        return GroovePlunges(tuple(self.compute_plunge_positions(params.z_start, params.z_end, w)), w)
 
     def compute_plunge_positions(
         self, z_start: float, z_end: float, blade_width: float

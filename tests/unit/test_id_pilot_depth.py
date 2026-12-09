@@ -128,29 +128,64 @@ def test_threading_panel_pilot_depth_is_internal_only_and_never_carried_over():
     assert "pilot_depth" not in p.get_values()
 
 
-# --- the groove's deepest reach comes from the plunges the writer emits ---------
+# --- the groove's deepest reach: the blade hangs off the PRINTED plunge Z ---------
+
+def _groove_params(zs, ze, w):
+    from models.program import GroovingParams
+    return GroovingParams("single", True, zs, ze, 0.04, 1.0, False, 0.03, 0.01, 0.002, 600, 5, w)
+
 
 @settings(max_examples=300, deadline=None)
 @given(z_start=st.integers(-8000, -100), width=st.integers(10, 2000),
-       blade=st.integers(200, 5000))
-def test_groove_plunges_deepest_z_is_the_blade_at_the_emitted_plunges(z_start, width, blade):
-    """For any groove and blade (1e-4 steps): deepest_z is the lowest blade
-    edge at the emitted plunge Z values, every plunge is one blade wide with
-    the planner's width, and the blade covers the groove's Z end."""
-    from models.program import GroovingParams
+       blade=st.integers(200, 5000), pilot=st.integers(-9000, 0),
+       unit=st.sampled_from(["inch", "metric"]))
+def test_groove_refused_exactly_when_the_blade_at_the_printed_plunge_passes_the_pilot(
+        z_start, width, blade, pilot, unit):
+    """For any groove, blade and pilot (1e-4 in steps), in either unit: the
+    plunges checked are the planner's, and the groove is refused iff the
+    blade's chuck-side edge at the lowest PRINTED plunge Z is below the
+    printed Pilot Depth (PR #29 re-review)."""
+    from models.gcode_format import coord_format, printed
     from planners.grooving_planner import GroovingPlanner
-    zs, w = z_start / 1e4, blade / 1e4
+    from validation.pre_planning_validator import validate_id_groove_pilot_depth
+    zs, w, pz = z_start / 1e4, blade / 1e4, pilot / 1e4
     ze = zs - width / 1e4
-    p = GroovingParams("single", True, zs, ze, 0.04, 1.0, False, 0.03, 0.01, 0.002, 600, 5, w)
-    g = GroovingPlanner().groove_plunges(p)
+    g = GroovingPlanner().groove_plunges(_groove_params(zs, ze, w))
     assert g.blade_width == w
     assert list(g.positions) == GroovingPlanner().compute_plunge_positions(zs, ze, w)
-    assert all(hi == z and abs(hi - lo - w) < 1e-12
-               for z, (lo, hi) in zip(g.positions, g.blade_spans))
-    assert g.deepest_z == min(g.positions) - w
-    # the planner cuts a groove up to blade + TOLERANCE wide in one plunge
-    from models.constants import TOLERANCE
-    assert g.deepest_z <= ze + TOLERANCE + 1e-9
+    conv, _ = coord_format(unit)
+    deepest = printed(min(g.positions), unit) - w * conv
+    found = validate_id_groove_pilot_depth("G", g.positions, g.blade_width, pz, unit)
+    assert bool(found) == (deepest < printed(pz, unit) - 1e-9)
+
+
+def test_reviewer_groove_reproduction_inch():
+    """Z-0.6000..-0.6099, blade .059: one centred plunge at Z-0.57545, printed
+    Z-0.5755, so the blade reaches Z-0.6345. Pilot Z-0.6344 was passed when
+    the reach was rounded after the subtraction (Z-0.6344); now refused."""
+    from planners.grooving_planner import GroovingPlanner
+    from validation.pre_planning_validator import validate_id_groove_pilot_depth
+    g = GroovingPlanner().groove_plunges(_groove_params(-0.6, -0.6099, 0.059))
+    assert g.positions == pytest.approx((-0.57545,))
+    assert round(min(g.positions) - g.blade_width, 4) == -0.6344       # the old, raw rule
+    found = validate_id_groove_pilot_depth("G", g.positions, g.blade_width, -0.6344)
+    assert found and "Z-0.6345 in, 0.0001 in below" in found[0].message, found
+    assert validate_id_groove_pilot_depth("G", g.positions, g.blade_width, -0.6345) == []
+
+
+def test_groove_reproduction_mm():
+    """Metric program: Z-15.121..-15.420 mm, blade 1.5 mm: the plunge
+    Z-14.5205 mm prints Z-14.521, so the blade reaches Z-16.021 mm; a
+    Z-16.020 mm pilot (the raw reach, rounded) is refused."""
+    from planners.grooving_planner import GroovingPlanner
+    from validation.pre_planning_validator import validate_id_groove_pilot_depth
+    g = GroovingPlanner().groove_plunges(_groove_params(-15.121 / 25.4, -15.42 / 25.4, 1.5 / 25.4))
+    assert round(min(g.positions) * 25.4 - 1.5, 3) == -16.020                # the old, raw rule
+    found = validate_id_groove_pilot_depth("G", g.positions, g.blade_width, -16.02 / 25.4,
+                                           "metric")
+    assert found and "Z-16.021 mm, 0.001 mm below" in found[0].message, found
+    assert validate_id_groove_pilot_depth("G", g.positions, g.blade_width, -16.021 / 25.4,
+                                          "metric") == []
 
 
 # --- an internal threading insert's reach past Z end -----------------------------
@@ -184,3 +219,56 @@ def test_thread_check_adds_the_insert_reach_and_refuses_unknown_size():
     unknown = validate_id_thread_pilot_depth(tool(0.0), "T", -0.5, -3.0)
     assert unknown and "insert size (IC) is not in the tool table" in unknown[0].message
     assert validate_id_thread_pilot_depth(tool(0.0), "T", -0.5, None) == []
+
+
+def _thread_tool(ic=0.375):
+    from models.tool import InsertSpec, ToolDef, ToolDirection, ToolOrientation, ToolType
+    return ToolDef(tool_number=6, nose_radius=0.0, tip_angle=60.0, edge_length=0.0,
+                   orientation=ToolOrientation(8), direction=ToolDirection.NEUTRAL,
+                   tool_type=ToolType.THREADING, front_angle=60.0, back_angle=120.0,
+                   insert=InsertSpec(8, 0.0, 60.0, 120.0, "thread", ic))
+
+
+def test_reviewer_thread_reproduction_inch():
+    """PR #29 re-review: Q8 60 deg, IC .375, Z end -0.5009904. G76 prints
+    Z-0.5010 and the insert hangs 0.3247595 behind it, to Z-0.8257595.
+    Pilot Z-0.8257 passed when the raw reach (-0.8257499) was rounded; now
+    refused. The message carries the laydown-insert assumption."""
+    from validation.pre_planning_validator import validate_id_thread_pilot_depth
+    found = validate_id_thread_pilot_depth(_thread_tool(), "T", -0.5009904, -0.8257)
+    assert found, "insert one printed digit into solid passed"
+    msg = found[0].message
+    assert "Z-0.82576 in" in msg and "Z-0.8257 in" in msg and "Z end Z-0.5010 in" in msg, msg
+    assert "laydown triangular threading insert" in msg and "on-edge" in msg
+    assert validate_id_thread_pilot_depth(_thread_tool(), "T", -0.5009904, -0.8258) == []
+
+
+def test_thread_reproduction_mm():
+    """Metric program, same insert: Z end -12.7006 mm prints -12.701, so the
+    insert reaches Z-20.9499 mm; a Z-20.949 mm pilot (the raw reach,
+    -20.94949, rounded) is refused."""
+    from validation.pre_planning_validator import validate_id_thread_pilot_depth
+    end = -12.7006 / 25.4
+    found = validate_id_thread_pilot_depth(_thread_tool(), "T", end, -20.949 / 25.4, "metric")
+    assert found and "Z end Z-12.701 mm" in found[0].message, found
+    assert "below the bottom of its pilot hole at Z-20.949 mm" in found[0].message
+    assert validate_id_thread_pilot_depth(_thread_tool(), "T", end, -20.950 / 25.4,
+                                          "metric") == []
+
+
+@settings(max_examples=300, deadline=None)
+@given(end=st.integers(-60000, -1000), pilot=st.integers(-80000, -1000),
+       unit=st.sampled_from(["inch", "metric"]))
+def test_thread_refused_exactly_when_the_insert_at_the_printed_z_end_passes_the_pilot(
+        end, pilot, unit):
+    """Any Z end (1e-5 in steps, finer than either unit prints) and pilot:
+    refused iff printed(Z end) - insert reach < printed(Pilot Depth)."""
+    from geometry.tool_outline import insert_reach_toward_chuck
+    from models.gcode_format import coord_format, printed
+    from validation.pre_planning_validator import validate_id_thread_pilot_depth
+    tool = _thread_tool()
+    e, pz = end / 1e5, pilot / 1e4
+    conv, _ = coord_format(unit)
+    deepest = printed(e, unit) - insert_reach_toward_chuck(tool.insert) * conv
+    found = validate_id_thread_pilot_depth(tool, "T", e, pz, unit)
+    assert bool(found) == (deepest < printed(pz, unit) - 1e-9)
