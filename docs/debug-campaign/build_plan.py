@@ -23,7 +23,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 
 TITLE = "Industry-CAM Debug Campaign - Plan & Progress"
 STARTED = "2026-12-08"
-REVISION = 7  # bump on every rebuild that changes content
+REVISION = 8  # bump on every rebuild that changes content
 
 BASELINE = [
     ("Milestone (roll back here)",
@@ -87,15 +87,15 @@ ITEMS = [
     # ---------------- Phase 2 ----------------
     ("PHASE", "2", "Safety net: fail closed, check what is emitted", "", "", ""),
     ("A4a", "P0", "Validator skips path at pass-type change",
-     "Most roughing cuts / retracts are only end-point checked (post_planning_validator 63-71).", "open", ""),
+     "Most roughing cuts / retracts are only end-point checked (post_planning_validator 63-71).", "done", "Every move's path checked from the previous end; rough feeds + pull-offs included (825d292)"),
     ("A4b", "P0", "Validated moves != emitted G-code",
-     "Validate the writer output parsed back, incl. the combined program.", "open", ""),
+     "Validate the writer output parsed back, incl. the combined program.", "done", "Emitted G-code checked by rs274: per-block gouge + WHOLE-program rapids with carried material (c2019f8). Shapely layer still checks planner moves (pre-check)"),
     ("A4c", "P0", "rs274 gouge/rapid gate fails open",
-     "Any exception becomes a note; later blocks skipped.", "open", ""),
-    ("A4d", "P1", "Thread/groove sections + unknown tools never checked", "", "open", ""),
+     "Any exception becomes a note; later blocks skipped.", "done", "CutRegionsUnavailable / any error = program error, not handed on (6c0b8ac)"),
+    ("A4d", "P1", "Thread/groove sections + unknown tools never checked", "", "done", "Thread/groove/tool-change/block-to-block rapids checked; every loaded tool modelled (c2019f8)"),
     ("A4e", "P1", "Finish checked vs part.buffer(-.001); small-allowance check skipped",
-     "Allows .002 dia gouge; allowance <= .002 not checked.", "open", ""),
-    ("A4f", "P2", "Silent fallbacks: nose_clearance, zone booleans, finish-arc radius check", "", "open", ""),
+     "Allows .002 dia gouge; allowance <= .002 not checked.", "done", "Margin .001 -> .0002 radius, overlap check for finish/cleanup; allowance <= .002 now checked (825d292)"),
+    ("A4f", "P2", "Silent fallbacks: nose_clearance, zone booleans, finish-arc radius check", "", "done", "nose_clearance + zone_query raise; zone_builder fallbacks kept (err safe); finish-arc pre-check REVISED: reverted (false positives), rs274 covers emitted arcs (825d292)"),
 
     # ---------------- Phase 3 ----------------
     ("PHASE", "3", "Engine geometry", "", "", ""),
@@ -170,6 +170,9 @@ PARKING_LOT = [
     "PR #7/#8 superseded (close); PR #9 docs open.",
     "Multi-block: thread/groove blocks use the FIRST profile block's park; profile blocks use their own. Different parks per block are not reconciled.",
     "Multi-block: ID clear line assumes the pilot hole runs at least as deep as the ID groove/thread.",
+    "Nothing refuses an OD-orientation tool (Q1/Q2/Q6) for an ID groove or ID thread (the rapid check catches the collision, but late and cryptically).",
+    "Hemisphere Test with the VNMG T4: roughing pass ends inside the finished part (already blocked) - engine issue for Phase 3.",
+    "Test Run Program (reference, T99 QCTP master) can no longer be sent to Edit/Run: the check needs tool geometry.",
 ]
 
 LOG = [
@@ -188,6 +191,9 @@ LOG = [
     ("2026-12-08", "Phase 1 complete (11c7e4e). Found: the owner's real 2-block Cap Screw program never ran past its tool "
                    "change in LinuxCNC (duplicate O-word o9001) - now runs to M2. Suite 1572/0; corpus: single-block "
                    "motion identical to the milestone. Architecture 15 (baseline)."),
+    ("2026-12-08", "Phase 2 complete (6c0b8ac, c2019f8, 825d292). 26 corpus/owner programs (live table): only change = "
+                   "Test Run Program (T99, no tool geometry) now blocked; no motion change anywhere. Suite 1586/0. "
+                   "Also fixed: material worker QThread destroyed while running (aborted the process)."),
 ]
 
 # ---------------------------------------------------------------------------
