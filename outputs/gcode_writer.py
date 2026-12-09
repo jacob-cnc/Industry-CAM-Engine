@@ -878,6 +878,16 @@ class GCodeWriter:
         lines.append(f"; === {op_type} ({mode_str}, Z={params.z_start:{fmt}} to Z={params.z_end:{fmt}}) ===")
         lines.append(f"; Width: {groove_width * conv:{fmt}}, Depth: {params.groove_depth * conv:{fmt}}")
         lines.append(f"; Blade: {params.blade_width * conv:{fmt}}")
+        from models.tool import ToolType, groove_corner
+        if getattr(tool, "tool_type", None) == ToolType.GROOVING:
+            q = int(getattr(tool.orientation, "value", tool.orientation))
+            lines.append(f"; Programmed point: T{tool.tool_number} Q{q} {groove_corner(q)} "
+                         f"corner of the blade - touch off that corner")
+            lines.append("; (since 2026-12-09 the Q corner is programmed; before, every Q "
+                         "was programmed on the blade's +Z edge)")
+        else:
+            lines.append("; Programmed point: the tool's +Z (tailstock-side) edge - "
+                         "not a grooving tool")
         lines.append(f"; Start Dia: {params.start_diameter * conv:{fmt}}, Bottom Dia: {params.bottom_diameter * conv:{fmt}}")
         if params.peck_enabled:
             lines.append(f"; Peck: {params.peck_depth * conv:{fmt}} depth, {params.peck_retract * conv:{fmt}} retract")

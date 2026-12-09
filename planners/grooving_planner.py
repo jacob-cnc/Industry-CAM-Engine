@@ -230,6 +230,22 @@ class GroovingPlanner:
 
         return positions
 
+    def corner_plunge_positions(
+        self, z_start: float, z_end: float, blade_width: float, orientation: int
+    ) -> List[float]:
+        """Programmed Z of each plunge for a grooving tool whose orientation Q
+        names the controlled corner (LinuxCNC convention, F18, owner 2026-12-09).
+
+        compute_plunge_positions gives the blade's tailstock-side (+Z) edge at
+        each plunge; the programmed point is the Q corner, so each is shifted
+        by models.tool.groove_corner_z: tailstock-side corner (Q1/Q4) +0,
+        chuck-side corner (Q2/Q3) -blade_width, centre (Q6/Q8) -blade_width/2.
+        Either way the first plunge's +Z edge is at z_start and the last
+        plunge's -Z edge at z_end."""
+        from models.tool import groove_corner_z
+        shift = groove_corner_z(orientation, blade_width)
+        return [z + shift for z in self.compute_plunge_positions(z_start, z_end, blade_width)]
+
     def _validate(self, params: GroovingParams, stock: StockDef) -> None:
         """Validate grooving parameters. Raises on invalid inputs."""
         if params.blade_width <= 0:

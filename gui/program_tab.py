@@ -1691,12 +1691,13 @@ class ProgramTab(QWidget):
         if data.get("tool_number"):
             block.tool_number = int(data["tool_number"])
         tool_def = self._resolve_tool_for_block(block)
-        if block.block_type == "grooving_id":
+        internal = block.block_type == "grooving_id"
+        if internal:
             self._refuse_od_tool_in_bore(tool_def, block, "ID groove", "grooving")
-            from validation.pre_planning_validator import validate_id_groove_corner
-            errors = validate_id_groove_corner(tool_def, block.display_label)
-            if errors:
-                raise ValueError(f"{errors[0].message} {errors[0].recommendation}")
+        from validation.pre_planning_validator import validate_grooving_tool
+        errors = validate_grooving_tool(tool_def, block.display_label, internal)
+        if errors:
+            raise ValueError(f"{errors[0].message} {errors[0].recommendation}")
         self._program_tools[tool_def.tool_number] = tool_def
         self._program_ops.append((block.block_type == "grooving_id",
                                   float(data.get("start_diameter", 1.0)),
@@ -1722,8 +1723,36 @@ class ProgramTab(QWidget):
 
         stock_dia = data.get("start_diameter", 1.0) + 0.25   # legacy; clear_x wins
         from planners.grooving_planner import GroovingPlanner
-        plunge_positions = GroovingPlanner().compute_plunge_positions(
-            params.z_start, params.z_end, params.blade_width)
+        from models.tool import ToolType, groove_corner
+        label = block.display_label
+        if tool_def.tool_type == ToolType.GROOVING:
+            # F18: the tool table's blade width, and the corner its Q names is
+            # the programmed point (LinuxCNC convention, owner 2026-12-09).
+            from dataclasses import replace
+            q = int(tool_def.orientation.value)
+            panel_w = float(params.blade_width)
+            params = replace(params, blade_width=tool_def.blade_width)
+            plunge_positions = GroovingPlanner().corner_plunge_positions(
+                params.z_start, params.z_end, params.blade_width, q)
+            self._generate_notes.append(
+                f"{label}: T{tool_def.tool_number} Q{q} - the program drives the blade's "
+                f"{groove_corner(q)} corner; touch off that corner. Blade width "
+                f"{params.blade_width:.4f} from the tool table.")
+            if abs(panel_w - params.blade_width) > 1e-4:
+                self._generate_notes.append(
+                    f"{label}: the groove panel's blade width {panel_w:.4f} is not used; "
+                    f"T{tool_def.tool_number}'s tool-table blade width "
+                    f"{params.blade_width:.4f} is.")
+        else:
+            # shortcut: a non-grooving tool on a groove block keeps the old
+            # program (its +Z edge, the panel's blade width); refuse it or give
+            # it a blade if this ever needs to be exact.
+            plunge_positions = GroovingPlanner().compute_plunge_positions(
+                params.z_start, params.z_end, params.blade_width)
+            self._generate_notes.append(
+                f"{label}: T{tool_def.tool_number} is not a grooving tool (Tools-tab type), so "
+                f"the groove is programmed on its tailstock-side (+Z) edge with the panel's "
+                f"blade width {params.blade_width:.4f}.")
         lines.extend(writer.write_grooving_block(
             params, plunge_positions, tool_def, stock_dia=stock_dia,
             unit_mode=unit_state.mode.value, clear_x=clear_x,

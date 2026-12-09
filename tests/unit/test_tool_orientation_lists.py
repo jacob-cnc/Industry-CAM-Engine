@@ -19,7 +19,7 @@ EXPECTED = {
     "Threading External": [6],
     "Threading Internal": [8],
     "Grooving/Parting": [2, 1, 6],
-    "Grooving Internal": [4],          # the corner the grooving planner programs
+    "Grooving Internal": [3, 4, 8],    # chuck-side first, like OD Q2 (F18)
     "Knurling": [9],
 }
 
@@ -60,7 +60,6 @@ def test_grooving_types_show_blade_width_and_their_q_list(tool_type, blade_shown
                                          (6, "Grooving/Parting"), (4, "Grooving Internal"),
                                          (3, "Grooving Internal"), (8, "Grooving Internal")])
 def test_grooving_tool_def_maps_back_to_its_side(q, card_type):
-    """Q3/Q8 are no longer offered, but a row that has them still maps to its side."""
     from tools.tool_card_data import tool_card_to_tool_def, tool_def_to_tool_card
     card = _card(tool_type=card_type, insert_code="Grooving", orientation=q)
     assert tool_def_to_tool_card(tool_card_to_tool_def(card)).tool_type == card_type
@@ -78,7 +77,7 @@ def _card(**kw):
     ("Turning RH", "CNMG", 1),               # lathe T4 today
     ("Threading External", "60° UN/Metric", 2),  # lathe T2 today
     ("Boring Bar", "CCMT", 8),               # still listed
-    ("Grooving Internal", "Grooving", 3),    # offered before PR #18 review: kept, flagged
+    ("Grooving Internal", "Grooving", 3),    # listed again (F18)
     ("Grooving Internal", "Grooving", 8),
     ("Grooving/Parting", "Grooving", 2),     # OD grooving unchanged
 ])
@@ -92,3 +91,22 @@ def test_saved_orientation_is_never_silently_changed(tool_type, insert, saved_q)
         assert text == f"Q{saved_q}"
     else:
         assert text == f"Q{saved_q} (non-standard)"
+
+
+@pytest.mark.parametrize("tool_type,q,corner", [
+    ("Grooving/Parting", 2, "chuck-side"), ("Grooving/Parting", 1, "tailstock-side"),
+    ("Grooving/Parting", 6, "centre"), ("Grooving Internal", 3, "chuck-side"),
+    ("Grooving Internal", 4, "tailstock-side"), ("Grooving Internal", 8, "centre")])
+def test_tool_card_says_which_corner_to_touch_off(tool_type, q, corner):
+    """F18: the card names the corner the program drives for the chosen Q, and
+    the blade width reaches the ToolDef the planner uses."""
+    from gui.components.tool_geometry_row import ToolGeometryRow
+    from tools.tool_card_data import tool_card_to_tool_def, touch_off_hint
+    card = _card(tool_type=tool_type, insert_code="Grooving", orientation=q, blade_width=0.05)
+    assert touch_off_hint(card) == f"Touch off the {corner} corner (Q{q}); the program drives it"
+    assert "enter the blade width" in touch_off_hint(dataclasses.replace(card, blade_width=0.0))
+    assert tool_card_to_tool_def(card).blade_width == 0.05
+    row = ToolGeometryRow(card)
+    row.set_data(card)
+    assert row._touch_off_hint.text() == touch_off_hint(card)
+    assert touch_off_hint(_card()) == ""                       # not a grooving tool

@@ -58,6 +58,27 @@ OD_ORIENTATIONS = frozenset(q for q, (dr, _dz) in Q_TIP_DIRECTION.items() if dr 
 ID_ORIENTATIONS = frozenset(q for q, (dr, _dz) in Q_TIP_DIRECTION.items() if dr > 0)
 
 
+def groove_corner(q: int) -> str:
+    """Which corner of a grooving blade orientation Q names, i.e. the corner
+    LinuxCNC drives and the operator touches off (F18, owner 2026-12-09):
+    "tailstock-side" (+Z: Q1, Q4), "chuck-side" (-Z: Q2, Q3) or "centre"
+    (Q6, Q8). From the Z sign of Q_TIP_DIRECTION; raises for Q5/Q7/Q9, which
+    have no radial tip and are not grooving orientations."""
+    dr, dz = Q_TIP_DIRECTION.get(int(q), (0, 0))
+    if dr == 0:
+        raise ValueError(f"Q{q} is not a grooving orientation")
+    return "tailstock-side" if dz > 0 else "chuck-side" if dz < 0 else "centre"
+
+
+def groove_corner_z(q: int, blade_width: float) -> float:
+    """Programmed Z of the Q corner minus the blade's tailstock-side (+Z) edge,
+    inches: 0 for a tailstock-side corner, -w for chuck-side, -w/2 for centre.
+    Same placement as the tool graphic (geometry/tool_outline._groove)."""
+    corner = groove_corner(q)
+    return {"tailstock-side": 0.0, "chuck-side": -blade_width,
+            "centre": -blade_width / 2.0}[corner]
+
+
 def nose_centre_offset(tool) -> tuple:
     """Nose centre minus imaginary tip, (radius, Z), for this tool."""
     q = int(getattr(tool.orientation, "value", tool.orientation) or 0)
@@ -102,6 +123,10 @@ class ToolDef:
     # unknown or round: the reach check (geometry/tool_reach.py) is skipped.
     front_angle: float = 0.0
     back_angle: float = 0.0
+    # Grooving blade width along Z, inches, from the tool table (blade=...);
+    # 0 = not a grooving tool / not set. The groove planner places the Q
+    # corner on the matching groove edge with it (F18).
+    blade_width: float = 0.0
 
 
 # Insert body shapes the screen graphic can draw (geometry/tool_outline.py).

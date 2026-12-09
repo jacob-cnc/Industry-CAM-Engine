@@ -81,14 +81,11 @@ TYPE_ORIENTATIONS: Dict[str, List[int]] = {
     "Threading External": [6],     # symmetric insert pointing at the centreline
     "Threading Internal": [8],     # symmetric insert pointing at the bore wall
     "Grooving/Parting": [2, 1, 6], # OD blade: chuck-side, tailstock-side corner, centre
-    # ID blade (F5, owner 2026-12-09): only Q4, the bore-wall + tailstock-side
-    # corner. That is the corner the grooving planner programs (plunge Z = the
-    # blade's +Z edge, blade toward the chuck:
-    # planners/grooving_planner.compute_plunge_positions). shortcut: Q3 (chuck-
-    # side corner) and Q8 (centre) would put the groove one / half a blade
-    # width toward +Z, so they are not offered and an ID groove refuses them
-    # (validate_id_groove_corner) until the planner offsets Z per corner (R-015).
-    "Grooving Internal": [4],
+    # ID blade: the OD list turned to the bore wall. Q3 first = chuck-side
+    # corner, like OD's Q2 (owner 2026-12-09: groove tools are touched off on
+    # the chuck-side corner); Q4 = tailstock-side; Q8 = centre. The grooving
+    # planner programs whichever corner the Q names (F18, models.tool.groove_corner).
+    "Grooving Internal": [3, 4, 8],
     "Knurling": [9],
     "Custom": [1, 2, 3, 4, 5, 6, 7, 8, 9],
 }
@@ -178,6 +175,7 @@ def tool_card_to_tool_def(card: ToolCardData) -> ToolDef:
         z_wear=card.z_wear,
         front_angle=card.front_angle,
         back_angle=card.back_angle,
+        blade_width=card.blade_width,
     )
 
 
@@ -196,7 +194,6 @@ def tool_def_to_tool_card(tool: ToolDef) -> ToolCardData:
     Applies defaults for GUI-only fields not present in ToolDef:
         - insert_code defaults to first valid insert for the derived tool type
         - front_angle/back_angle default to 0.0 (user should select insert to auto-fill)
-        - blade_width defaults to 0.0
 
     Key conversions:
         - x_offset: ToolDef stores DIAMETER, ToolCardData stores RADIUS → divide by 2
@@ -232,7 +229,7 @@ def tool_def_to_tool_card(tool: ToolDef) -> ToolCardData:
         z_offset=tool.z_offset,
         x_wear=tool.x_wear / 2.0,       # diameter → radius
         z_wear=tool.z_wear,
-        blade_width=0.0,
+        blade_width=tool.blade_width,
     )
 
 
@@ -256,6 +253,22 @@ def insert_spec(card: ToolCardData):
     return InsertSpec(orientation=card.orientation, nose_radius=card.nose_radius,
                       front_angle=card.front_angle, back_angle=card.back_angle,
                       shape=shape, ic=ic, blade_width=card.blade_width)
+
+
+def touch_off_hint(card: ToolCardData) -> str:
+    """Tool-card prompt for a grooving tool: the corner the program drives for
+    its Q (F18), which is the corner to touch off; empty for other types."""
+    if card.tool_type not in GROOVING_TYPES:
+        return ""
+    from models.tool import groove_corner
+    try:
+        corner = groove_corner(card.orientation)
+    except ValueError:
+        return f"Q{card.orientation} is not a grooving corner - Generate will refuse it"
+    hint = f"Touch off the {corner} corner (Q{card.orientation}); the program drives it"
+    if not card.blade_width > 0:
+        hint += " - enter the blade width, Generate needs it"
+    return hint
 
 
 def iso_radius_mismatch(card: ToolCardData) -> str:
