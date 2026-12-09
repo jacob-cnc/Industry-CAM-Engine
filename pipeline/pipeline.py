@@ -431,22 +431,36 @@ def _without_contour_duplicates(roughing_passes, zone_query: ZoneQueryAPI):
     return kept
 
 
+def _as_printed(x_dia: float, z: float):
+    """(X diameter, Z) exactly as outputs/gcode_writer.py prints them, in both of
+    its unit modes: inch ``z.4f``, metric ``z.3f`` after x 25.4.
+
+    Rounded the writer's way, not compared within a tolerance: a tolerance
+    (TOLERANCE = .0005 here until review of PR #21) let X0.9010 count as
+    X0.9000 and post a taper, and any tolerance can still straddle a rounding
+    boundary. Equal in both modes means no program the writer can emit shows
+    the difference. The writer picks the unit after planning, so both must agree.
+    """
+    return (format(x_dia, "z.4f"), format(z, "z.4f"),
+            format(x_dia * 25.4, "z.3f"), format(z * 25.4, "z.3f"))
+
+
 def _contour_start_missed(cleanup_passes, profile: ClosedProfile, stock: StockDef):
     """None if the rough-only contour pass runs through the contour's start
     point, else the ERROR that refuses the program.
 
     The start is the contour as cut (corner breaks applied), the same point the
-    cut-region check judges from. Only a tolerance comparison of a planned
-    point with that point: no geometry is made here.
+    cut-region check judges from. No geometry is made here: a planned point
+    counts as the start only if it PRINTS as the start (_as_printed).
     """
     from geometry.tool_reach import densify_coords
     from geometry.zone_builder import profile_to_radius_coords
     start_r, start_z = densify_coords(profile_to_radius_coords(profile))[0][0]
+    start = _as_printed(2.0 * start_r, start_z)
     for contour_pass in cleanup_passes:
         path = [(contour_pass.x_level, contour_pass.z_start)]
         path += [(move.x, move.z) for move in contour_pass.moves]
-        if any(abs(x / 2.0 - start_r) < TOLERANCE and abs(z - start_z) < TOLERANCE
-               for x, z in path):
+        if any(_as_printed(x, z) == start for x, z in path):
             return None
     return ValidationResult(
         severity=Severity.ERROR, category="planning",

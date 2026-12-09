@@ -394,6 +394,33 @@ def test_zero_allowance_refuses_x_start_outside_the_contour(case):
     assert "X start" in refusal.recommendation and "finish allowance" in refusal.recommendation
 
 
+@pytest.mark.parametrize("stock_dia,od_x_start,refused", [
+    (0.90099, 0.90099, True),   # review of PR #21: posted X0.9010 Z0 -> X0.9000 Z-.4, a taper
+    (0.90004, 0.90004, True),   # inch X0.9000, but metric X22.861 vs X22.860: shows in metric
+    (0.90001, 0.90001, False),  # prints X0.9000 / X22.860 in both units: the same program
+    (1.00000, 0.90000, False),  # X start exactly on the contour start (stock 1.0 roughed)
+])
+def test_zero_allowance_contour_start_is_judged_as_printed(stock_dia, od_x_start, refused):
+    """The start check compares the way the writer prints (inch .4f and metric
+    .3f), so any X start mismatch that would show in the program is refused."""
+    result, _ = _plan(mode="od", x_profile=0.900, x_start=stock_dia, allow=0.0,
+                      od_x_start=od_x_start, tool=OD_ROUGH)
+    if refused:
+        assert result.status == PipelineStatus.BLOCKED_BY_ERROR
+        assert len(_refusals(result)) == 1
+        return
+    assert result.status in OK, [v.message for v in result.validations]
+    assert not _refusals(result)
+    for unit in ("inch", "metric"):
+        code = GCodeWriter().write(result.plan_result, unit_mode=unit)
+        contour = code.split("; === CLEANUP PASS", 1)[1].split(" G40", 1)[0]
+        cut = [l.split(";")[0].split()[1:] for l in contour.splitlines()
+               if re.match(r"N\d+ G0?1 X", l)]
+        start_x = "X0.9000" if unit == "inch" else "X22.860"
+        # every feed move of the surface pass at the profile's printed diameter: no taper
+        assert cut and {words[1] for words in cut} == {start_x}, contour
+
+
 def test_x_start_outside_the_contour_still_posts_as_a_finish_only_pass():
     """The refusal's alternative: the same job with the allowance = the removal."""
     result, _ = _plan(mode="od", x_profile=0.900, x_start=1.000, allow=0.100,
