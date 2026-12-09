@@ -24,9 +24,13 @@ def _groove_card(tool_type, q):
 
 def _with_groove_tool(monkeypatch, tmp_path, card):
     """Fixture table + the grooving tool, for the Program tab and for rs274."""
-    line = serialize_tool(card)
+    # In tool-number order: rs274's CHANGE_TOOL(n) reports the table row
+    # (T5 after T99 would read back as 6), and the checks compare numbers.
+    rows = [ln for ln in open(mb.TEST_TOOL_TABLE).read().splitlines() if ln.strip()]
+    rows.append(serialize_tool(card))
+    rows.sort(key=lambda ln: int(ln.split()[0][1:]))
     table = tmp_path / "with_groove.tbl"
-    table.write_text(open(mb.TEST_TOOL_TABLE).read() + line + "\n")
+    table.write_text("\n".join(rows) + "\n")
     cards = {c.tool_number: c for c in load_tool_table(str(table))}
     monkeypatch.setattr(mb, "_resolver", lambda: (
         lambda n: tool_card_to_tool_def(cards[n]) if n in cards else None))
