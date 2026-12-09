@@ -23,7 +23,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 
 TITLE = "Industry-CAM Debug Campaign - Plan & Progress"
 STARTED = "2026-12-08"
-REVISION = 12  # bump on every rebuild that changes content
+REVISION = 13  # bump on every rebuild that changes content
 
 BASELINE = [
     ("Milestone (roll back here)",
@@ -132,7 +132,7 @@ ITEMS = [
     ("B7", "P1", "Tools tab Set X/Z ignores mm mode; raw MDI switch", "", "review", "Touch-off boxes show in/mm and send inches; refused while a program has work; rejection shown; MANUAL restored (d9196e1)"),
     ("B8", "P1", "Touch-off / tool change / MDI failures not shown", "", "review", "Shown in the error area with the reason (machine off, busy, rejected, not finished) - sim-verified (d9196e1)"),
     ("B9", "P1", "LinuxCNC errors drained by other polls, never displayed", "", "review", "Errors queued until the status poll shows them (+N earlier) (d9196e1)"),
-    ("B10", "P1", "Mesa watchdog not in E-stop chain; verify E-stop cuts drive power", "", "review", "HAL: watchdog.has_bit OR button -> estop-latch (e92b9cc); after a bite Reset refused until restart. OWNER: does the E-stop button cut drive power in the wiring?"),
+    ("B10", "P1", "Mesa watchdog not in E-stop chain; verify E-stop cuts drive power", "", "review", "HAL: watchdog.has_bit OR button -> estop-latch (e92b9cc); after a bite Reset refused until restart. Owner 2026-12-09: E-stop is software-only via the Mesa (no relay on drive power) - RISK_REGISTER R-013, hardware item in the Parking Lot"),
     ("B11", "P2", "Override knobs dead near program end", "", "review", "count-enable also while in AUTO (halui.mode.is-auto; names sim-checked) (e92b9cc)"),
     ("B12", "P1", "Tuning/HAL Monitor halcmd subprocess storm", "Freeze risk.", "review", "Confirmed in sim: 2.9 returns dicts (NAME/VALUE/DIRECTION/TYPE) - every read fell back to halcmd. Now read in-process, 20 ms snapshot, no subprocess (d9196e1)"),
     ("B13", "P2", "HAL component creation failure is silent", "", "review", "Logged + shown (restart LinuxCNC); halcmd net timeout (d9196e1)"),
@@ -140,13 +140,13 @@ ITEMS = [
 
     # ---------------- Phase 5 ----------------
     ("PHASE", "5", "File and state integrity", "", "", ""),
-    ("C1", "P1", "Program Save writes stale .ngc next to new JSON", "", "open", ""),
-    ("C2", "P1", "Edit Save overwrites previously opened file", "", "open", ""),
-    ("C3", "P1", "Run tab / Run-From use stale cached file text", "", "open", ""),
-    ("C4", "P2", "Run tab poll only while visible", "", "open", ""),
-    ("C5", "P2", "Run-From doesn't check machine on / busy", "", "open", ""),
-    ("C6", "P2", "Tool card commit on unchanged value -> table rewrite + G43", "", "open", ""),
-    ("C7", "P2", "Tools tab empty if controller table check fails", "", "open", ""),
+    ("C1", "P1", "Program Save writes stale .ngc next to new JSON", "", "review", ".ngc only for a program generated from the saved fields; a changed part with no program moves the old .ngc to .ngc.stale (not deleted); atomic writes (714c4b9)"),
+    ("C2", "P1", "Edit Save overwrites previously opened file", "", "review", "Generated program has no path (Save asks); never G-code over a .json - opening a conversational file used to make Save overwrite the .json (714c4b9)"),
+    ("C3", "P1", "Run tab / Run-From use stale cached file text", "", "review", "File hash checked at Cycle Start / Run From / tab shown: changed file reloaded + reopened in LinuxCNC, not started (714c4b9)"),
+    ("C4", "P2", "Run tab poll only while visible", "", "review", "Polls while hidden until the run ends (714c4b9)"),
+    ("C5", "P2", "Run-From doesn't check machine on / busy", "", "review", "Fresh poll; refused unless machine on and stopped (714c4b9)"),
+    ("C6", "P2", "Tool card commit on unchanged value -> table rewrite + G43", "", "review", "NumericField emits only real edits; also fixed: in mm an unchanged field re-saved a rounded inch value (714c4b9)"),
+    ("C7", "P2", "Tools tab empty if controller table check fails", "", "review", "Still fail-closed; shown in the ribbon + table label: NOT LOADED - press Load (714c4b9)"),
 
     # ---------------- Phase 6 ----------------
     ("PHASE", "6", "Hygiene", "", "", ""),
@@ -180,9 +180,12 @@ MACHINE_TESTS = [
     "Override knobs (X MPG feed, Z MPG rapid) still respond on the last moves of a short program.",
     "Manual tab: touch-off with machine off -> error shown; tool change T n -> T and G43 applied. Tools tab Set X in MM mode: 25.4 mm = 1.000 in.",
     "Tuning tab graph is live; one-shot pgrep -c halcmd = 0 with the tab open. X rapid now 1.7 in/s.",
+    "Files: save a program, edit a field, save again -> the old .ngc becomes .ngc.stale with a message; Generate + Save writes a new .ngc. Load a program in Run, re-save it from Program/Edit, press Cycle Start -> 'changed on disk, reloaded'; press again to run.",
+    "Tools tab: clicking in and out of a wear field (no change) does not rewrite tool.tbl (no new tool.tbl.bak.N).",
 ]
 
 PARKING_LOT = [
+    "HARDWARE (owner): E-stop is software-only through the Mesa card - add a safety relay / 2nd NC contact that drops the 48 V drive supply or enables, independent of the PC (RISK_REGISTER R-013).",
     "Drilling-cycle branches (feat/drilling-cycles-phase1/2/2b) on GitHub, unmerged.",
     "Live checkout still on claude/red-button-via-gui; moving it to claude/debug-campaign is the owner's call.",
     "PR #7/#8 superseded (close); PR #9 docs open.",
@@ -223,6 +226,9 @@ LOG = [
     ("2026-12-09", "Phase 4 (d9196e1, e92b9cc): B5-B14 implemented. Stock lathe sim (headless, timeout-bounded) confirmed the B5 abort "
                    "and the fix, the red-button watcher in MDI/AUTO, B8 messages, B12 dict pins, halui pin names. Suite 1624/0; "
                    "architecture 15 (baseline). Machine checks added."),
+    ("2026-12-09", "Owner: E-stop wired through the Mesa only (no drive-power relay) -> R-013 + Parking Lot. Phase 5 (714c4b9): C1-C7; "
+                   "also found: Edit-tab Save could write G-code over a conversational .json; metric display re-saved rounded "
+                   "tool values. Suite 1643/0; architecture 15."),
 ]
 
 # ---------------------------------------------------------------------------
