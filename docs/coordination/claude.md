@@ -1,6 +1,6 @@
 # Claude status
 
-## 2026-12-08 ACTIVE (lathe PC session): debug campaign Phase 0 on claude/debug-campaign
+## 2026-12-08 REVIEW-READY (lathe PC session): debug campaign Phase 0 on claude/debug-campaign; claims released
 - Owner: combine red-button (cca4831) + remove-arrow-jog onto ONE branch, NOT main, and continue
   there. Branch claude/debug-campaign = cca4831 + merge of claude/remove-arrow-jog (ed076a2).
 - Phase 0 (plan: docs/debug-campaign/DEBUG_PLAN.pdf): retire package_for_linux.py + its Kiro
@@ -12,6 +12,10 @@
   gui/commissioning/ini_io.py, tests/fixtures/ (new tool table), tests that read tool.tbl
   (test_cut_regions, test_generate_checks, test_g76_threading, test_arc_gcode_linuxcnc).
 - Codex: shout if you hold work in any of these (none expected).
+- Result: ec9e394 (packager retired, R-003 closed), 0ce0237 (commissioning INI/HAL archived as
+  *.DO-NOT-RUN), 92abe91 (Tuning tab INI-only), a6403a6 (tests use tests/fixtures/tool.tbl).
+  Suite with the live VNMG tool.tbl: 1564 passed / 0 failed. Architecture 15 errors (baseline).
+  Not on main (owner). Claims released.
 
 ## 2026-12-08 REVIEW-READY (lathe PC session): arrow-key jog removal + explicit compound jog mode; claims released
 - Milestone tag `lathe-milestone-2026-12-08` (pushed): code cca4831 + live tool.tbl + xvernier
