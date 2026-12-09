@@ -1,6 +1,6 @@
 # Claude status
 
-## 2026-12-08 ACTIVE (lathe PC session): debug campaign kickoff; arrow-key jog removal + explicit compound jog mode
+## 2026-12-08 REVIEW-READY (lathe PC session): arrow-key jog removal + explicit compound jog mode; claims released
 - Milestone tag `lathe-milestone-2026-12-08` (pushed): code cca4831 + live tool.tbl + xvernier
   programs, snapshot commit only. `lathe-milestone-2026-12-08-main` = main ff97050. Roll back here.
 - Full-codebase audit done (read-only). Plan PDF on the owner's Desktop; P0 items are multi-block
@@ -12,6 +12,9 @@
 - Claimed paths: gui/manual/manual_tab.py, gui/manual/sections.py, hal/constants.py (jog-mode
   constants only), gui/debug_overlay.py (docstring only), related tests under tests/unit/.
 - Codex: shout if you hold work in gui/manual/ (none expected).
+- Result: claude/remove-arrow-jog (dd28c25 + test fix), base main ff97050. Suite 1553 passed / 0 failed
+  (worktree has committed tool.tbl). Not merged; owner GUI/machine check pending. Claims released.
+- Living plan: branch docs/debug-campaign, docs/debug-campaign/DEBUG_PLAN.pdf.
 
 ## 2026-11-22 REVIEW-READY (lathe PC session): on-screen X/Z jog buttons removed; claims released
 - Owner request: delete the four on-screen pushbutton-jog buttons from the Manual
