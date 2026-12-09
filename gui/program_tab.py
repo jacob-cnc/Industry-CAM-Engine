@@ -1591,6 +1591,8 @@ class ProgramTab(QWidget):
         params = thread_data.params_from_fields(fields, internal)
         block.tool_number = params.tool_number          # the panel's Tool field
         tool_def = self._resolve_tool_for_block(block)
+        if internal:
+            self._refuse_od_tool_in_bore(tool_def, block, "ID thread", "threading")
         try:
             lim = _limits(self._ini_path())
         except OSError as exc:
@@ -1689,6 +1691,12 @@ class ProgramTab(QWidget):
         if data.get("tool_number"):
             block.tool_number = int(data["tool_number"])
         tool_def = self._resolve_tool_for_block(block)
+        if block.block_type == "grooving_id":
+            self._refuse_od_tool_in_bore(tool_def, block, "ID groove", "grooving")
+            from validation.pre_planning_validator import validate_id_groove_corner
+            errors = validate_id_groove_corner(tool_def, block.display_label)
+            if errors:
+                raise ValueError(f"{errors[0].message} {errors[0].recommendation}")
         self._program_tools[tool_def.tool_number] = tool_def
         self._program_ops.append((block.block_type == "grooving_id",
                                   float(data.get("start_diameter", 1.0)),
@@ -1722,9 +1730,14 @@ class ProgramTab(QWidget):
         ))
         return lines
 
-    # LinuxCNC Fig 2.16 (front-tool lathe): cutting corner toward -X (OD) or +X (ID)
-    _OD_ORIENTATIONS = {1, 2, 6}
-    _ID_ORIENTATIONS = {3, 4, 8}
+    @staticmethod
+    def _refuse_od_tool_in_bore(tool_def, block, operation: str, role: str) -> None:
+        """Stop Generate, before planning, when an inside block has an OD tool
+        (validation.pre_planning_validator.validate_id_block_tool, F5)."""
+        from validation.pre_planning_validator import validate_id_block_tool
+        errors = validate_id_block_tool(tool_def, block.display_label, operation, role)
+        if errors:
+            raise ValueError(f"{errors[0].message} {errors[0].recommendation}")
 
     def _check_tool_suits_mode(self, tool_def, mode: str, block, role: str) -> None:
         """Refuse a tool that cannot cut this side of the part.
@@ -1734,7 +1747,7 @@ class ProgramTab(QWidget):
         says which way the cutting corner points; Q5/Q7/Q9 (pointing along Z,
         round) are not checked.
         """
-        from models.tool import ToolType, ToolDirection
+        from models.tool import ToolType, ToolDirection, ID_ORIENTATIONS
         q = int(getattr(tool_def.orientation, "value", tool_def.orientation) or 0)
         name = f"T{tool_def.tool_number}"
         # campaign D9 (2026-12-08): a tool with no hand (card type Custom,
@@ -1755,14 +1768,12 @@ class ProgramTab(QWidget):
                 f"RH/LH or Boring Bar), so its R{tool_def.nose_radius:.4f} nose can't be "
                 f"compensated and block '{block.display_label}' would cut tapers and arcs off "
                 f"size. Set {name}'s type in the Tools tab, or choose a turning / boring tool.")
-        if mode == "od" and (tool_def.tool_type == ToolType.BORING or q in self._ID_ORIENTATIONS):
+        if mode == "od" and (tool_def.tool_type == ToolType.BORING or q in ID_ORIENTATIONS):
             raise ValueError(
                 f"{name} ({role}) is an inside/boring tool (Q{q}) but block "
                 f"'{block.display_label}' is an OD profile. Choose an OD turning tool.")
-        if mode == "id" and q in self._OD_ORIENTATIONS:
-            raise ValueError(
-                f"{name} ({role}) is an OD tool (Q{q}) but block '{block.display_label}' "
-                f"is an ID profile. Choose a boring tool (Q3/Q4/Q8).")
+        if mode == "id":
+            self._refuse_od_tool_in_bore(tool_def, block, "ID profile", role)
 
     def _require_tool(self, tool_number: int, block, role: str):
         """Resolve a tool from the Tools tab table or fail generation clearly."""

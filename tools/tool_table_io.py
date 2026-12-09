@@ -38,6 +38,7 @@ _TYPE_TO_KEY = {
     "Threading External": "threading_external",
     "Threading Internal": "threading_internal",
     "Grooving/Parting": "grooving_parting",
+    "Grooving Internal": "grooving_internal",
     "Knurling": "knurling",
     "Custom": "custom",
 }

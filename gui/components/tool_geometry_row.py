@@ -7,7 +7,7 @@ Compact grid layout showing all tool geometry fields inline:
 - Embedded OrientationGraphicWidget (160×160)
 
 X-axis values (offset and wear) are displayed as DIAMETER (×2 of stored radius).
-Blade width field is only visible when tool_type == "Grooving/Parting".
+Blade width field is only visible for grooving tool types (GROOVING_TYPES).
 
 Signals:
     field_changed(int): Emitted when any field is edited (tool_number).
@@ -27,7 +27,8 @@ from PyQt5.QtGui import QFont, QMouseEvent
 from gui.colors import COLORS, FONTS
 from gui.components.numeric_field import NumericField, NumericFieldConfig
 from gui.components.orientation_graphic import OrientationGraphicWidget
-from tools.tool_card_data import ToolCardData, TOOL_TYPES, TYPE_ORIENTATIONS, TYPE_INSERTS
+from tools.tool_card_data import (ToolCardData, TOOL_TYPES, TYPE_ORIENTATIONS, TYPE_INSERTS,
+                                  GROOVING_TYPES)
 from tools.filter_cascade import get_valid_orientations, get_valid_inserts
 from tools.insert_geometry_lookup import get_angles
 
@@ -505,8 +506,8 @@ class ToolGeometryRow(QWidget):
         )
 
     def _update_blade_width_visibility(self, tool_type: str) -> None:
-        """Show blade width field only for Grooving/Parting tools."""
-        self._blade_width_container.setVisible(tool_type == "Grooving/Parting")
+        """Show blade width field only for grooving tools (OD and internal)."""
+        self._blade_width_container.setVisible(tool_type in GROOVING_TYPES)
 
     def _set_orientation_options(self, tool_type: str, insert_code: str, preserve: bool = True) -> None:
         """Populate orientation combo based on tool type and insert code.
