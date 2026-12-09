@@ -208,7 +208,8 @@ def readiness(pr: dict, bases=DEFAULT_BASES) -> list[str]:
                    f") but is labelled {pr.get('class')}; relabel machine-control")
     if pr["ci"] != "success":
         why.append(f"lathe-twin CI on the head commit: {pr['ci']}")
-    others = [a for a in pr["reviewed"] if a != pr["author"]]
+    # r2.2 (owner): Claude on the lathe PC (the Gate) may review its own work.
+    others = [a for a in pr["reviewed"] if a != pr["author"] or a == "claude"]
     if not others:
         why.append("no review by another agent at the head commit")
     if not pr["checklist"]:

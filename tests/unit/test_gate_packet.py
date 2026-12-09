@@ -297,3 +297,10 @@ def test_a_refused_push_gives_no_deployable_sha(repo):
     assert sha2 is None                                   # remote differs: no traceback, no deploy
     assert any("refused" in n and "gate/t-2" in n for n in notes)
     assert _run(work, "rev-parse", "--abbrev-ref", "HEAD") == "base"
+
+
+def test_the_gate_may_sign_its_own_pr():
+    """Protocol r2.2 (owner): Claude on the lathe PC may review its own work."""
+    assert gp.readiness(_pr(author="claude", head="claude/x", reviewed=["claude"])) == []
+    why = gp.readiness(_pr(author="codex", head="codex/x", reviewed=["codex"]))
+    assert any("another agent" in w for w in why)

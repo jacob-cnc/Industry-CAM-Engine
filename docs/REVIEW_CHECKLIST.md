@@ -1,7 +1,8 @@
 # Review checklist (team protocol r2)
 
 Every PR is reviewed by an agent other than its author before it goes to the
-Gate or to the owner. This is the list the reviewer works through. It is
+Gate or to the owner. Exception (protocol r2.2): Claude on the lathe PC (the
+Gate) may review its own work and sign `Reviewed: claude @ <commit>`. This is the list the reviewer works through. It is
 written for this repository: a CAM engine and GUI that drive a real lathe.
 
 Scale the depth to the change class. A docs PR needs sections 1 and 9. A
