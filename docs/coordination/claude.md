@@ -1,5 +1,17 @@
 # Claude status
 
+## 2026-12-08 ACTIVE (lathe PC session): debug campaign Phase 2 - safety checks fail closed, check what is emitted
+- Branch claude/debug-campaign (owner: not main). Plan items A4a-f.
+- Steps: 2a rs274 gate fails closed; 2b rapid check on the COMBINED program (material carried
+  across blocks, all tools, thread/groove included); 2c post_planning_validator path reset +
+  .001 shrink + small-allowance skip; 2d silent fallbacks raise. Baseline/after regen of the
+  corpus + owner programs (live tool table, read-only) to list newly blocked programs for the owner.
+- Claimed paths: gui/program_tab.py (_show_cut_sections + section inputs), validation/
+  rapid_collision.py, validation/cut_regions.py, validation/post_planning_validator.py,
+  validation/pre_output_validator.py, validation/nose_clearance.py, geometry/zone_builder.py,
+  geometry/zone_query.py (fallback paths only), related tests.
+- Codex: shout if you hold work in validation/ or geometry/zone_* (none expected).
+
 ## 2026-12-08 REVIEW-READY (lathe PC session): debug campaign Phase 1 - multi-block program assembly; claims released
 - Branch claude/debug-campaign (owner: not main). Plan items A1a-e, A2a-b, E2.
 - Design: ONE GCodeWriter per Generate; profile blocks write without the inner %/M2 (block end =
