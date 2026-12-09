@@ -5,11 +5,20 @@ machine safety, traceability, and verified behavior as primary requirements.
 
 ## Start Here
 
-Before any repository work and again before edits, commits, merges, or deployment,
-fetch and read the shared coordination branch as described in
-`docs/coordination/README.md`. Publish your scope there before implementation.
-Check it at least every five minutes during active work and after long commands.
-Do not rely on the copy in your feature branch being current.
+Follow the team protocol: `docs/coordination/README.md` on branch `agent-sync`
+(revision 2, owner, 2026-12-09). Read the live copy, not the one in your feature
+branch:
+
+```bash
+git fetch origin agent-sync && git show origin/agent-sync:docs/coordination/README.md
+```
+
+In short: Kiro Crew, Codex and Claude have equal scope. Work items are GitHub
+issues; claim one with your `claimed:<agent>` label and open a draft PR. Every
+PR is reviewed by a different agent. Claude on the lathe PC is the **Gate**: the
+only agent that deploys to the live checkout and records machine evidence, with
+the owner present. The owner merges. Check GitHub at the start of a session,
+before claiming, before pushing and before a deploy.
 
 Before substantial work, read:
 
