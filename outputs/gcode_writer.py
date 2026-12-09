@@ -1023,6 +1023,7 @@ class GCodeWriter:
         lines.append("")
 
         lines.append(self._line("G7 G95", "Diameter mode, feed per revolution"))
+        self._feed = None        # G95 zeroes LinuxCNC's feed rate: the first G1 restates F
         lines.append(self._line(f"S{params.spindle_rpm:.0f} M3",
                                 f"Drill speed {params.spindle_rpm:.0f} RPM"))
         if abs(self._x) > 1e-9:

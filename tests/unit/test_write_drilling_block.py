@@ -119,3 +119,14 @@ def test_one_writer_program_frames_once_with_unique_numbers():
     text = "\n".join(lines)
     assert "Industry CAM Engine" in text and "T6 M6" in text and "G43" in text
     assert "M1" in text                    # optional stop before the block
+
+
+def test_first_feed_restates_f_after_the_blocks_g95():
+    # CI (rs274) on the rework: a profile block finishing at F.003 left the
+    # writer's feed at .003, so the drill's first G01 had no F - and the
+    # block's G95 had zeroed LinuxCNC's feed rate: the program stopped there.
+    w = GCodeWriter()
+    w._feed = 0.003
+    lines = emit(make_params(feed=0.003), writer=w)
+    first_g1 = next(ln for ln in lines if " G01 " in ln)
+    assert "F0.0030" in first_g1
