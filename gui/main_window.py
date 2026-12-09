@@ -228,6 +228,11 @@ class MainWindow(QMainWindow):
 
         # 5c. Tool graphic on the Manual screen: tool cards from the Tools tab,
         #     rebuilt when the table is edited or reloaded (tool-graphic plan).
+        # Manual-tab command failures (touch-off, tool change, MDI) are shown
+        # in the error area, not only logged (campaign B8).
+        if hasattr(self._manual_tab, "command_failed"):
+            self._manual_tab.command_failed.connect(self._status_bar.show_error)
+
         for tab in (self._manual_tab, self._run_tab):
             tab.set_tool_card_resolver(self._tools_tab.get_tool)
             self._tools_tab.tool_changed.connect(lambda _n, t=tab: t.refresh_tool_graphic())
@@ -451,6 +456,16 @@ class MainWindow(QMainWindow):
         else:
             self._auto_idle_polls = 0
 
+        # Same for MDI (campaign B5): an MDI command no longer waits for its
+        # move on the GUI thread, so MANUAL is restored here once it is done.
+        if s.task_mode == TaskMode.MDI and not getattr(s, "mdi_busy", False):
+            self._mdi_idle_polls = getattr(self, "_mdi_idle_polls", 0) + 1
+            if self._mdi_idle_polls == 2:
+                logger.info("MDI and idle: returning to MANUAL")
+                self._backend.set_mode_manual()
+        else:
+            self._mdi_idle_polls = 0
+
         # Spindle
         rpm = int(s.spindle.speed)
         direction = ""
@@ -471,10 +486,16 @@ class MainWindow(QMainWindow):
         if s.active_gcodes:
             self._status_bar.update_gcodes(s.active_gcodes)
 
-        # Errors: prefer the error channel message; fall back to ESTOP transition
-        if s.error_message:
-            self._status_bar.show_error(s.error_message)
-            self._run_tab.show_error(s.error_message)
+        # Errors: every LinuxCNC error collected since the last status poll,
+        # whichever timer's poll() drained it (campaign B9); fall back to the
+        # ESTOP transition.
+        errors = self._backend.take_errors() if hasattr(self._backend, "take_errors") else []
+        if not errors and s.error_message:
+            errors = [s.error_message]
+        if errors:
+            msg = errors[-1] if len(errors) == 1 else f"{errors[-1]}  (+{len(errors) - 1} earlier - see log)"
+            self._status_bar.show_error(msg)
+            self._run_tab.show_error(msg)
         elif s.estop_active and not self._prev_estop:
             self._status_bar.show_error("E-STOP")
 

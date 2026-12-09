@@ -113,6 +113,8 @@ class MachineState:
     # IDLE after reading the whole program while 82 motions were still queued
     # and the tool was cutting. Use this for "is a program running".
     program_busy: bool = False
+    # An MDI command is still executing (move, dwell, tool change).
+    mdi_busy: bool = False
     # LinuxCNC program pause (feed hold, M0/M1, red button): stat.paused
     paused: bool = False
 
@@ -189,6 +191,14 @@ class HALBackend(ABC):
     # ------------------------------------------------------------------
     # Polling
     # ------------------------------------------------------------------
+
+    def take_errors(self) -> list:
+        """Pop the LinuxCNC errors collected since the last call."""
+        return []
+
+    def take_command_error(self) -> str:
+        """Why the last MDI / touch-off / tool change was refused ('' if none)."""
+        return ""
 
     @abstractmethod
     def poll(self) -> None:

@@ -129,8 +129,17 @@ class LiveBackend(HALBackend):
             self._hal_comp["mpg-scale-sel0"] = True
             self._hal_comp["mpg-scale-sel1"] = False
             self._hal_comp["mpg-scale-sel2"] = False
-        except Exception:
-            # If component already exists or HAL not ready, continue without it
+        except Exception as e:
+            # Component name taken (a previous GUI still attached) or HAL not
+            # ready. Continue without it - but say so (campaign B13: this was
+            # silent, and the GUI looked live with no green start, no GUI
+            # pause, no single block and no compound slide).
+            logger.error("HAL component 'compound-slide' not created: %s: %s",
+                         type(e).__name__, e)
+            self._state_warning = (
+                "HAL component 'compound-slide' could not be created - green button, "
+                "GUI pause, single block, MPG scale and compound slide are NOT connected. "
+                "Close every Industry-CAM window and restart LinuxCNC.")
             self._hal_comp = None
 
         self._compound_routing_ok = False
@@ -149,6 +158,7 @@ class LiveBackend(HALBackend):
             self._halcmd_net(["single-block-mode", "compound-slide.single-block"])
             time.sleep(self._SWITCH_SETTLE_S)
             self._hal_comp["jog-inhibit"] = False
+            self.start_pause_watcher()
 
         try:
             self._stat.poll()
@@ -211,17 +221,7 @@ class LiveBackend(HALBackend):
                 pass
 
         # Check error channel — drain all queued messages per cycle
-        error_msg = ""
-        try:
-            while True:
-                err = self._error.poll()
-                if not err:
-                    break
-                kind, text = err
-                error_msg = text
-                logger.error("LinuxCNC error [%s]: %s", kind, text)
-        except Exception as e:
-            logger.warning("Error channel poll failed: %s", e)
+        error_msg = self._drain_errors()
 
         # Log state transitions to help diagnose unexpected E-STOP
         current_raw_state = self._stat.task_state
@@ -348,6 +348,7 @@ class LiveBackend(HALBackend):
             task_mode=task_mode,
             interp_state=interp_state,
             program_busy=self._program_busy(s),
+            mdi_busy=self._mdi_busy(s),
             paused=bool(s.paused),
             x=x_axis,
             z=z_axis,
@@ -385,6 +386,54 @@ class LiveBackend(HALBackend):
                 or s.queue > 0
                 or bool(s.paused)
                 or s.state == linuxcnc.RCS_EXEC)
+
+    @staticmethod
+    def _mdi_busy(s) -> bool:
+        """An MDI command is still executing (a move, a dwell, a tool change)."""
+        if s.task_mode != linuxcnc.MODE_MDI:
+            return False
+        return (s.interp_state != linuxcnc.INTERP_IDLE
+                or s.exec_state != linuxcnc.EXEC_DONE
+                or s.queue > 0
+                or s.state == linuxcnc.RCS_EXEC)
+
+    @staticmethod
+    def _motion_executing(s) -> bool:
+        """Motion queued or moving - never abort that to change mode."""
+        waiting = {getattr(linuxcnc, n) for n in (
+            "EXEC_WAITING_FOR_MOTION", "EXEC_WAITING_FOR_MOTION_QUEUE",
+            "EXEC_WAITING_FOR_MOTION_AND_IO") if hasattr(linuxcnc, n)}
+        return s.queue > 0 or s.exec_state in waiting
+
+    def _drain_errors(self) -> str:
+        """Read every queued LinuxCNC error; keep them for take_errors().
+        Returns the last one ('' if none) for the snapshot's error_message."""
+        error_msg = ""
+        try:
+            while True:
+                err = self._error.poll()
+                if not err:
+                    break
+                kind, text = err
+                error_msg = text
+                logger.error("LinuxCNC error [%s]: %s", kind, text)
+                # Kept until the GUI takes it (campaign B9): poll() runs from
+                # several timers, and the snapshot's error_message is replaced
+                # on the next poll - most errors only ever reached the log.
+                self.__dict__.setdefault("_pending_errors", []).append(str(text).strip())
+        except Exception as e:
+            logger.warning("Error channel poll failed: %s", e)
+        return error_msg
+
+    def take_errors(self) -> list:
+        """Pop every LinuxCNC error collected since the last call (campaign B9)."""
+        errs, self._pending_errors = self.__dict__.get("_pending_errors", []), []
+        return errs
+
+    def take_command_error(self) -> str:
+        """Why the last MDI / touch-off / tool change was refused ('' if none)."""
+        e, self._command_error = getattr(self, "_command_error", ""), ""
+        return e
 
     # ------------------------------------------------------------------
     # Mode Control
@@ -426,7 +475,13 @@ class LiveBackend(HALBackend):
                     "task_mode=%s - not switching, not aborting",
                     mode, self._stat.interp_state, self._stat.task_mode)
                 return False
-            # MDI stuck non-idle (e.g. after tool change) — safe to abort
+            if self._motion_executing(self._stat):
+                # An MDI move is still running (campaign B5: a G1 longer than
+                # ~6 s used to be aborted here, mid-cut). Refuse instead.
+                logger.warning("_ensure_mode(%s): MDI move still running - not switching, "
+                               "not aborting", mode)
+                return False
+            # MDI stuck non-idle with no motion (e.g. after tool change) — safe to abort
             self._cmd.abort()
             self._cmd.wait_complete()
         self._cmd.mode(mode)
@@ -618,16 +673,58 @@ class LiveBackend(HALBackend):
     # MDI
     # ------------------------------------------------------------------
 
-    def mdi_command(self, command: str) -> bool:
+    # MDI from the GUI never waits for the move (campaign B5). It used to call
+    # wait_complete() (5 s) on the GUI thread and then force MANUAL, which
+    # aborted any move longer than ~6 s and froze the GUI (and the red-button
+    # poll) meanwhile. Now: send, wait only long enough to catch an immediate
+    # refusal, and let the 5 Hz status poll return to MANUAL once the MDI is
+    # idle (main_window._poll_status_bar_inner).
+    MDI_ACK_S = 0.25
+
+    def _send_mdi(self, command: str, what: str, wait_s: float = None,
+                  must_finish: bool = False) -> bool:
+        """Send one MDI line. False (and take_command_error() says why) when
+        it could not be sent or LinuxCNC rejected it within wait_s.
+
+        must_finish (touch-off, tool change): refused while another MDI is
+        still executing (it would queue behind it), and False unless LinuxCNC
+        reports it DONE within wait_s - never 'success' for a command that is
+        still waiting (sim 2026-12-09: a touch-off queued behind a waiting
+        M6 returned True and never applied)."""
+        self._command_error = ""
         try:
+            self._stat.poll()
+            if self._stat.task_state != linuxcnc.STATE_ON:
+                self._command_error = f"{what} not sent: machine is not on"
+                return False
+            if must_finish and self._mdi_busy(self._stat):
+                self._command_error = f"{what} not sent: an MDI command is still running"
+                return False
             if not self._ensure_mode(linuxcnc.MODE_MDI):
+                self._command_error = (f"{what} not sent: LinuxCNC is busy "
+                                       "(a program or an MDI move is still running)")
                 return False
             self._cmd.mdi(command)
-            self._cmd.wait_complete()
-            self._ensure_mode(linuxcnc.MODE_MANUAL)
+            r = self._cmd.wait_complete(self.MDI_ACK_S if wait_s is None else wait_s)
+            if r == linuxcnc.RCS_ERROR:
+                self._command_error = f"{what} failed: LinuxCNC rejected '{command}'"
+                logger.error("%s: LinuxCNC rejected %r", what, command)
+                return False
+            if must_finish and r != linuxcnc.RCS_DONE:
+                self._command_error = (f"{what}: LinuxCNC has not finished '{command}' - "
+                                       "check the DRO / tool before cutting")
+                logger.error("%s: %r not finished within %.1f s", what, command, wait_s)
+                return False
+            logger.info("%s: sent %r (%s)", what, command,
+                        "done" if r == linuxcnc.RCS_DONE else "still running")
             return True
-        except linuxcnc.error:
+        except linuxcnc.error as e:
+            self._command_error = f"{what} failed: {e}"
+            logger.error("%s: %s", what, e)
             return False
+
+    def mdi_command(self, command: str) -> bool:
+        return self._send_mdi(command, "MDI")
 
     # ------------------------------------------------------------------
     # Spindle
@@ -827,17 +924,11 @@ class LiveBackend(HALBackend):
     # ------------------------------------------------------------------
 
     def tool_change(self, tool_number: int) -> bool:
-        try:
-            if not self._ensure_mode(linuxcnc.MODE_MDI):
-                return False
-            self._cmd.mdi(f"T{tool_number} M6")
-            self._cmd.wait_complete(60)  # Tool change may wait for operator
-            self._cmd.mdi("G43")
-            self._cmd.wait_complete()
-            self._ensure_mode(linuxcnc.MODE_MANUAL)
-            return True
-        except linuxcnc.error:
-            return False
+        # One block: M6 executes before G43 in LinuxCNC's order of execution.
+        # tool-change is looped back in HAL, so this finishes at once; the
+        # status poll returns to MANUAL (campaign B5: no 60 s GUI-thread wait).
+        return self._send_mdi(f"T{tool_number} M6 G43", f"Tool change T{tool_number}",
+                              wait_s=2.0, must_finish=True)
 
     # ------------------------------------------------------------------
     # Touch-off
@@ -851,18 +942,11 @@ class LiveBackend(HALBackend):
             value: Value at current position (X in diameter)
             system: 1=G54, 2=G55, etc.
         """
-        try:
-            if not self._ensure_mode(linuxcnc.MODE_MDI):
-                return False
-            axis_letter = "X" if axis == 0 else "Z"
-            # X value is DIAMETER: force G7 in the same block (see tools_tab)
-            prefix = "G7 " if axis == 0 else ""
-            self._cmd.mdi(f"{prefix}G10 L20 P{system} {axis_letter}{value:.6f}")
-            self._cmd.wait_complete()
-            self._ensure_mode(linuxcnc.MODE_MANUAL)
-            return True
-        except linuxcnc.error:
-            return False
+        axis_letter = "X" if axis == 0 else "Z"
+        # X value is DIAMETER: force G7 in the same block (see tools_tab)
+        prefix = "G7 " if axis == 0 else ""
+        return self._send_mdi(f"{prefix}G10 L20 P{system} {axis_letter}{value:.6f}",
+                              f"Touch-off {axis_letter}", wait_s=2.0, must_finish=True)
 
     # ------------------------------------------------------------------
     # Compound Slide HAL Pins
@@ -940,6 +1024,50 @@ class LiveBackend(HALBackend):
         except Exception:
             return False
 
+    # ------------------------------------------------------------------
+    # Red button watcher thread (campaign B6, 2026-12-09)
+    # ------------------------------------------------------------------
+    # The GUI's 20 ms red-button poll runs on the GUI thread, so it stalls
+    # whenever the GUI is busy (Generate runs the CAM engine there, a modal
+    # dialog blocks the shared timer). This thread watches the same pin and
+    # pauses through its OWN command channel, independent of both halui and
+    # the GUI thread. Pausing twice is harmless, so all paths stay.
+    # Deliberately pause-only: a redundant RESUME could resume past the next
+    # M0 (tool change) if both copies arrived.
+    PAUSE_WATCH_S = 0.01
+
+    def start_pause_watcher(self) -> bool:
+        import threading
+        if self._hal_comp is None or getattr(self, "_pause_thread", None) is not None:
+            return False
+        self._pause_stop = threading.Event()
+        self._pause_thread = threading.Thread(target=self._pause_watch_loop,
+                                              name="lcnc-red-button", daemon=True)
+        self._pause_thread.start()
+        return True
+
+    def stop_pause_watcher(self) -> None:
+        ev = getattr(self, "_pause_stop", None)
+        if ev is not None:
+            ev.set()
+
+    def _pause_watch_loop(self, stat=None, cmd=None) -> None:
+        stat = stat or linuxcnc.stat()
+        cmd = cmd or linuxcnc.command()
+        prev = False
+        while not self._pause_stop.is_set():
+            pressed = self.read_cycle_pause()
+            if pressed and not prev:
+                try:
+                    stat.poll()
+                    if (self._program_busy(stat) or self._mdi_busy(stat)) and not stat.paused:
+                        cmd.auto(linuxcnc.AUTO_PAUSE)
+                        logger.info("Red button (watcher thread): pause sent")
+                except Exception as e:                 # never let the thread die
+                    logger.error("Red button watcher: %s", e)
+            prev = pressed
+            self._pause_stop.wait(self.PAUSE_WATCH_S)
+
     def read_cycle_start(self) -> bool:
         """Debounced green cycle-start button (TB3 P10)."""
         try:
@@ -1005,8 +1133,12 @@ class LiveBackend(HALBackend):
                 pass
 
     def _halcmd_net(self, net_args) -> bool:
-        result = subprocess.run(["halcmd", "net"] + net_args,
-                                capture_output=True, text=True)
+        try:
+            result = subprocess.run(["halcmd", "net"] + net_args,
+                                    capture_output=True, text=True, timeout=5)
+        except (subprocess.TimeoutExpired, OSError) as e:
+            logger.warning("halcmd net %s failed: %s", " ".join(net_args), e)
+            return False
         if result.returncode != 0:
             logger.warning("halcmd net %s failed: %s",
                            " ".join(net_args), result.stderr.strip())

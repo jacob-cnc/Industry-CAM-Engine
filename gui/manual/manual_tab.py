@@ -52,6 +52,8 @@ class ManualTab(QWidget):
     """
 
     mdi_executed = pyqtSignal(str)
+    # A touch-off / tool change / MDI the backend refused (campaign B8)
+    command_failed = pyqtSignal(str)
 
     # Coord toggle sizing (px). TOP/BELOW centre the button between the tab
     # row's bottom edge and the X DRO's top border; verified by measurement.
@@ -434,7 +436,8 @@ class ManualTab(QWidget):
             f" border-radius: 4px; padding: 2px 6px;"
         )
         self._tool["tool_number_input"].clear()
-        self._backend.tool_change(tool_num)
+        if not self._backend.tool_change(tool_num):
+            self._report_failure(f"Tool change T{tool_num} not done")
 
     def _get_valid_tool_numbers(self) -> set:
         """Return set of valid tool numbers from the Tools tab."""
@@ -456,7 +459,9 @@ class ManualTab(QWidget):
         display_value = self._touchoff["value"].value()
         value = unit_state.from_display(display_value)
         wcs = self._touchoff["wcs"].currentIndex() + 1
-        self._backend.touch_off(axis, value, wcs)
+        if not self._backend.touch_off(axis, value, wcs):
+            self._report_failure("Touch-off NOT set - work offset unchanged")
+            return
         logger.info("Touch-off: axis=%d, value=%.4f (inches), WCS=%d", axis, value, wcs)
 
     def _on_mdi_send(self):
@@ -468,6 +473,17 @@ class ManualTab(QWidget):
             self._mdi["history"].insertItem(0, cmd)
             self._mdi["input"].clear()
             self.mdi_executed.emit(cmd)
+        else:
+            self._report_failure(f"MDI '{cmd}' not run")
+
+    def _report_failure(self, what: str):
+        """Show a refused command in the error area (campaign B8: these used
+        to fail silently - a refused touch-off looked like a set G54)."""
+        take = getattr(self._backend, "take_command_error", None)
+        why = take() if take is not None else ""
+        msg = f"{what}: {why}" if why else what
+        logger.error(msg)
+        self.command_failed.emit(msg)
 
     def _on_coord_toggle(self, checked: bool):
         """Toggle work/machine coordinate display."""

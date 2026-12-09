@@ -20,6 +20,7 @@ from PyQt5.QtCore import Qt, pyqtSignal
 from PyQt5.QtGui import QFont
 
 from gui.colors import COLORS, FONTS, TOUCH
+from gui.unit_state import unit_state
 
 
 class TopButtonBar(QWidget):
@@ -133,6 +134,11 @@ class TopButtonBar(QWidget):
         self._set_z_btn.clicked.connect(self._on_set_z)
         layout.addWidget(self._set_z_btn)
 
+        # Touch-off values are typed in the display unit and emitted in INCHES
+        # (campaign B7: in MM mode 25.4 was sent as 25.4 inches).
+        self._apply_unit_mode()
+        unit_state.unit_changed.connect(lambda _m: self._apply_unit_mode())
+
     # ------------------------------------------------------------------
     # Public API
     # ------------------------------------------------------------------
@@ -159,12 +165,35 @@ class TopButtonBar(QWidget):
     # ------------------------------------------------------------------
 
     def _on_set_x(self):
-        """Emit set_x_clicked with the current X spinbox value."""
-        self.set_x_clicked.emit(self._x_spinbox.value())
+        """Emit set_x_clicked with the X spinbox value in inches (diameter)."""
+        self.set_x_clicked.emit(unit_state.from_display(self._x_spinbox.value()))
 
     def _on_set_z(self):
-        """Emit set_z_clicked with the current Z spinbox value."""
-        self.set_z_clicked.emit(self._z_spinbox.value())
+        """Emit set_z_clicked with the Z spinbox value in inches."""
+        self.set_z_clicked.emit(unit_state.from_display(self._z_spinbox.value()))
+
+    def _apply_unit_mode(self):
+        """Show the touch-off spinboxes in the display unit; keep the value."""
+        metric = unit_state.is_metric
+        if not hasattr(self, "_shown_metric"):
+            self._shown_metric = False          # spinboxes are built in inches
+        if self._shown_metric == metric:
+            for sb in (self._x_spinbox, self._z_spinbox):
+                sb.setSuffix(" mm" if metric else " in")
+            return
+        for sb in (self._x_spinbox, self._z_spinbox):
+            inches = sb.value() * (1 / 25.4 if self._shown_metric else 1.0)
+            if metric:
+                sb.setDecimals(4)
+                sb.setRange(-2539.9999, 2539.9999)
+                sb.setSingleStep(0.01)
+            else:
+                sb.setDecimals(6)
+                sb.setRange(-99.999999, 99.999999)
+                sb.setSingleStep(0.001)
+            sb.setSuffix(" mm" if metric else " in")
+            sb.setValue(inches * 25.4 if metric else inches)
+        self._shown_metric = metric
 
     def _make_button(self, text: str) -> QPushButton:
         """Create a styled button with consistent sizing."""

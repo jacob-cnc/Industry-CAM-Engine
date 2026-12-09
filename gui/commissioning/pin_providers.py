@@ -20,7 +20,8 @@ logger = logging.getLogger(__name__)
 
 
 # Direction and type mappings for the hal module
-_DIR_MAP = {1: "IN", 2: "OUT", 3: "I/O"}
+# hal.h: HAL_IN = 16, HAL_OUT = 32, HAL_IO = 48 (1/2/3 kept for old callers)
+_DIR_MAP = {16: "IN", 32: "OUT", 48: "I/O", 1: "IN", 2: "OUT", 3: "I/O"}
 _TYPE_MAP = {1: "bit", 2: "float", 3: "s32", 4: "u32"}
 
 
@@ -106,6 +107,35 @@ class PinProvider:
 # Live Provider — Real HAL data
 # =============================================================================
 
+def _normalize_entry(entry):
+    """(name, direction, type, value) from one hal.get_info_pins() entry.
+
+    LinuxCNC 2.9's hal module returns a list of DICTS ({NAME, VALUE,
+    DIRECTION}, maybe TYPE); this code used to index them as tuples, so every
+    lookup missed and fell back to a `halcmd getp` subprocess on the GUI
+    thread - ~85 processes/s from the Tuning tab (campaign B12, the poller
+    pattern behind the 2026-11 freezes). Returns None for an unusable entry.
+    """
+    if isinstance(entry, dict):
+        name = entry.get("NAME")
+        if name is None:
+            return None
+        value = entry.get("VALUE")
+        direction = entry.get("DIRECTION")
+        ptype = entry.get("TYPE")
+        if ptype is None:
+            ptype = ("bit" if isinstance(value, bool) else
+                     "float" if isinstance(value, float) else
+                     "s32" if isinstance(value, int) else "unknown")
+        return name, direction, ptype, value
+    try:
+        if len(entry) >= 4:
+            return tuple(entry[:4])
+    except TypeError:
+        pass
+    return None
+
+
 class LivePinProvider(PinProvider):
     """Reads real HAL pin data via the linuxcnc hal module.
 
@@ -129,13 +159,28 @@ class LivePinProvider(PinProvider):
             )
         logger.info("LivePinProvider: connected, %d pins available", len(raw))
 
+    # One get_info_pins() snapshot serves every lookup within this window
+    # (the Tuning tab reads ~11 pins per timer tick).
+    _SNAPSHOT_S = 0.02
+
+    def _snapshot(self) -> dict:
+        import time
+        now = time.monotonic()
+        snap = getattr(self, "_snap", None)
+        if snap is None or now - snap[0] > self._SNAPSHOT_S:
+            pins = {}
+            for entry in self._hal.get_info_pins():
+                e = _normalize_entry(entry)
+                if e is not None:
+                    pins[e[0]] = e
+            snap = (now, pins)
+            self._snap = snap
+        return snap[1]
+
     def get_all_pins(self) -> List[PinInfo]:
-        raw = self._hal.get_info_pins()
         pins = []
-        for entry in raw:
-            if len(entry) < 4:
-                continue
-            name, direction, pin_type, value = entry[:4]
+        for entry in self._snapshot().values():
+            name, direction, pin_type, value = entry
             # Accept both int and string type/direction values
             if isinstance(pin_type, int):
                 type_str = _TYPE_MAP.get(pin_type, "unknown")
@@ -211,33 +256,24 @@ class LivePinProvider(PinProvider):
         return pins
 
     def get_pin_value(self, pin_name: str):
-        for entry in self._hal.get_info_pins():
-            if len(entry) >= 4 and entry[0] == pin_name:
-                return entry[3]
-        # Fallback: try halcmd getp (slower but handles name mismatches)
-        import subprocess
-        try:
-            result = subprocess.run(
-                ['halcmd', 'getp', pin_name],
-                capture_output=True, text=True, timeout=1,
-            )
-            if result.returncode == 0:
-                return float(result.stdout.strip())
-        except (subprocess.TimeoutExpired, ValueError, OSError):
-            pass
-        raise KeyError(f"HAL pin not found: {pin_name}")
+        # No `halcmd getp` fallback: a polled pin that is missing would spawn
+        # one subprocess per read on the GUI thread (campaign B12).
+        entry = self._snapshot().get(pin_name)
+        if entry is None:
+            raise KeyError(f"HAL pin not found: {pin_name}")
+        return entry[3]
 
     def get_pin_info(self, pin_name: str) -> Optional[PinInfo]:
-        for entry in self._hal.get_info_pins():
-            if len(entry) >= 4 and entry[0] == pin_name:
-                name, direction, pin_type, value = entry[:4]
-                return PinInfo(
-                    name=name,
-                    pin_type=_TYPE_MAP.get(pin_type, "unknown"),
-                    direction=_DIR_MAP.get(direction, "???"),
-                    value=value,
-                )
-        return None
+        entry = self._snapshot().get(pin_name)
+        if entry is None:
+            return None
+        name, direction, pin_type, value = entry
+        return PinInfo(
+            name=name,
+            pin_type=_TYPE_MAP.get(pin_type, pin_type if isinstance(pin_type, str) else "unknown"),
+            direction=_DIR_MAP.get(direction, direction if isinstance(direction, str) else "???"),
+            value=value,
+        )
 
     def get_signal_pins(self, signal_name: str) -> List[PinInfo]:
         # hal module doesn't directly expose signal→pin mapping,

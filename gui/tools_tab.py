@@ -474,7 +474,7 @@ class Tools_Tab(QWidget):
         this button is meant to perform.
 
         Args:
-            value: The X diameter value from the touch-off spinbox.
+            value: The X diameter, INCHES (the button bar converts from mm).
         """
         if self._linuxcnc_command is None:
             return
@@ -493,7 +493,7 @@ class Tools_Tab(QWidget):
         command any motion.
 
         Args:
-            value: The Z value from the touch-off spinbox.
+            value: The Z value, INCHES (the button bar converts from mm).
         """
         if self._linuxcnc_command is None:
             return
@@ -539,27 +539,64 @@ class Tools_Tab(QWidget):
     # LinuxCNC MDI
     # ------------------------------------------------------------------
 
-    def _send_mdi_command(self, command: str) -> None:
+    def _send_mdi_command(self, command: str) -> bool:
         """Send an MDI command to LinuxCNC and return to MANUAL mode.
 
         Returning to MANUAL after the MDI completes is required so the MPG
         jog counts are accepted again — LinuxCNC ignores jog counts in MDI
         and AUTO modes.
 
-        Args:
-            command: The G-code command string to send.
+        Campaign B7: refuses while a program still has work (the interpreter
+        goes IDLE once the file is read, with motion still queued - switching
+        mode then aborts the program) or the machine is off; a refusal or a
+        rejected command is shown, and MANUAL is restored on every path.
+
+        Returns:
+            True when LinuxCNC accepted and finished the command.
         """
         if self._linuxcnc_command is None:
-            return
+            return False
 
+        why = ""
         try:
-            self._linuxcnc_command.mode(linuxcnc.MODE_MDI)
-            self._linuxcnc_command.wait_complete()
-            self._linuxcnc_command.mdi(command)
-            self._linuxcnc_command.wait_complete()
-            self._linuxcnc_command.mode(linuxcnc.MODE_MANUAL)
+            st = self._linuxcnc_stat
+            st.poll()
+            if st.task_state != linuxcnc.STATE_ON:
+                why = "machine is not on"
+            elif (st.task_mode == linuxcnc.MODE_AUTO
+                  and (st.interp_state != linuxcnc.INTERP_IDLE or st.queue > 0
+                       or st.exec_state != linuxcnc.EXEC_DONE or st.paused)):
+                why = "a program is running or paused"
+            elif st.task_mode == linuxcnc.MODE_MDI and (
+                    st.interp_state != linuxcnc.INTERP_IDLE or st.queue > 0):
+                why = "an MDI command is still running"
+            if not why:
+                self._linuxcnc_command.mode(linuxcnc.MODE_MDI)
+                self._linuxcnc_command.wait_complete()
+                self._linuxcnc_command.mdi(command)
+                r = self._linuxcnc_command.wait_complete(5.0)
+                if r == linuxcnc.RCS_ERROR:
+                    why = "LinuxCNC rejected it"
+                elif r == -1:
+                    why = "LinuxCNC did not finish it within 5 s"
         except Exception as e:
-            logger.error(f"MDI command failed: {command!r} — {e}")
+            why = str(e)
+        finally:
+            if not why or "program" not in why:
+                try:
+                    st = self._linuxcnc_stat
+                    st.poll()
+                    if st.task_mode == linuxcnc.MODE_MDI and st.interp_state == linuxcnc.INTERP_IDLE:
+                        self._linuxcnc_command.mode(linuxcnc.MODE_MANUAL)
+                        self._linuxcnc_command.wait_complete()
+                except Exception as e:
+                    logger.error("MDI: could not return to MANUAL - %s", e)
+        if why:
+            logger.error(f"MDI command not done: {command!r} - {why}")
+            QMessageBox.warning(self, "Not Set",
+                                f"{command}\n\nnot done: {why}.\nCheck the DRO before cutting.")
+            return False
+        return True
 
     # ------------------------------------------------------------------
     # Autosave
