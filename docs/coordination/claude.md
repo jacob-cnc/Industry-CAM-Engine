@@ -1,5 +1,17 @@
 # Claude status
 
+## 2026-12-08 ACTIVE (lathe PC session): debug campaign Phase 1 - multi-block program assembly
+- Branch claude/debug-campaign (owner: not main). Plan items A1a-e, A2a-b, E2.
+- Design: ONE GCodeWriter per Generate; profile blocks write without the inner %/M2 (block end =
+  G40 + material-aware retract to park); thread/groove blocks approach and depart along a clear
+  line (OD: max stock dia + .050, ID: min pilot - .050) via park Z; tool changes driven by the
+  tool actually loaded (writer tracks it), not block.tool_number; unique N and O numbers;
+  program start/end emitted for non-profile first/last blocks. Grooving/profile block tool
+  number synced from the panels.
+- Claimed paths: outputs/gcode_writer.py, gui/program_tab.py (generate/assembly + block tool sync),
+  tests/integration/test_multiblock_program.py (new), tests/fixtures/multiblock/ (new).
+- Codex: shout if you hold work in the writer or program_tab (none expected).
+
 ## 2026-12-08 REVIEW-READY (lathe PC session): debug campaign Phase 0 on claude/debug-campaign; claims released
 - Owner: combine red-button (cca4831) + remove-arrow-jog onto ONE branch, NOT main, and continue
   there. Branch claude/debug-campaign = cca4831 + merge of claude/remove-arrow-jog (ed076a2).
