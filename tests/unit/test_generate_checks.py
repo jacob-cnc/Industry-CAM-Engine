@@ -15,6 +15,7 @@ from PyQt5.QtWidgets import QApplication   # noqa: E402
 _app = QApplication.instance() or QApplication([])   # kept alive for the module
 
 from validation.rapid_collision import HIT_ERROR, RapidReport, operator_findings
+from tests.fixture_paths import TEST_TOOL_TABLE
 
 
 def _r(depth, section="rough"):
@@ -51,9 +52,7 @@ def test_generate_refuses_to_hand_on_a_program_with_a_deep_rapid_hit(monkeypatch
                         "Test Cut (T4 derived).json")      # T4: has the geometry the checks need
     if not os.path.exists(prog):
         pytest.skip("reference programs not present")
-    table = os.path.expanduser("~/linuxcnc/configs/industry-cam/tool.tbl")
-    if not os.path.exists(table):
-        pytest.skip("lathe tool table not present")
+    table = TEST_TOOL_TABLE
     import tempfile
     r = regen.regenerate(os.path.abspath(prog), regen._tool_resolver(table), tempfile.mkdtemp())
     assert not r["generated"]

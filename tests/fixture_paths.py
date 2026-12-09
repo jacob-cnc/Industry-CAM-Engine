@@ -1,0 +1,27 @@
+"""Paths to the test-only copies of machine files (debug campaign E1).
+
+The repo's ``tool.tbl`` is the LIVE machine table: the Tools tab and LinuxCNC
+rewrite it on the lathe (2026-11: T4 became a VNMG R.032 insert, which broke
+two rs274 tests that assumed a CNMG R.016). Tests must not depend on whatever
+is mounted on the machine today, so they read ``tests/fixtures/tool.tbl``,
+a frozen copy of the table the expectations were written against
+(T1 CCMT boring bar R.0157 Q3, T2 60deg thread, T3 custom, T4 CNMG R.016 Q2,
+T99 QCTP master).
+"""
+
+import os
+
+TESTS_DIR = os.path.dirname(os.path.abspath(__file__))
+REPO = os.path.dirname(TESTS_DIR)
+TEST_TOOL_TABLE = os.path.join(TESTS_DIR, "fixtures", "tool.tbl")
+
+
+def machine_file(name: str, repo: str = REPO) -> str:
+    """Source path for a machine file a test copies next to rs274.
+
+    ``tool.tbl`` comes from the frozen fixture; everything else (INI, var)
+    from the repo.
+    """
+    if name == "tool.tbl":
+        return TEST_TOOL_TABLE
+    return os.path.join(repo, name)

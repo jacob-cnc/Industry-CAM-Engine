@@ -28,6 +28,7 @@ from outputs.gcode_parser import parse
 from outputs.gcode_writer import GCodeWriter
 from pipeline.model_builder import build_from_fields
 from pipeline.pipeline import execute
+from tests.fixture_paths import machine_file
 
 _app = QApplication.instance() or QApplication([])
 
@@ -158,7 +159,7 @@ def test_preview_parser_matches_move_parser():
 def _rs274(tmp_path, code):
     """Run code through rs274 with copies of the machine ini/tool table/var."""
     for name in ("industry-cam.ini", "tool.tbl"):
-        shutil.copy(os.path.join(REPO, name), tmp_path / name)
+        shutil.copy(machine_file(name, REPO), tmp_path / name)
     var = os.path.join(REPO, "industry-cam.var")
     if os.path.exists(var):
         shutil.copy(var, tmp_path / "industry-cam.var")

@@ -14,6 +14,7 @@ import pytest
 
 from models import thread_data as td
 from planners.threading_planner import ThreadingPlanner, pass_depths
+from tests.fixture_paths import TEST_TOOL_TABLE
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 needs_rs274 = pytest.mark.skipif(shutil.which("rs274") is None, reason="LinuxCNC rs274 not installed")
@@ -118,7 +119,7 @@ def _canon_moves(p, plan):
     lines = GCodeWriter().write_threading_block(p, plan, None)
     prog = "%\nG20 G7 G18 G90 G95\nT2 M6\n" + "\n".join(lines) + "\nM2\n%\n"
     canon, problem = _canon(prepare(prog)[0], os.path.join(REPO, "industry-cam.ini"),
-                            os.path.join(REPO, "tool.tbl"))
+                            TEST_TOOL_TABLE)
     assert not problem, problem
     sync, cuts, other = False, [], []
     for line in canon.splitlines():

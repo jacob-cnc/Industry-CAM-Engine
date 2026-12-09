@@ -25,6 +25,7 @@ FIX = os.path.join(os.path.dirname(__file__), "..", "fixtures", "arc_testbed")
 import sys  # noqa: E402
 sys.path.insert(0, os.path.dirname(__file__))
 from test_tool_reach import BAR, CNMG, NECK, VNMG, _execute, _rows  # noqa: E402
+from tests.fixture_paths import TEST_TOOL_TABLE
 
 
 def _envelope_ok(code, pr):
@@ -281,7 +282,7 @@ def test_owner_reference_programs_check_clean(path, block):
     from tools.tool_card_data import tool_card_to_tool_def
     from tools.tool_table_io import load_tool_table
     repo = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-    tools = {c.tool_number: tool_card_to_tool_def(c) for c in load_tool_table(os.path.join(repo, "tool.tbl"))}
+    tools = {c.tool_number: tool_card_to_tool_def(c) for c in load_tool_table(TEST_TOOL_TABLE)}
     pdata = block.get("params_data", block)
     bt = block.get("block_type", "")
     mode = "id" if ("ID" in bt or "id_" in bt) else "od"

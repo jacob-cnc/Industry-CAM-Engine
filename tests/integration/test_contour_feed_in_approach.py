@@ -18,6 +18,7 @@ from outputs.gcode_writer import GCodeWriter
 from pipeline.model_builder import build_from_fields
 from pipeline.pipeline import execute
 from tests.integration.test_diagonal_contour_retracts import fields_for
+from tests.fixture_paths import machine_file
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 RS274 = shutil.which("rs274")
@@ -87,7 +88,7 @@ def test_feed_in_is_longer_than_the_measured_x_backlash():
 def test_linuxcnc_interpreter_runs_the_feed_in_program(tmp_path, mode):
     code = GCodeWriter().write(_plan(mode, 2, True))
     for name in ("industry-cam.ini", "tool.tbl"):
-        shutil.copy(os.path.join(REPO, name), tmp_path / name)
+        shutil.copy(machine_file(name, REPO), tmp_path / name)
     var = os.path.join(REPO, "industry-cam.var")
     if os.path.exists(var):
         shutil.copy(var, tmp_path / "industry-cam.var")

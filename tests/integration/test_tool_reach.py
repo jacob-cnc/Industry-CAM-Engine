@@ -22,6 +22,7 @@ from models.tool import ToolDef, ToolDirection, ToolOrientation, ToolType
 from models.validation import PipelineStatus
 from pipeline.model_builder import build_from_fields, profile_from_fields
 from pipeline.pipeline import execute
+from tests.fixture_paths import machine_file
 
 _app = QApplication.instance() or QApplication([])
 FIX = os.path.join(os.path.dirname(__file__), "..", "fixtures", "arc_testbed")
@@ -277,7 +278,7 @@ def test_neck_program_runs_in_linuxcnc(tmp_path):
     code = GCodeWriter().write(_execute(NECK, CNMG).plan_result)
     assert max(len(line) for line in code.splitlines()) <= 255     # LinuxCNC line limit
     for f in ("industry-cam.ini", "tool.tbl"):
-        shutil.copy(os.path.join(repo, f), tmp_path / f)
+        shutil.copy(machine_file(f, repo), tmp_path / f)
     var = os.path.join(repo, "industry-cam.var")
     if os.path.exists(var):
         shutil.copy(var, tmp_path / "industry-cam.var")

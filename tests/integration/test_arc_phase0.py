@@ -24,6 +24,7 @@ from models.tool import ToolDef, ToolDirection, ToolOrientation, ToolType
 from outputs.gcode_writer import GCodeWriter
 from pipeline.model_builder import build_from_fields
 from pipeline.pipeline import execute
+from tests.fixture_paths import machine_file
 
 _app = QApplication.instance() or QApplication([])
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -154,7 +155,7 @@ def test_linuxcnc_runs_testbed_without_long_way_arcs(tmp_path, name):
     from sweep_audit import audit
     code = GCodeWriter().write(_plan(name).plan_result)
     for f in ("industry-cam.ini", "tool.tbl"):
-        shutil.copy(os.path.join(REPO, f), tmp_path / f)
+        shutil.copy(machine_file(f, REPO), tmp_path / f)
     var = os.path.join(REPO, "industry-cam.var")
     if os.path.exists(var):
         shutil.copy(var, tmp_path / "industry-cam.var")

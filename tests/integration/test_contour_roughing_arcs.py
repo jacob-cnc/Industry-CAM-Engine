@@ -21,6 +21,7 @@ from models.tool import ToolDef, ToolDirection, ToolOrientation, ToolType
 from outputs.gcode_writer import GCodeWriter
 from pipeline.model_builder import build_from_fields
 from pipeline.pipeline import execute
+from tests.fixture_paths import machine_file
 
 _app = QApplication.instance() or QApplication([])
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -81,7 +82,7 @@ def test_rough_arcs_are_canonical_short_pieces(radius):
 def test_linuxcnc_never_runs_a_long_way_round_rough_arc(tmp_path):
     code = GCodeWriter().write(_plan(_step_with_concave_fillet(0.12)))
     for name in ("industry-cam.ini", "tool.tbl"):
-        shutil.copy(os.path.join(REPO, name), tmp_path / name)
+        shutil.copy(machine_file(name, REPO), tmp_path / name)
     var = os.path.join(REPO, "industry-cam.var")
     if os.path.exists(var):
         shutil.copy(var, tmp_path / "industry-cam.var")
