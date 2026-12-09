@@ -115,6 +115,13 @@ def build_from_fields(
             f"operation cuts to (Z{operation_z_end:+.4f}), so the profile would run "
             "off the end of the material. Set the stock back face to "
             f"Z{operation_z_end:+.4f} or deeper, or shorten the profile.")
+    if machining_mode_is_id(mode) and not (pilot_hole_dia > 0):
+        # campaign A5a (2026-12-08): with no pilot the planners bored from solid
+        # (the bar fed axially into the core) and "retracted" to the centreline.
+        raise ValueError(
+            "An ID (boring) profile needs a pilot hole: enter the drilled hole's "
+            "diameter in Stock > Pilot Hole. A boring bar can't cut from solid - "
+            "drill first.")
     _check_stock_size(profile, stock_dia, pilot_hole_dia, fin_allowance)
 
     stock = StockDef(
@@ -176,6 +183,10 @@ def _safe_z_start(z_start: float, fin_allowance: float) -> float:
         return fin_allowance_radius + 0.050
 
     return z_start
+
+
+def machining_mode_is_id(mode) -> bool:
+    return str(getattr(mode, "value", mode)).lower() == "id"
 
 
 def _check_stock_size(profile: ClosedProfile, stock_dia: float, pilot_hole_dia: float,

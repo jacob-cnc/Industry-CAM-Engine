@@ -56,3 +56,21 @@ def test_roughing_never_feeds_into_the_dip():
             if 0.5 < r < 0.8 and m.z < _surface_z(r) - 1e-4:
                 bad.append(f"rough to X{m.x:.4f} Z{m.z:.4f}, part surface at Z{_surface_z(r):.4f}")
     assert not bad, bad
+
+
+def test_id_profile_without_pilot_hole_is_refused():
+    """Campaign A5a: an ID profile with pilot 0 used to plan boring from solid."""
+    from pipeline.model_builder import build_from_fields
+    tool = ToolDef(1, 0.0157, 80, 0.4, ToolOrientation.ID_BACK_LEFT if hasattr(
+        ToolOrientation, "ID_BACK_LEFT") else list(ToolOrientation)[2], ToolDirection.RIGHT,
+        ToolType.BORING)
+    f = dict(segments=[dict(type="line", x=0.4, z=0.0), dict(type="line", x=0.4, z=-0.5),
+                       dict(type="line", x=0.25, z=-0.5)],
+             stock_dia=1.0, x_start=0.25, z_start=0.05, z_end=-99, stock_back_z=-2, mode="id",
+             pilot_hole_dia=0.0, doc_dia=0.04, feed=0.006, strategy="staircase",
+             fin_allowance=0.004, peck_enabled=False, peck_length=None, spindle_rpm=800,
+             finish_passes=1, finish_doc_dia=0.002, finish_feed=0.003, tool_def=tool)
+    with pytest.raises(ValueError, match="needs a pilot hole"):
+        build_from_fields(**f)
+    f["pilot_hole_dia"] = 0.25
+    build_from_fields(**f)
