@@ -59,12 +59,28 @@ def serialize_tool(tool: ToolCardData) -> str:
     File X/Z are applied machine-unit totals, geometry plus wear.
     Preserves 6 decimal places for offsets, 1 decimal place for angles.
 
+    A Reference tool migrated from the pre-type T99 row (legacy_reference) is
+    written back in that old form ONLY while nothing on it changed, so an
+    untouched row stays byte-identical. Any change - number, offsets, wear,
+    description - writes type=reference, so it stays Reference after a reload
+    (the legacy rule needs T99; PR #19 review).
+
     Args:
         tool: A ToolCardData instance to serialize.
 
     Returns:
         A single line string in .tbl format (no trailing newline).
     """
+    if tool.tool_type == REFERENCE_TYPE and tool.legacy_reference:
+        old_form = _serialize(tool, "custom")
+        if old_form == tool.legacy_line:
+            return old_form
+        return _serialize(tool, _TYPE_TO_KEY[REFERENCE_TYPE])
+    return _serialize(tool, _TYPE_TO_KEY.get(tool.tool_type, "custom"))
+
+
+def _serialize(tool: ToolCardData, type_key: str) -> str:
+    """serialize_tool with the metadata type key given."""
     if tool.tool_number < 1:
         raise ValueError(
             f"Tool number must be 1 or greater; this tool has T{tool.tool_number}.")
@@ -84,10 +100,6 @@ def serialize_tool(tool: ToolCardData) -> str:
     j_str = f"{tool.back_angle:.1f}"
 
     # Build metadata comment
-    type_key = _TYPE_TO_KEY.get(tool.tool_type, "custom")
-    if tool.tool_type == REFERENCE_TYPE and tool.legacy_reference:
-        type_key = "custom"          # the form it was read in (F9 migration): unchanged row
-
     blade_str = f"{tool.blade_width:.3f}"
     metadata = (
         f"ice=2|xwear={tool.x_wear:.9f}|zwear={tool.z_wear:.9f}|"
@@ -240,7 +252,7 @@ def deserialize_tool(line: str, *, unversioned_x_units: str | None = None) -> To
     insert_code = (unquote(metadata.get("insert", "CNMG")) if version
                    else metadata.get("insert", "CNMG"))
     legacy_reference = is_legacy_reference_row(words, tool_type, insert_code)
-    return ToolCardData(
+    card = ToolCardData(
         tool_number=int(words["T"]),
         tool_type=REFERENCE_TYPE if legacy_reference else tool_type,
         insert_code=insert_code,
@@ -255,6 +267,11 @@ def deserialize_tool(line: str, *, unversioned_x_units: str | None = None) -> To
         iso_code=unquote(metadata.get("iso", "")),
         ic=_safe_float(metadata.get("ic", ""), 0.0),
     )
+    if legacy_reference:
+        # The old-form line as loaded: serialize_tool keeps that form only
+        # while the card still writes exactly this.
+        card.legacy_line = _serialize(card, "custom")
+    return card
 
 
 # F9 migration: the ONE pre-type row that loads as a Reference tool - the

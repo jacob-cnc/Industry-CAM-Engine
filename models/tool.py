@@ -118,6 +118,15 @@ REFERENCE_TYPE = "Reference"
 REFERENCE_INSERT = "QCTP Master Tool"
 
 
+def no_cutting_geometry_hint(tool_number: int) -> str:
+    """Why a real tool with D0 I0 J0 is refused, and the fix (card and Generate)."""
+    return (f"A cutting tool needs a nose radius (D) or edge angles (I/J) in the tool table "
+            f"for the rapid check; blade width alone is not enough. Enter T{tool_number}'s "
+            f"nose radius or edge angles in the Tools tab (for a parting blade or drill, its "
+            f"corner radius or point angles), or set its type to {REFERENCE_TYPE} if it does "
+            f"not cut.")
+
+
 def reference_insert_warning(tool_number: int) -> str:
     """Operator text for a tool whose insert is REFERENCE_INSERT but whose type is
     not REFERENCE_TYPE (ToolDef.reference_insert_on_real_tool): card and Generate."""

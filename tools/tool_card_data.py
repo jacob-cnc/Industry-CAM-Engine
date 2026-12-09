@@ -6,7 +6,7 @@ constants, and conversion functions between ToolCardData and pipeline ToolDef.
 Zero Qt dependencies — pure data layer.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import List, Dict
 
 from models.tool import (REFERENCE_INSERT, REFERENCE_TYPE, ToolDef, ToolOrientation,
@@ -50,6 +50,8 @@ class ToolCardData:
     # Master Tool" (F9). It is saved back in that form, so an unchanged row stays
     # byte-identical; choosing a type on the card clears it.
     legacy_reference: bool = False
+    # That row as loaded (old form); any difference on save writes type=reference.
+    legacy_line: str = field(default="", compare=False, repr=False)
 
 
 # ---------------------------------------------------------------------------

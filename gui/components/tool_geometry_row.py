@@ -65,6 +65,7 @@ class ToolGeometryRow(QWidget):
         self._tool_number = tool_data.tool_number
         self._suppress_signals = False  # Block signals during programmatic updates
         self._legacy_reference = False  # ToolCardData.legacy_reference of the loaded row
+        self._legacy_line = ""          # ToolCardData.legacy_line of the loaded row
         self._manual_angles_edited = False  # Track if user manually edited angle fields
         self._autofilling_angles = False  # Guard to ignore value_changed during auto-fill
 
@@ -104,6 +105,7 @@ class ToolGeometryRow(QWidget):
             iso_code=self._iso_edit.text().strip(),
             ic=self._ic_field.value(),
             legacy_reference=self._legacy_reference,
+            legacy_line=self._legacy_line if self._legacy_reference else "",
         )
 
     def set_data(self, data: ToolCardData) -> None:
@@ -116,6 +118,7 @@ class ToolGeometryRow(QWidget):
         self._suppress_signals = True
         try:
             self._legacy_reference = data.legacy_reference
+            self._legacy_line = data.legacy_line
             self._tool_number = data.tool_number
             self._tool_number_spin.blockSignals(True)
             self._tool_number_spin.setValue(data.tool_number)
@@ -741,7 +744,12 @@ class ToolGeometryRow(QWidget):
         mismatch = iso_radius_mismatch(data)
         if mismatch:
             notes.append(mismatch)
-        from tools.tool_card_data import reference_insert_on_real_tool
+        from tools.tool_card_data import is_reference_card, reference_insert_on_real_tool
+        if (not is_reference_card(data) and data.nose_radius <= 0.0
+                and data.front_angle == 0.0 and data.back_angle == 0.0):
+            from models.tool import no_cutting_geometry_hint
+            notes.append(f"T{data.tool_number}: Generate refuses this tool. "
+                         + no_cutting_geometry_hint(data.tool_number))
         if reference_insert_on_real_tool(data):
             from models.tool import reference_insert_warning
             notes.append(reference_insert_warning(data.tool_number))

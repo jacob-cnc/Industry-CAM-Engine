@@ -434,3 +434,86 @@ def test_explicit_reference_type_works_at_any_number():
                             "type=reference|insert=QCTP Master Tool|blade=0|desc=x")
     assert card.tool_type == "Reference" and not card.legacy_reference
     assert tool_card_to_tool_def(card).is_reference
+
+
+# --------------------------------------------------------------------------
+# Review of PR #19 (SHOULDs): a changed migrated T99 stays Reference; the
+# no-geometry refusal says what a cutting tool needs
+# --------------------------------------------------------------------------
+
+@pytest.mark.parametrize("line", _t99_lines())
+@pytest.mark.parametrize("change", [
+    {"tool_number": 98}, {"x_offset": 0.0125}, {"z_offset": -0.5},
+    {"description": "QCTP master, re-set"}])
+def test_changed_migrated_t99_stays_reference_after_save_and_reload(line, change):
+    """Renumbered (T99 -> T98), re-offset or re-described: saved as
+    type=reference, so it reloads as Reference (the legacy rule needs T99)."""
+    from tools.tool_card_data import tool_card_to_tool_def
+    from tools.tool_table_io import deserialize_tool, serialize_tool
+    card = deserialize_tool(line)
+    assert card.legacy_reference
+    saved = serialize_tool(dataclasses.replace(card, **change))
+    assert "type=reference" in saved and "type=custom" not in saved
+    back = deserialize_tool(saved)
+    assert back.tool_type == "Reference" and not back.legacy_reference
+    assert tool_card_to_tool_def(back).is_reference
+    for k, v in change.items():
+        assert getattr(back, k) == pytest.approx(v) if isinstance(v, float) else getattr(back, k) == v
+    if "tool_number" in change:
+        assert saved.startswith("T98 P98 ")
+
+
+def test_renumbered_t99_on_its_card_stays_reference(tmp_path):
+    """Through the Tools-tab card and the table file: T99 renumbered to T98,
+    saved, reloaded -> still Reference, offsets unchanged."""
+    from gui.components.tool_geometry_row import ToolGeometryRow
+    from tools.tool_table_io import load_tool_table, save_tool_table
+    cards = _cards()
+    row = ToolGeometryRow(cards[99])
+    try:
+        row._tool_number_spin.setValue(98)
+        edited = row.get_data()
+    finally:
+        row.deleteLater()
+    assert edited.tool_number == 98
+    out = tmp_path / "tool.tbl"
+    save_tool_table([c for n, c in cards.items() if n != 99] + [edited], str(out))
+    back = {c.tool_number: c for c in load_tool_table(str(out))}
+    assert 99 not in back and back[98].tool_type == "Reference"
+    assert (back[98].x_offset, back[98].z_offset) == (cards[99].x_offset, cards[99].z_offset)
+
+
+def test_no_geometry_refusal_says_blade_width_is_not_enough():
+    """A parting blade stored as D0 I0 J0 with a blade width (as in the old
+    reference/Hardware Integration Resources/tool.tbl) is refused, and the
+    message says a nose radius or edge angles is what the rapid check needs."""
+    from tools.tool_card_data import tool_card_to_tool_def
+    from tools.tool_table_io import deserialize_tool
+    from validation.cut_regions import CanonMove, CutRegionsUnavailable
+    from validation.rapid_collision import _replay
+    blade = tool_card_to_tool_def(deserialize_tool(
+        "T5 P5 X+0 Z+0 D0 I0 J0 Q6 ;ice=2|xwear=0|zwear=0|type=grooving_parting|"
+        "insert=Grooving|blade=0.125|desc=Parting"))
+    with pytest.raises(CutRegionsUnavailable) as exc:
+        _replay([CanonMove("rough", 5, True, [(0.6, -0.5), (0.0, -0.5)])],
+                {5: blade}, box(0.0, -1.0, 0.5, 0.0), lambda mv: False)
+    msg = str(exc.value)
+    assert "nose radius (D) or edge angles (I/J)" in msg
+    assert "blade width alone is not enough" in msg
+
+
+def test_no_geometry_real_tool_card_shows_the_refusal():
+    from gui.components.tool_geometry_row import ToolGeometryRow
+    from tools.tool_table_io import deserialize_tool
+    row = ToolGeometryRow(deserialize_tool(
+        "T5 P5 X+0 Z+0 D0 I0 J0 Q6 ;ice=2|xwear=0|zwear=0|type=grooving_parting|"
+        "insert=Custom|blade=0.125|desc=Parting"))
+    try:
+        assert "blade width alone is not enough" in row._insert_note.text()
+    finally:
+        row.deleteLater()
+    ref = ToolGeometryRow(_cards()[99])
+    try:
+        assert "blade width alone" not in ref._insert_note.text()
+    finally:
+        ref.deleteLater()

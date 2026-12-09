@@ -418,9 +418,10 @@ def compute_sections(gcode: str, plan_result, uncut_outlines=()) -> CutSections:
         tools[ft.tool_number] = ft
     for t in tools.values():
         if not t.is_reference and t.nose_radius < 1e-4 and _wedge(t, mode_id) is None:
+            from models.tool import no_cutting_geometry_hint
             raise CutRegionsUnavailable(
                 f"T{t.tool_number} has no nose radius or edge angles in the tool table, so the "
-                f"graph can't tell what it removes")
+                f"graph can't tell what it removes. " + no_cutting_geometry_hint(t.tool_number))
     moves = parse_canon(run_rs274(gcode, tools.values()))
     # A reference tool (F9, ToolDef.is_reference) has no edge to sweep: its moves
     # are left out here and reported by rapid_collision.reference_tool_findings.
