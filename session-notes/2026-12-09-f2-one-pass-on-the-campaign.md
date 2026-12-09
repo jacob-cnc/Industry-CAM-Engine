@@ -23,7 +23,19 @@ b7a7a1c + the lathe-twin CI). **Author:** kiro. **Class:** motion-affecting.
      pass it stopped for a change to the finish tool and then ended.
    Rule now: the program starts on the first tool that cuts, and changes tools
    only to a tool that cuts. Programs with an allowance > 0 are unchanged.
-3. Tests (`tests/integration/test_one_pass_program.py`, 14 new cases):
+3. Fixes a second defect, found by the rs274 cut-region check in the first CI
+   run (`planners/cleanup_planner.py`): **with allowance 0 an OD whose X start
+   is outside the contour start (no facing) cut a cone.** The cleanup's face
+   leg into the contour start was emitted only when X start lies inside the
+   contour start, so the contour's first point was dropped and the pass ran
+   from X start (X1.0 Z0) straight to the far end (X.9 Z-.4), leaving the
+   roughing band on the part. The pipeline validator does not see it (it is
+   not a gouge); in the GUI it was a "material left" note, not an error. The
+   same skip, with an allowance, made the cleanup cut a shallower bevel than a
+   face chamfer and leave the rest for the finish pass. The leg is now emitted
+   from either side.
+4. Tests (`tests/integration/test_one_pass_program.py`, 18 new cases, a chamfer
+   OD with X start at the stock among them):
    invariants for the .193 -> .194 bore, a .5 -> .6 bore and a 1.0 -> .9 OD,
    both forms (allowance 0 and allowance = removal), with separate roughing and
    finish tools: exactly one pass on the finished profile, of the form's pass
@@ -38,11 +50,18 @@ b7a7a1c + the lathe-twin CI). **Author:** kiro. **Class:** motion-affecting.
 
 ## Motion compared with before
 
-- **Allowance > 0: unchanged** (Verified). 144 cases (OD stepped profile with
-  a chamfer and arc, ID stepped bore; staircase and offset-contour; allowance
-  .002 / .010 / .030; one tool and two tools; 1 or 2 finish passes or a spring
-  pass; Z start .05 and 0) generated on `kiro/lathe-twin` and on this branch
-  and compared on emitted G-code with comments stripped: 0 differ.
+- **Allowance > 0** (Verified): 360 cases generated on `kiro/lathe-twin`
+  5601ea1 and on this branch, compared on emitted G-code with comments
+  stripped. Shapes: OD stepped profile with chamfer and arc (X start 0), OD
+  straight (X start 0 and at the stock), OD with a face chamfer (X start at
+  the stock), ID stepped bore. Settings: staircase and offset-contour;
+  allowance .002 / .010 / .030; one and two tools; 1 or 2 finish passes or a
+  spring pass; Z start .05 and 0. **336 identical. 24 differ, all the OD face
+  chamfer with X start at the stock, allowance .002**: the cleanup now feeds
+  along the face at Z.001 from X1.402 to the chamfer start X1.1014, then down
+  the chamfer (before: X1.402 Z.001 straight to X1.202 Z-.0496, which leaves
+  material on the chamfer for the finish pass). At allowance .010 and .030 the
+  cleanup in that shape does not start at face level, so it is unchanged.
 - **Allowance 0:** used to cut the profile two or three times, or be blocked
   by a gouge flag on an OD; now roughing + one contour pass at roughing feed,
   roughing tool only (the 2026-11-19 change, plus the tool-change fix).
@@ -81,7 +100,16 @@ then park: X0.1430, Z3.0, X3.0; M5; M2
 ## Verification
 
 - Windows twin, whole suite: 19 failed / 19 expected on this twin / 0 new
-  (1523 passed, 144 skipped). The 7 rs274 cases skip there.
+  (1525 passed, 146 skipped). The 9 rs274 cases skip there.
+- The new invariant and chamfer tests fail with the cleanup fix reverted
+  (3 failures) and pass with it.
+- First CI run (48359363385) failed 4 rs274 cases: the OD cone above, and
+  three rapid / material reports that came from the test tools (legacy-named
+  Q1 / Q5 orientations, no edge angles, so the check swept the nose only). The
+  rs274 cases now use tools as the lathe table has them (Q3 boring bar, Q2 RH
+  turning, I95 J175). A Q5 tool on an ID rough approach to Z0 hangs its nose
+  .016 below the tip, and the rapid check refuses that program, which is
+  failing closed as intended.
 - Architecture check: 15 errors (baseline 15).
 - lathe-twin CI (Debian 12, LinuxCNC 2.9.6 rs274): see the PR.
 - Ruff was not available in this worktree; not run.
