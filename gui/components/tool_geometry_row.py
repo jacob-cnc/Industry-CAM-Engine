@@ -8,6 +8,8 @@ Compact grid layout showing all tool geometry fields inline:
 
 X-axis values (offset and wear) are displayed as DIAMETER (×2 of stored radius).
 Blade width field is only visible when tool_type == "Grooving/Parting".
+A Reference tool (QCTP master, F9) shows only number, type, description,
+offsets and wear: no insert, orientation, nose radius, angles or graphic.
 
 Signals:
     field_changed(int): Emitted when any field is edited (tool_number).
@@ -27,6 +29,7 @@ from PyQt5.QtGui import QFont, QMouseEvent
 from gui.colors import COLORS, FONTS
 from gui.components.numeric_field import NumericField, NumericFieldConfig
 from gui.components.orientation_graphic import OrientationGraphicWidget
+from models.tool import REFERENCE_INSERT, REFERENCE_TYPE
 from tools.tool_card_data import ToolCardData, TOOL_TYPES, TYPE_ORIENTATIONS, TYPE_INSERTS
 from tools.filter_cascade import get_valid_orientations, get_valid_inserts
 from tools.insert_geometry_lookup import get_angles
@@ -35,7 +38,7 @@ from tools.insert_geometry_lookup import get_angles
 # All possible insert codes (union of all TYPE_INSERTS values)
 _ALL_INSERTS = [
     "CNMG", "CCMT", "WNMG", "DNMG", "DCMT", "VNMG", "TNMG", "SNMG", "RCMT",
-    "60° UN/Metric", "55° Whitworth", "ACME", "Grooving", "Custom",
+    "60° UN/Metric", "55° Whitworth", "ACME", "Grooving", REFERENCE_INSERT, "Custom",
 ]
 
 # Marks a saved Q that the tool type does not recommend (kept, never auto-changed)
@@ -61,6 +64,8 @@ class ToolGeometryRow(QWidget):
         super().__init__(parent)
         self._tool_number = tool_data.tool_number
         self._suppress_signals = False  # Block signals during programmatic updates
+        self._legacy_reference = False  # ToolCardData.legacy_reference of the loaded row
+        self._legacy_line = ""          # ToolCardData.legacy_line of the loaded row
         self._manual_angles_edited = False  # Track if user manually edited angle fields
         self._autofilling_angles = False  # Guard to ignore value_changed during auto-fill
 
@@ -99,6 +104,8 @@ class ToolGeometryRow(QWidget):
             blade_width=self._blade_width_field.value(),
             iso_code=self._iso_edit.text().strip(),
             ic=self._ic_field.value(),
+            legacy_reference=self._legacy_reference,
+            legacy_line=self._legacy_line if self._legacy_reference else "",
         )
 
     def set_data(self, data: ToolCardData) -> None:
@@ -110,6 +117,8 @@ class ToolGeometryRow(QWidget):
         """
         self._suppress_signals = True
         try:
+            self._legacy_reference = data.legacy_reference
+            self._legacy_line = data.legacy_line
             self._tool_number = data.tool_number
             self._tool_number_spin.blockSignals(True)
             self._tool_number_spin.setValue(data.tool_number)
@@ -346,7 +355,10 @@ class ToolGeometryRow(QWidget):
         main_layout.addLayout(wear_row, 1, 0, 1, 7)
 
         # === Row 2: Nose R | Front∠, Back∠ | Orientation Graphic ===
-        params_row = QHBoxLayout()
+        # (one container, so a Reference tool's card can hide the whole row)
+        self._params_container = QWidget()
+        params_row = QHBoxLayout(self._params_container)
+        params_row.setContentsMargins(0, 0, 0, 0)
         params_row.setSpacing(8)
 
         nose_label = QLabel("Nose R:")
@@ -415,7 +427,7 @@ class ToolGeometryRow(QWidget):
         params_row.addWidget(self._insert_note)
 
         params_row.addStretch()
-        main_layout.addLayout(params_row, 2, 0, 1, 6)
+        main_layout.addWidget(self._params_container, 2, 0, 1, 6)
 
         # === Row 3: Blade Width (conditional) ===
         self._blade_width_container = QWidget()
@@ -505,8 +517,15 @@ class ToolGeometryRow(QWidget):
         )
 
     def _update_blade_width_visibility(self, tool_type: str) -> None:
-        """Show blade width field only for Grooving/Parting tools."""
+        """Show blade width field only for Grooving/Parting tools; a Reference
+        tool's card shows only number, offsets, wear and description (F9)."""
         self._blade_width_container.setVisible(tool_type == "Grooving/Parting")
+        cutting = tool_type != REFERENCE_TYPE
+        for w in (self._insert_combo, self._orient_combo, self._params_container,
+                  self._orientation_graphic):
+            w.setVisible(cutting)
+        if not cutting:
+            self._custom_insert_edit.setVisible(False)
 
     def _set_orientation_options(self, tool_type: str, insert_code: str, preserve: bool = True) -> None:
         """Populate orientation combo based on tool type and insert code.
@@ -621,6 +640,17 @@ class ToolGeometryRow(QWidget):
         if self._suppress_signals:
             return
 
+        # The operator chose a type: the row is saved in the current form (F9).
+        self._legacy_reference = False
+        if tool_type == REFERENCE_TYPE:
+            # A reference tool has no cutting edge: clear what its card hides,
+            # so no hidden geometry rides along (the checks refuse a Reference
+            # tool with a nose radius or edge angles).
+            for field in (self._nose_radius_field, self._front_angle_field,
+                          self._back_angle_field, self._blade_width_field, self._ic_field):
+                field.set_value(0.0)
+            self._iso_edit.clear()
+
         # --- Filter insert code dropdown ---
         valid_inserts = get_valid_inserts(tool_type)
         current_insert = self._insert_combo.currentText()
@@ -714,5 +744,14 @@ class ToolGeometryRow(QWidget):
         mismatch = iso_radius_mismatch(data)
         if mismatch:
             notes.append(mismatch)
+        from tools.tool_card_data import is_reference_card, reference_insert_on_real_tool
+        if (not is_reference_card(data) and data.nose_radius <= 0.0
+                and data.front_angle == 0.0 and data.back_angle == 0.0):
+            from models.tool import no_cutting_geometry_hint
+            notes.append(f"T{data.tool_number}: Generate refuses this tool. "
+                         + no_cutting_geometry_hint(data.tool_number))
+        if reference_insert_on_real_tool(data):
+            from models.tool import reference_insert_warning
+            notes.append(reference_insert_warning(data.tool_number))
         self._orientation_graphic.set_spec(insert_spec(data))
         self._insert_note.setText("; ".join(notes))

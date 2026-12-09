@@ -24,6 +24,7 @@ import tempfile
 from urllib.parse import quote, unquote
 from typing import List
 
+from models.tool import REFERENCE_INSERT, REFERENCE_TYPE
 from tools.tool_card_data import ToolCardData
 
 
@@ -40,6 +41,9 @@ _TYPE_TO_KEY = {
     "Grooving/Parting": "grooving_parting",
     "Knurling": "knurling",
     "Custom": "custom",
+    # F9. Comment metadata only: LinuxCNC reads T P X Z D I J Q and keeps the
+    # comment untouched, so the type changes nothing the controller uses.
+    REFERENCE_TYPE: "reference",
 }
 
 _KEY_TO_TYPE = {v: k for k, v in _TYPE_TO_KEY.items()}
@@ -55,12 +59,28 @@ def serialize_tool(tool: ToolCardData) -> str:
     File X/Z are applied machine-unit totals, geometry plus wear.
     Preserves 6 decimal places for offsets, 1 decimal place for angles.
 
+    A Reference tool migrated from the pre-type T99 row (legacy_reference) is
+    written back in that old form ONLY while nothing on it changed, so an
+    untouched row stays byte-identical. Any change - number, offsets, wear,
+    description - writes type=reference, so it stays Reference after a reload
+    (the legacy rule needs T99; PR #19 review).
+
     Args:
         tool: A ToolCardData instance to serialize.
 
     Returns:
         A single line string in .tbl format (no trailing newline).
     """
+    if tool.tool_type == REFERENCE_TYPE and tool.legacy_reference:
+        old_form = _serialize(tool, "custom")
+        if old_form == tool.legacy_line:
+            return old_form
+        return _serialize(tool, _TYPE_TO_KEY[REFERENCE_TYPE])
+    return _serialize(tool, _TYPE_TO_KEY.get(tool.tool_type, "custom"))
+
+
+def _serialize(tool: ToolCardData, type_key: str) -> str:
+    """serialize_tool with the metadata type key given."""
     if tool.tool_number < 1:
         raise ValueError(
             f"Tool number must be 1 or greater; this tool has T{tool.tool_number}.")
@@ -80,7 +100,6 @@ def serialize_tool(tool: ToolCardData) -> str:
     j_str = f"{tool.back_angle:.1f}"
 
     # Build metadata comment
-    type_key = _TYPE_TO_KEY.get(tool.tool_type, "custom")
     blade_str = f"{tool.blade_width:.3f}"
     metadata = (
         f"ice=2|xwear={tool.x_wear:.9f}|zwear={tool.z_wear:.9f}|"
@@ -227,10 +246,17 @@ def deserialize_tool(line: str, *, unversioned_x_units: str | None = None) -> To
             f"T{int(words['T'])} has unusable wear metadata (xwear="
             f"{metadata.get('xwear')!r}, zwear={metadata.get('zwear')!r}); both must be "
             "real numbers. Re-enter this tool's wear on the Tools tab.")
-    return ToolCardData(
+    # An unknown or malformed type key is never Reference: it falls back to a
+    # cutting type that every check applies to (only "reference" maps to it).
+    tool_type = _KEY_TO_TYPE.get(metadata.get("type", ""), "Turning RH")
+    insert_code = (unquote(metadata.get("insert", "CNMG")) if version
+                   else metadata.get("insert", "CNMG"))
+    legacy_reference = is_legacy_reference_row(words, tool_type, insert_code)
+    card = ToolCardData(
         tool_number=int(words["T"]),
-        tool_type=_KEY_TO_TYPE.get(metadata.get("type", ""), "Turning RH"),
-        insert_code=unquote(metadata.get("insert", "CNMG")) if version else metadata.get("insert", "CNMG"),
+        tool_type=REFERENCE_TYPE if legacy_reference else tool_type,
+        insert_code=insert_code,
+        legacy_reference=legacy_reference,
         orientation=int(words.get("Q", 0)),
         description=unquote(metadata.get("desc", "")) if version else metadata.get("desc", comment.strip() if not metadata else ""),
         nose_radius=words.get("D", 0.0) / 2.0,
@@ -241,6 +267,29 @@ def deserialize_tool(line: str, *, unversioned_x_units: str | None = None) -> To
         iso_code=unquote(metadata.get("iso", "")),
         ic=_safe_float(metadata.get("ic", ""), 0.0),
     )
+    if legacy_reference:
+        # The old-form line as loaded: serialize_tool keeps that form only
+        # while the card still writes exactly this.
+        card.legacy_line = _serialize(card, "custom")
+    return card
+
+
+# F9 migration: the ONE pre-type row that loads as a Reference tool - the
+# shop's QCTP master as it sits in tool.tbl today (T99 P99 D0 I0 J0,
+# type=custom|insert=QCTP Master Tool). Review of PR #19: matching the insert
+# alone made any real tool given that insert skip the rapid check.
+LEGACY_REFERENCE_TOOL = 99
+
+
+def is_legacy_reference_row(words: dict, tool_type: str, insert_code: str) -> bool:
+    """True only for the known T99 QCTP master row in its pre-type form:
+    T99, P99 (when P is given), type Custom, insert REFERENCE_INSERT, and no
+    nose radius or edge angles (D, I, J zero). Any other row with that insert
+    loads as Custom and is checked as a real tool."""
+    return (words.get("T") == LEGACY_REFERENCE_TOOL
+            and words.get("P", LEGACY_REFERENCE_TOOL) == LEGACY_REFERENCE_TOOL
+            and tool_type == "Custom" and insert_code == REFERENCE_INSERT
+            and all(words.get(k, 0.0) == 0.0 for k in "DIJ"))
 
 
 def _parse_metadata(comment: str) -> dict:
