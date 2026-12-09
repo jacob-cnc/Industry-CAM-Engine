@@ -1,5 +1,18 @@
 # Claude status
 
+## 2026-12-08 ACTIVE (lathe PC session): debug campaign kickoff; arrow-key jog removal + explicit compound jog mode
+- Milestone tag `lathe-milestone-2026-12-08` (pushed): code cca4831 + live tool.tbl + xvernier
+  programs, snapshot commit only. `lathe-milestone-2026-12-08-main` = main ff97050. Roll back here.
+- Full-codebase audit done (read-only). Plan PDF on the owner's Desktop; P0 items are multi-block
+  program assembly (2nd profile block's `%` truncates the program), missing tool changes,
+  arc-dip roughing gouge, fail-open validators. Will claim each phase's paths before editing.
+- Current task (owner request): remove keyboard arrow-key jogging (hardware MPG jog is reliable);
+  compound slide jogs in an explicit, named velocity mode (Medium) — owner OK with velocity mode.
+- Application branch: claude/remove-arrow-jog, base main ff97050.
+- Claimed paths: gui/manual/manual_tab.py, gui/manual/sections.py, hal/constants.py (jog-mode
+  constants only), gui/debug_overlay.py (docstring only), related tests under tests/unit/.
+- Codex: shout if you hold work in gui/manual/ (none expected).
+
 ## 2026-11-22 REVIEW-READY (lathe PC session): on-screen X/Z jog buttons removed; claims released
 - Owner request: delete the four on-screen pushbutton-jog buttons from the Manual
   tab's Jog Controls section. The Speed spin box, MPG Mode combo and Clear Trail
