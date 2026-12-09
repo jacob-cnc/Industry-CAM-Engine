@@ -23,7 +23,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 
 TITLE = "Industry-CAM Debug Campaign - Plan & Progress"
 STARTED = "2026-12-08"
-REVISION = 13  # bump on every rebuild that changes content
+REVISION = 14  # bump on every rebuild that changes content
 
 BASELINE = [
     ("Milestone (roll back here)",
@@ -150,11 +150,11 @@ ITEMS = [
 
     # ---------------- Phase 6 ----------------
     ("PHASE", "6", "Hygiene", "", "", ""),
-    ("E3", "P3", "Unbounded tool.tbl.bak.N (210); backups/ + reference/ tracked", "", "open", ""),
-    ("E4", "P3", "Stale scripts/_*.py", "", "open", ""),
-    ("E5", "P3", "hal/constants.py stale values still used", "", "open", ""),
-    ("E6", "P3", "Stale docs (R-002, CLAUDE.md gpio table, CURRENT_STATE)", "", "open", ""),
-    ("E7", "P3", "Misc: SUBROUTINE_PATH, atomic INI writes, encoder DPLL, G-code header version", "", "open", ""),
+    ("E3", "P3", "Unbounded tool.tbl.bak.N (210); backups/ + reference/ tracked", "", "review", "50 kept beside the table, older MOVED to backups/tool-table/ (never deleted). backups/ + reference/ stay tracked: reference/ holds owner docs and untracking deletes both from the live folder at checkout (b7a7a1c)"),
+    ("E4", "P3", "Stale scripts/_*.py", "", "review", "Moved to archive/scripts-2026-05 with DO-NOT-RUN README (b7a7a1c)"),
+    ("E5", "P3", "hal/constants.py stale values still used", "", "review", "Reads the INI (hal/ini_values.py); encoder map fixed; graph envelope uses the real Z span. Live motion never used them (b7a7a1c)"),
+    ("E6", "P3", "Stale docs (R-002, CLAUDE.md gpio table, CURRENT_STATE)", "", "review", "R-002 closed/R-013 (714c4b9); CLAUDE.md, CURRENT_STATE; Help tables from the INI and the unsafe \"negate ENCODER_SCALE\" advice removed (b7a7a1c)"),
+    ("E7", "P3", "Misc: SUBROUTINE_PATH, atomic INI writes, encoder DPLL, G-code header version", "", "review", "SUBROUTINE_PATH off; atomic INI; Z FERROR graph limits; engine commit in header; G21 w/o N; one state-chip producer; dead G10 L1 path removed. Encoder DPLL -> machine A/B test (Parking Lot) (b7a7a1c)"),
 
     # ---------------- Phase 7 ----------------
     ("PHASE", "7", "Conclusion: deploy to the live lathe (owner)", "", "", ""),
@@ -182,9 +182,13 @@ MACHINE_TESTS = [
     "Tuning tab graph is live; one-shot pgrep -c halcmd = 0 with the tab open. X rapid now 1.7 in/s.",
     "Files: save a program, edit a field, save again -> the old .ngc becomes .ngc.stale with a message; Generate + Save writes a new .ngc. Load a program in Run, re-save it from Program/Edit, press Cycle Start -> 'changed on disk, reloaded'; press again to run.",
     "Tools tab: clicking in and out of a wear field (no change) does not rewrite tool.tbl (no new tool.tbl.bak.N).",
+    "First tool edit after deploy: ~160 old tool.tbl.bak.N move into backups/tool-table/ (50 newest stay).",
+    "Help tab: Axis Limits / PID pages show the INI values. G-code header has an '; Engine: claude/debug-campaign@...' line.",
 ]
 
 PARKING_LOT = [
+    "Encoder DPLL timer (hm2 encoder.timer-number 1): A/B test with halscope on pid.x.error before changing - affects loop timing.",
+    "Deferred perf: live material removal runs Shapely on the GUI thread (G16); superseded material workers not cancelled (G18).",
     "HARDWARE (owner): E-stop is software-only through the Mesa card - add a safety relay / 2nd NC contact that drops the 48 V drive supply or enables, independent of the PC (RISK_REGISTER R-013).",
     "Drilling-cycle branches (feat/drilling-cycles-phase1/2/2b) on GitHub, unmerged.",
     "Live checkout still on claude/red-button-via-gui; moving it to claude/debug-campaign is the owner's call.",
@@ -229,6 +233,7 @@ LOG = [
     ("2026-12-09", "Owner: E-stop wired through the Mesa only (no drive-power relay) -> R-013 + Parking Lot. Phase 5 (714c4b9): C1-C7; "
                    "also found: Edit-tab Save could write G-code over a conversational .json; metric display re-saved rounded "
                    "tool values. Suite 1643/0; architecture 15."),
+    ("2026-12-09", "Phase 6 (b7a7a1c): E3-E7. Suite 1653/0; architecture 15. Campaign code complete - Z1 (owner deploy) prompted."),
 ]
 
 # ---------------------------------------------------------------------------
