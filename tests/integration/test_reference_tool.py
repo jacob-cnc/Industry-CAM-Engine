@@ -305,6 +305,71 @@ def test_test_run_program_reaches_edit_run_with_the_reference_note():
         "%", "; NOTE: T99 is a reference tool - its moves were NOT gouge/rapid-checked"]
 
 
+def _reference_blocks(kind):
+    """One groove or thread block (OD or ID) cut with T99, the fixture's Reference tool."""
+    from tests.integration.test_multiblock_program import _thread
+    if kind == "groove_od":
+        return [_groove(1, tool=99)]
+    if kind == "groove_id":
+        return [_groove(1, tool=99, internal=True, start_dia=0.4, z_start=-0.3,
+                        z_end=-0.35, depth=0.04)]
+    block = _thread(1, tool=99, major=0.5 if kind == "thread_id" else 0.9, end_z=-0.4)
+    if kind == "thread_id":
+        block["block_type"] = "threading_id"
+        block["params"]["is_internal"] = True
+    return [block]
+
+
+@pytest.mark.parametrize("kind", ["groove_od", "groove_id", "thread_od", "thread_id"])
+def test_reference_tool_is_refused_on_groove_and_thread_blocks(kind, monkeypatch):
+    """Gate 2026-12-09: a Reference tool's moves are not gouge/rapid-checked, so
+    only a profile block may use one. A groove or thread with T99 is refused
+    before planning (the planners must never run)."""
+    from planners.grooving_planner import GroovingPlanner
+    from planners.threading_planner import ThreadingPlanner
+
+    def _no_planning(*a, **k):
+        raise AssertionError("planned before the reference tool was refused")
+    monkeypatch.setattr(GroovingPlanner, "compute_plunge_positions", _no_planning)
+    monkeypatch.setattr(ThreadingPlanner, "plan_thread", _no_planning)
+    assert _resolver()(99).is_reference
+    code, _errors, _notes, exceptions = _generate(_reference_blocks(kind), _resolver())
+    assert not code
+    role = "grooving" if kind.startswith("groove") else "threading"
+    assert exceptions == [
+        "T99 is a reference tool; reference tools are only allowed in profile blocks, "
+        f"whose moves are not gouge-checked. Pick a real {role} tool."], exceptions
+
+
+def test_test_run_program_passes_the_block_tool_checks():
+    """Test Run Program (T99 profile blocks) is not refused by any block tool
+    check. Its hand-off to Edit/Run needs rs274 and is checked in
+    test_test_run_program_reaches_edit_run_with_the_reference_note."""
+    import json
+    from gui.components.error_dialog import GenerationErrorDialog
+    from gui.program_tab import ProgramState, ProgramTab
+    with open(os.path.join(REPO, "reference", "CAD Reference", "Engine Output",
+                           "Test Run Program.json")) as fh:
+        data = json.load(fh)
+    tab = ProgramTab()
+    try:
+        tab.set_tool_resolver(_resolver())
+        tab._load_program_data(data)
+        tab.set_state(ProgramState.READY)
+        with mock.patch.object(QMessageBox, "critical"), \
+                mock.patch.object(GenerationErrorDialog, "show_exception") as exc_dlg:
+            tab._on_generate_clicked()
+        errors = list(getattr(tab, "_program_errors", []))
+    finally:
+        from gui.components.sim_viewer import wait_for_material_workers
+        wait_for_material_workers()
+        tab.close()
+        tab.deleteLater()
+        _app.processEvents()
+    assert exc_dlg.call_count == 0, [str(c.args[0]) for c in exc_dlg.call_args_list]
+    assert not any("reference tool" in e for e in errors), errors
+
+
 @needs_rs274
 def test_real_tool_rapid_into_material_is_refused_next_to_a_reference_tool():
     """T99 profile, then a T3 groove whose rapid runs .1 into the part: the

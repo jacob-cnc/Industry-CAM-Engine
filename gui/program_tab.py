@@ -1636,6 +1636,7 @@ class ProgramTab(QWidget):
         params = thread_data.params_from_fields(fields, internal)
         block.tool_number = params.tool_number          # the panel's Tool field
         tool_def = self._resolve_tool_for_block(block)
+        self._refuse_reference_tool(tool_def, "threading")
         if internal:
             self._refuse_od_tool_in_bore(tool_def, block, "ID thread", "threading")
         try:
@@ -1736,6 +1737,7 @@ class ProgramTab(QWidget):
         if data.get("tool_number"):
             block.tool_number = int(data["tool_number"])
         tool_def = self._resolve_tool_for_block(block)
+        self._refuse_reference_tool(tool_def, "grooving")
         if block.block_type == "grooving_id":
             self._refuse_od_tool_in_bore(tool_def, block, "ID groove", "grooving")
             from validation.pre_planning_validator import validate_id_groove_corner
@@ -1809,6 +1811,18 @@ class ProgramTab(QWidget):
         lines.extend(writer.write_drilling_block(
             params, moves, tool_def, unit_mode=unit_state.mode.value))
         return lines
+
+    @staticmethod
+    def _refuse_reference_tool(tool_def, kind: str) -> None:
+        """Stop Generate, before planning, when a groove or thread block has a
+        Reference tool (F9). Its moves are left out of the gouge / rapid checks,
+        so its plunges would post unchecked; only profile blocks (the owner's
+        reference programs) may use one. Drilling refuses it in its planner."""
+        if tool_def.is_reference:
+            raise ValueError(
+                f"T{tool_def.tool_number} is a reference tool; reference tools are only "
+                f"allowed in profile blocks, whose moves are not gouge-checked. Pick a real "
+                f"{kind} tool.")
 
     @staticmethod
     def _refuse_od_tool_in_bore(tool_def, block, operation: str, role: str) -> None:
