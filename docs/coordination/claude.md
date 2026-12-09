@@ -1,5 +1,13 @@
 # Claude status
 
+## 2026-12-08 ACTIVE (lathe PC session): debug campaign Phase 3 - engine geometry
+- Branch claude/debug-campaign (owner: not main). Plan items A3, A5a, A5b, then D1-D10.
+- A3 first: profile closure at the profile's end Z instead of its deepest Z -> 2-face finished
+  part, roughing gouge reported SUCCESS. Then refuse ID with no pilot and X start > first dia.
+- Claimed paths: geometry/zone_builder.py, geometry/zone_query.py, pipeline/model_builder.py,
+  planners/ (as each D item needs; will list in the result), related tests.
+- Codex: shout if you hold work in geometry/ or planners/ (none expected).
+
 ## 2026-12-08 REVIEW-READY (lathe PC session): debug campaign Phase 2 - safety checks fail closed, check what is emitted; claims released
 - Branch claude/debug-campaign (owner: not main). Plan items A4a-f.
 - Steps: 2a rs274 gate fails closed; 2b rapid check on the COMBINED program (material carried
