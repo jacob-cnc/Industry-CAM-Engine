@@ -26,6 +26,7 @@ import datetime as dt
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -38,7 +39,16 @@ CI_WORKFLOW = "lathe-twin"
 MACHINE_FILES = re.compile(
     r"^(industry-cam\.(hal|ini)|postgui\.hal|custom\.hal|x-vernier-[a-z]+\.hal|tool\.tbl"
     r"|hal/live_backend\.py|hal/constants\.py|hal/ini_values\.py)$")
-REVIEWED = re.compile(r"Reviewed:\s*(kiro|codex|claude)\b\s*@\s*([0-9a-f]{7,40})", re.I)
+# r2.1: "kiro-review" is an independent Kiro reviewer and counts for a kiro-authored PR.
+REVIEWED = re.compile(r"Reviewed:\s*(kiro-review|kiro|codex|claude)\s*@\s*([0-9a-f]{7,40})\b", re.I)
+# Only comments from people with write access count. Every agent posts through the
+# owner's account, so this keeps outsiders out; it cannot tell the agents apart,
+# which is why each one signs its own name in the Reviewed line.
+TRUSTED_ASSOCIATIONS = {"OWNER", "MEMBER", "COLLABORATOR"}
+# Branch names that are safe to print into shell commands for the Gate.
+SAFE_REF = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$")
+GATE_CLASSES = ("motion-affecting", "machine-control")
+DEFAULT_BASES = ("claude/debug-campaign", "kiro/lathe-twin", "main")
 CHECKLIST_HEADING = re.compile(r"^machine checklist for the gate\b.*$", re.I | re.M)
 
 STANDING_RULES = """\
@@ -107,11 +117,17 @@ def extract_checklist(body: str) -> list[str]:
     return items
 
 
-def reviews_at(comments: list[str], head_sha: str) -> tuple[list[str], list[str]]:
-    """(agents that reviewed the head commit, agents whose review is older)."""
+def reviews_at(comments: list[dict], head_sha: str) -> tuple[list[str], list[str]]:
+    """(agents that reviewed the head commit, agents whose review is older).
+
+    `comments` are {"body", "association"} dicts; a comment whose author has no
+    write access to the repository (author_association outside
+    TRUSTED_ASSOCIATIONS) is ignored, so a passer-by cannot sign a review."""
     current, stale = [], []
-    for text in comments:
-        for agent, sha in REVIEWED.findall(text or ""):
+    for c in comments:
+        if (c.get("association") or "").upper() not in TRUSTED_ASSOCIATIONS:
+            continue
+        for agent, sha in REVIEWED.findall(c.get("body") or ""):
             agent = agent.lower()
             if head_sha.lower().startswith(sha.lower()):
                 if agent not in current:
@@ -126,13 +142,22 @@ def author_agent(branch: str) -> str:
     return head if head in ("kiro", "codex", "claude") else "owner"
 
 
-def readiness(pr: dict) -> list[str]:
+def readiness(pr: dict, bases=DEFAULT_BASES) -> list[str]:
     """Reasons a PR is not ready for the Gate; empty means ready."""
     why = []
+    if not SAFE_REF.match(pr.get("head", "")) or ".." in pr.get("head", ""):
+        why.append(f"branch name {pr.get('head')!r} is not safe to put in a deploy command")
+    if pr.get("base") not in bases:
+        why.append(f"base {pr.get('base')!r} is not an integration branch ({', '.join(bases)})")
     if pr["draft"]:
         why.append("draft")
     if "needs-gate" not in pr["labels"]:
         why.append("not labelled needs-gate")
+    if pr.get("class") not in GATE_CLASSES:
+        why.append(f"change class {pr.get('class')!r}: only motion-affecting or machine-control go to the Gate")
+    if pr.get("machine_files") and pr.get("class") != "machine-control":
+        why.append("changes machine files (" + ", ".join(pr["machine_files"]) +
+                   f") but is labelled {pr.get('class')}; relabel machine-control")
     if pr["ci"] != "success":
         why.append(f"lathe-twin CI on the head commit: {pr['ci']}")
     others = [a for a in pr["reviewed"] if a != pr["author"]]
@@ -154,7 +179,7 @@ def report_block(prs: list[dict]) -> str:
 
 # --- Gathering ---------------------------------------------------------------------
 
-def gather(gh: GitHub, numbers: list[int]) -> list[dict]:
+def gather(gh: GitHub, numbers: list[int], bases=DEFAULT_BASES) -> list[dict]:
     if not numbers:
         found = gh.get("repos/{repo}/issues?state=open&labels=needs-gate&per_page=100")
         numbers = sorted(i["number"] for i in found if "pull_request" in i)
@@ -163,8 +188,10 @@ def gather(gh: GitHub, numbers: list[int]) -> list[dict]:
         p = gh.get(f"repos/{{repo}}/pulls/{n}")
         sha = p["head"]["sha"]
         files = [f["filename"] for f in gh.get(f"repos/{{repo}}/pulls/{n}/files?per_page=100")]
-        comments = [c["body"] for c in gh.get(f"repos/{{repo}}/issues/{n}/comments?per_page=100")]
-        comments += [r.get("body") or "" for r in gh.get(f"repos/{{repo}}/pulls/{n}/reviews?per_page=100")]
+        comments = [{"body": c.get("body") or "", "association": c.get("author_association")}
+                    for c in gh.get(f"repos/{{repo}}/issues/{n}/comments?per_page=100")]
+        comments += [{"body": r.get("body") or "", "association": r.get("author_association")}
+                     for r in gh.get(f"repos/{{repo}}/pulls/{n}/reviews?per_page=100")]
         runs = gh.get(f"repos/{{repo}}/commits/{sha}/check-runs?per_page=100").get("check_runs", [])
         ci = next((r["conclusion"] or r["status"] for r in runs if r["name"] == CI_CHECK), "not run")
         reviewed, stale = reviews_at(comments, sha)
@@ -180,7 +207,7 @@ def gather(gh: GitHub, numbers: list[int]) -> list[dict]:
             "checklist": extract_checklist(p.get("body") or ""),
         })
     for pr in prs:
-        pr["not_ready"] = readiness(pr)
+        pr["not_ready"] = readiness(pr, bases)
     return prs
 
 
@@ -200,19 +227,25 @@ def build_branch(prs: list[dict], base: str, name: str, push: bool) -> tuple[str
     if git("rev-parse", "--verify", "-q", name, check=False).returncode == 0:
         return None, [f"local branch {name} already exists; delete it or pass a PR list"]
     git("switch", "-q", "-c", name, f"origin/{base}")
+    conflicts = []
     try:
         for p in prs:
             r = git("merge", "--no-ff", "-q", "-m", f"gate: merge PR #{p['number']} ({p['head']} {p['sha'][:7]})",
                     p["sha"], check=False)
             if r.returncode:
                 git("merge", "--abort", check=False)
-                notes.append(f"PR #{p['number']} does not merge cleanly with the others; left out")
-        sha = git("rev-parse", "HEAD").stdout.strip()
-        if push:
+                conflicts.append(p["number"])
+                break                       # a partial branch is never deployable
+        sha = None if conflicts else git("rev-parse", "HEAD").stdout.strip()
+        if sha and push:
             git("push", "-q", "origin", f"{name}:{name}")
             notes.append(f"pushed {name}")
     finally:
         git("switch", "-q", start, check=False)
+    if conflicts:
+        git("branch", "-D", name, check=False)
+        notes.append(f"PR #{conflicts[0]} does not merge cleanly with the PRs before it; no gate branch "
+                     "was built. Resolve the conflict on a PR branch (or pass a smaller --pr list) and rerun.")
     return sha, notes
 
 
@@ -243,11 +276,11 @@ def render(prs: list[dict], base: str, branch: str | None, branch_sha: str | Non
             "git status                # stop if anything is modified that you did not expect",
             "git fetch origin"]
     if branch and branch_sha:
-        out += [f"git switch {branch}      # pushed with --push; otherwise push it first",
+        out += [f"git switch {shlex.quote(branch)}      # pushed with --push; otherwise push it first",
                 f"git log --oneline -1    # expect {branch_sha[:7]}"]
     elif len(ready) == 1:
         p = ready[0]
-        out += [f"git switch {p['head']}", f"git log --oneline -1    # expect {p['sha'][:7]}"]
+        out += [f"git switch {shlex.quote(p['head'])}", f"git log --oneline -1    # expect {p['sha'][:7]}"]
     else:
         out += ["# several PRs: build the combined branch first:",
                 "#   python3 scripts/gate_packet.py --build-branch --push"]
@@ -282,7 +315,7 @@ def main(argv=None) -> int:
     a = ap.parse_args(argv)
 
     today = dt.date.today().isoformat()
-    prs = gather(GitHub(a.repo), a.pr)
+    prs = gather(GitHub(a.repo), a.pr, tuple(dict.fromkeys((a.base, *DEFAULT_BASES))))
     if a.json:
         print(json.dumps(prs, indent=2))
         return 0

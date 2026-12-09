@@ -52,17 +52,34 @@ def test_checklist_runs_to_the_end_without_a_next_heading():
     assert gp.extract_checklist("Machine checklist for the Gate\r\n- one\r\n- two\r\n") == ["one", "two"]
 
 
+def _c(body, association="OWNER"):
+    return {"body": body, "association": association}
+
+
 def test_reviews_count_only_at_the_head_commit():
     head = "abc1234def5678"
-    current, stale = gp.reviews_at(["Reviewed: codex @ abc1234", "Reviewed: claude @ 9999999",
-                                    "looks fine", "reviewed: KIRO @ abc1234def"], head)
+    current, stale = gp.reviews_at([_c("Reviewed: codex @ abc1234"), _c("Reviewed: claude @ 9999999"),
+                                    _c("looks fine"), _c("reviewed: KIRO @ abc1234def")], head)
     assert current == ["codex", "kiro"]
     assert stale == ["claude"]
 
 
+def test_independent_kiro_reviewer_signature_is_read_whole():
+    current, _ = gp.reviews_at([_c("no blockers\nReviewed: kiro-review @ abc1234")], "abc1234ff")
+    assert current == ["kiro-review"]
+
+
+@pytest.mark.parametrize("association", ["NONE", "CONTRIBUTOR", "FIRST_TIME_CONTRIBUTOR", None])
+def test_reviews_from_people_without_write_access_do_not_count(association):
+    current, stale = gp.reviews_at([_c("Reviewed: codex @ abc1234", association)], "abc1234")
+    assert current == [] and stale == []
+
+
 def _pr(**kw):
     pr = {"draft": False, "labels": ["needs-gate", "motion-affecting"], "ci": "success",
-          "reviewed": ["codex"], "author": "kiro", "checklist": ["air cut"], "number": 7}
+          "reviewed": ["codex"], "author": "kiro", "checklist": ["air cut"], "number": 7,
+          "head": "kiro/f1-drilling", "base": "kiro/lathe-twin", "class": "motion-affecting",
+          "machine_files": []}
     pr.update(kw)
     return pr
 
@@ -78,6 +95,12 @@ def test_a_complete_pr_is_ready():
     ({"reviewed": ["kiro"]}, "another agent"),      # the author's own review does not count
     ({"reviewed": []}, "another agent"),
     ({"checklist": []}, "checklist"),
+    ({"base": "feat/somewhere"}, "integration branch"),
+    ({"class": "software-only"}, "change class"),
+    ({"class": "unclassified"}, "change class"),
+    ({"head": "safe;echo-PWNED"}, "not safe"),
+    ({"head": "kiro/$(touch x)"}, "not safe"),
+    ({"head": "kiro/../main"}, "not safe"),
 ])
 def test_each_missing_step_blocks_the_gate(change, reason):
     why = gp.readiness(_pr(**change))
@@ -105,3 +128,86 @@ def test_machine_files(path, machine):
                                           ("claude/debug-campaign", "claude"), ("feat/z", "owner")])
 def test_author_from_branch(branch, agent):
     assert gp.author_agent(branch) == agent
+
+
+def test_kiro_review_counts_for_a_kiro_pr():
+    assert gp.readiness(_pr(author="kiro", reviewed=["kiro-review"])) == []
+
+
+def test_machine_files_under_a_lighter_label_block_the_gate():
+    why = gp.readiness(_pr(class_="x", machine_files=["industry-cam.hal"]))
+    assert any("relabel machine-control" in w for w in why)
+    assert gp.readiness(_pr(**{"class": "machine-control", "machine_files": ["industry-cam.hal"]})) == []
+
+
+def test_software_only_pr_touching_hal_is_not_ready():
+    why = gp.readiness(_pr(**{"class": "software-only", "machine_files": ["industry-cam.hal"]}))
+    assert any("change class" in w for w in why) and any("relabel" in w for w in why)
+
+
+def test_rendered_deploy_command_quotes_the_branch():
+    pr = _pr(head="kiro/f1-drilling", sha="a" * 40, title="t", url="u", reviewed=["codex"],
+             stale_reviews=[], not_ready=[])
+    text = gp.render([pr], "claude/debug-campaign", None, None, [], "2026-12-09")
+    assert "git switch kiro/f1-drilling" in text
+    weird = dict(pr, head="kiro/odd name")
+    assert "git switch 'kiro/odd name'" in gp.render([weird], "claude/debug-campaign", None, None, [], "2026-12-09")
+
+
+# --- build_branch against a throwaway local origin ------------------------------
+
+import subprocess
+
+
+def _run(cwd, *args):
+    return subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True, text=True).stdout.strip()
+
+
+@pytest.fixture
+def repo(tmp_path, monkeypatch):
+    origin = tmp_path / "origin.git"
+    _run(tmp_path, "init", "-q", "--bare", str(origin))
+    work = tmp_path / "work"
+    _run(tmp_path, "clone", "-q", str(origin), str(work))
+    for k, v in (("user.name", "t"), ("user.email", "t@t"), ("commit.gpgsign", "false")):
+        _run(work, "config", k, v)
+    _run(work, "switch", "-q", "-c", "base")
+    (work / "f.txt").write_text("base\n")
+    _run(work, "add", "f.txt")
+    _run(work, "commit", "-q", "-m", "base")
+    _run(work, "push", "-q", "origin", "base")
+    heads = {}
+    for name, fname, text in (("kiro/a", "a.txt", "a\n"), ("kiro/b", "b.txt", "b\n"),
+                              ("kiro/c", "a.txt", "conflicts with a\n")):
+        _run(work, "switch", "-q", "-c", name, "base")
+        (work / fname).write_text(text)
+        _run(work, "add", fname)
+        _run(work, "commit", "-q", "-m", name)
+        _run(work, "push", "-q", "origin", name)
+        heads[name] = _run(work, "rev-parse", "HEAD")
+    _run(work, "switch", "-q", "base")
+    monkeypatch.chdir(work)
+    return work, heads
+
+
+def _p(n, head, heads):
+    return {"number": n, "head": head, "sha": heads[head]}
+
+
+def test_clean_prs_give_one_deployable_branch(repo):
+    work, heads = repo
+    sha, notes = gp.build_branch([_p(1, "kiro/a", heads), _p(2, "kiro/b", heads)], "base", "gate/t", False)
+    assert sha and notes == []
+    for h in ("kiro/a", "kiro/b"):
+        assert _run(work, "merge-base", "--is-ancestor", heads[h], sha) == ""
+    assert _run(work, "rev-parse", "--abbrev-ref", "HEAD") == "base"
+
+
+def test_a_conflict_builds_no_branch_at_all(repo):
+    work, heads = repo
+    sha, notes = gp.build_branch([_p(1, "kiro/a", heads), _p(3, "kiro/c", heads)], "base", "gate/t", False)
+    assert sha is None
+    assert any("PR #3" in n and "no gate branch" in n for n in notes)
+    assert subprocess.run(["git", "rev-parse", "--verify", "-q", "gate/t"], cwd=work).returncode != 0
+    assert _run(work, "rev-parse", "--abbrev-ref", "HEAD") == "base"
+    assert _run(work, "status", "--porcelain") == ""
