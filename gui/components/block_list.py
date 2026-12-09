@@ -1,7 +1,7 @@
 """Block list widget for multi-operation program management.
 
 Displays an ordered list of machining operation blocks (profile, threading,
-grooving, parting) with controls for add, delete, duplicate, and reorder.
+grooving, parting, drilling) with controls for add, delete, duplicate, and reorder.
 
 Each block shows its type, tool number, and has a visibility toggle for
 the graph display.
@@ -35,14 +35,16 @@ BLOCK_TYPE_INFO = {
     "grooving_od": {"label": "Grooving OD", "color": "#E5A84B"},
     "grooving_id": {"label": "Grooving ID", "color": "#C98A30"},
     "parting": {"label": "Parting", "color": "#E56E72"},
+    "drilling": {"label": "Drilling", "color": "#6FA8C7"},
 }
 
-# What block types are available in the Add menu
+# What block types are available in the Add menu.
 ADDABLE_BLOCK_TYPES = [
     "od_profile", "id_profile",
     "threading_od", "threading_id",
     "grooving_od", "grooving_id",
     "parting",
+    "drilling",
 ]
 
 
@@ -329,6 +331,7 @@ class BlockListWidget(QWidget):
             "grooving_od": 4,
             "grooving_id": 4,
             "parting": 5,
+            "drilling": 6,
         }
         return defaults.get(block_type, 1)
 

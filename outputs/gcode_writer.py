@@ -14,7 +14,7 @@ from models.results import PlanResult
 from models.moves import ToolMove, MoveType
 from models.profile import SegmentType, CornerBreakType
 from models.tool import ToolDef, ToolDirection
-from models.program import ThreadingParams, GroovingParams
+from models.program import ThreadingParams, GroovingParams, DrillingParams
 from models.results import ThreadPlan
 from models.constants import TOLERANCE, CONTOUR_FEED_IN_DIA
 
@@ -973,6 +973,89 @@ class GCodeWriter:
         return lines
 
     # ------------------------------------------------------------------
+    # Drilling block output
+    # ------------------------------------------------------------------
+
+    def write_drilling_block(
+        self, params: DrillingParams, moves: List[ToolMove], tool: ToolDef,
+        unit_mode: str = "inch",
+    ) -> List[str]:
+        """G-code for an on-center axial drilling operation (canned-cycle motion).
+
+        ``moves`` is the cycle from DrillingPlanner.plan(...) (the writer only
+        emits): the rapid along the centreline to Z start, the pecks, the
+        return to Z start. Before it, from wherever the tool is (park in a
+        program), one rapid to X0 at the current Z. Explicit G0 / G1 / G4 -
+        never a G8x canned cycle, which in G18 would drill along Y.
+
+        Feed is per revolution (G95): the live HAL wires the spindle encoder to
+        LinuxCNC (industry-cam.hal: encoder.04.velocity => spindle.0.speed-in).
+        S is the drill RPM: the spindle is manual, S only sets the at-speed
+        window (near-spindle) that holds the first feed move.
+        """
+        if unit_mode not in ("inch", "metric"):
+            raise ValueError(
+                f"Invalid unit_mode '{unit_mode}'. Must be 'inch' or 'metric'."
+            )
+        # Match write(): the move helpers below format with self._conv / self._fmt.
+        self._metric = unit_mode == "metric"
+        self._conv = 25.4 if self._metric else 1.0
+        self._fmt = "z.3f" if self._metric else "z.4f"
+        conv, fmt = self._conv, self._fmt
+        unit = "mm" if self._metric else "in"
+
+        style = {"none": "no peck (G81)", "full_retract": "full retract (G83)",
+                 "chip_break": "chip break (G73)"}[params.peck_style]
+        lines: List[str] = []
+        lines.append(f"; === DRILLING (T{tool.tool_number}, on center X0) ===")
+        lines.append(f"; Z start (R plane) {params.z_start * conv:{fmt}}, "
+                     f"Z end (tip) {params.z_end * conv:{fmt}}")
+        peck = f"; Peck: {style}"
+        if params.peck_style != "none":
+            peck += f", peck {params.peck_amount * conv:{fmt}}"
+        if params.peck_style == "chip_break":
+            peck += f", retract {params.retract_amount * conv:{fmt}}"
+        lines.append(peck + (f", dwell {params.dwell:g} s" if params.dwell > 0 else ""))
+        lines.append(f"; Feed {params.feed * conv:{fmt}} {unit}/rev (G95: the spindle encoder "
+                     f"feeds spindle.0.speed-in); S{params.spindle_rpm:.0f} sets the at-speed "
+                     f"window only (manual spindle)")
+        lines.append(self._optional_stop("before drilling"))
+        lines.append("")
+
+        lines.append(self._line("G7 G95", "Diameter mode, feed per revolution"))
+        self._feed = None        # G95 zeroes LinuxCNC's feed rate: the first G1 restates F
+        lines.append(self._line(f"S{params.spindle_rpm:.0f} M3",
+                                f"Drill speed {params.spindle_rpm:.0f} RPM"))
+        if abs(self._x) > 1e-9:
+            lines.append(self._rapid(0.0, self._z, "Rapid X to the centreline"))
+
+        n_feed = 0
+        for i, m in enumerate(moves):
+            at_start = abs(m.z - params.z_start) < 1e-9
+            if m.move_type == MoveType.DWELL:
+                comment = f"Dwell {m.feed:g} s at the bottom"
+            elif m.move_type == MoveType.FEED:
+                n_feed += 1
+                comment = ("Feed to Z end" if params.peck_style == "none"
+                           else f"Peck {n_feed}: feed to Z{m.z * conv:{fmt}}")
+            elif i == 0:
+                comment = "Rapid along the centreline to Z start (R plane)"
+            elif i == len(moves) - 1:
+                comment = "Return to Z start"
+            elif at_start:
+                comment = "Retract to Z start"
+            elif params.peck_style == "full_retract":
+                comment = "Rapid back to just above the last depth"
+            else:
+                comment = "Chip break: back off"
+            line = self._emit_move(m, comment)
+            if line:
+                lines.append(line)
+
+        lines.append("")
+        return lines
+
+    # ------------------------------------------------------------------
     # Tool change sequence (reusable between blocks)
     # ------------------------------------------------------------------
 
@@ -1093,9 +1176,11 @@ class GCodeWriter:
     def depart_via_clear_line(self, clear_x: float, park_x: float, park_z: float,
                               comment: str = "Return to park") -> List[str]:
         """Mirror of approach_via_clear_line: X to the clear line at the
-        current Z, along it to park Z, then X to park."""
-        return [
-            self._rapid(clear_x, self._z, f"{comment} (1/3): X to the clear line"),
-            self._rapid(clear_x, park_z, f"{comment} (2/3): along the clear line to park Z"),
-            self._rapid(park_x, park_z, f"{comment} (3/3): X to park"),
-        ]
+        current Z (skipped when already on it - no zero-length G0), along it
+        to park Z, then X to park."""
+        lines = []
+        if abs(self._x - clear_x) > 1e-9:
+            lines.append(self._rapid(clear_x, self._z, f"{comment} (1/3): X to the clear line"))
+        lines.append(self._rapid(clear_x, park_z, f"{comment} (2/3): along the clear line to park Z"))
+        lines.append(self._rapid(park_x, park_z, f"{comment} (3/3): X to park"))
+        return lines
