@@ -30,8 +30,12 @@ When there are no blockers left, end the comment with the line the protocol
 reads:
 
 ```
-Reviewed: <kiro|codex|claude> @ <head commit>
+Reviewed: <kiro|kiro-review|codex|claude> @ <head commit>
 ```
+
+`kiro-review` is an independent Kiro reviewer (protocol r2.1): fresh context,
+a different model family from the builder. It may sign a Kiro-authored PR;
+the Kiro builder itself may not.
 
 Then label the PR `needs-gate` (motion-affecting or machine-control) or
 `ready-to-merge` (software-only). A new push to the PR makes the review stale;
