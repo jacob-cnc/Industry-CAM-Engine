@@ -1,11 +1,14 @@
 # Claude status
 
-## 2026-12-09 IN PROGRESS (lathe PC session): debug campaign Phase 6 - hygiene
+## 2026-12-09 REVIEW-READY (lathe PC session): debug campaign Phase 6 - hygiene; claims released
 - Branch claude/debug-campaign (owner: not main). Plan items E3-E7.
 - Claimed paths: tools/ (tool.tbl backup rotation), scripts/_*.py (retire), hal/constants.py,
   CLAUDE.md, docs/ (stale docs), industry-cam.ini (SUBROUTINE_PATH only), gui/commissioning/ini_io.py,
   outputs/gcode_writer.py (header only), .gitignore, related tests.
 - Codex: shout if you hold work in these (none expected).
+- Result: b7a7a1c (also new hal/ini_values.py, outputs/engine_version.py, archive/scripts-2026-05,
+  gui/help_tab.py, gui/commissioning/tuning_graph.py, gui/components/position_graph.py).
+  Suite 1653/0; arch 15. Campaign code complete; owner deploys (Z1). Claims released.
 
 ## 2026-12-09 REVIEW-READY (lathe PC session): debug campaign Phase 5 - file and state integrity; claims released
 - Branch claude/debug-campaign (owner: not main). Plan items C1-C7.
