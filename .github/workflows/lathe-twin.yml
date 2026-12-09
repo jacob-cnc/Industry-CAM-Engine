@@ -13,7 +13,9 @@ name: lathe-twin
 on:
   pull_request:
   push:
-    branches: [main, claude/debug-campaign]
+    # kiro/** builds stack on kiro/lathe-twin and are integrated by the Gate and
+    # the owner at the lathe; gate/** are the combined branches the Gate deploys.
+    branches: [main, claude/debug-campaign, "kiro/**", "gate/**"]
   workflow_dispatch:
 
 permissions:
