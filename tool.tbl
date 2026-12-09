@@ -1,5 +1,7 @@
-T1 P1 X+0.000500 Z+0.000000 D0.031400 I95.0 J175.0 Q3 ;ice=2|xwear=0.000500000|zwear=0.000000000|type=boring_bar|insert=CCMT|blade=0.000|desc=
-T2 P2 X+0.000000 Z+0.000000 D0.032000 I60.0 J120.0 Q2 ;ice=2|xwear=0.000000000|zwear=0.000000000|type=threading_external|insert=60%C2%B0 UN%2FMetric|blade=0.000|desc=
-T3 P3 X+0.000000 Z+0.000000 D0.032000 I0.0 J0.0 Q1 ;ice=2|xwear=0.000000000|zwear=0.000000000|type=custom|insert=Custom|blade=0.000|desc=
-T4 P4 X+0.000000 Z+0.000000 D0.032000 I95.0 J175.0 Q2 ;ice=2|xwear=0.000000000|zwear=0.000000000|type=turning_rh|insert=CNMG|blade=0.000|desc=
+T1 P1 X-0.000950 Z+0.000000 D0.031400 I95.0 J175.0 Q3 ;ice=2|xwear=-0.000950000|zwear=0.000000000|type=boring_bar|insert=CCMT|blade=0.000|iso=CCGT09T304|desc=
+T2 P2 X+0.000000 Z+0.000000 D0.032000 I60.0 J120.0 Q6 ;ice=2|xwear=0.000000000|zwear=0.000000000|type=threading_external|insert=60%C2%B0 UN%2FMetric|blade=0.000|ic=0.3750|desc=
+T3 P3 X+0.002000 Z+0.000000 D0.000000 I95.0 J175.0 Q3 ;ice=2|xwear=0.002000000|zwear=0.000000000|type=boring_bar|insert=CCMT|blade=0.000|desc=Solid Carbid Boring Bar .1875%22 Minimum Bore
+T4 P4 X+0.000000 Z+0.000000 D0.064000 I93.0 J128.0 Q2 ;ice=2|xwear=0.000000000|zwear=0.000000000|type=turning_rh|insert=VNMG|blade=0.000|desc=
 T99 P99 X+0.000000 Z+0.000000 D0.000000 I0.0 J0.0 Q9 ;ice=2|xwear=0.000000000|zwear=0.000000000|type=custom|insert=QCTP Master Tool|blade=0.000|desc=QCTP Master Tool
+T5 P5 X+0.000000 Z+0.000000 D0.016000 I0.0 J0.0 Q2 ;ice=2|xwear=0.000000000|zwear=0.000000000|type=grooving_parting|insert=Grooving|blade=0.058|desc=
+T6 P6 X+0.000000 Z+0.000000 D0.000000 I90.0 J180.0 Q3 ;ice=2|xwear=0.000000000|zwear=0.000000000|type=custom|insert=Drill|blade=0.000|desc=

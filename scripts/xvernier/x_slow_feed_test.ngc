@@ -1,0 +1,36 @@
+%
+( X SLOW-FEED PULSE-LOSS TEST  -  AIR ONLY, MOVES X ONLY, SPINDLE OFF          )
+( 2026-11-11: does a slow commanded + move lose steps - drive at low pulse rate? )
+( Start a 75 s capture.sh first, then run this. About 55 s.                     )
+( All moves are INCREMENTAL and OUTWARD +X, .020 dia = .010 radius each.       )
+( Needs .20 dia of clear travel above the start position.                        )
+N10 G20 G7 G18 G94 G40 G49 G80
+N20 M5
+N30 G91                         ( incremental mode )
+( preload: take up backlash in + so every test move starts on the same flank )
+N40 G01 X0.0200 Z0.0000 F10.0   ( Z0 in G91 = Z does not move; lets the GUI preview parse X-only moves )
+N50 G04 P3.0
+( three moves at F0.1  -  about 90 steps/s, 6 s each )
+N100 G01 X0.0200 F0.1
+N110 G04 P3.0
+N120 G01 X0.0200 F0.1
+N130 G04 P3.0
+N140 G01 X0.0200 F0.1
+N150 G04 P3.0
+( three moves at F1  -  about 900 steps/s )
+N200 G01 X0.0200 F1.0
+N210 G04 P3.0
+N220 G01 X0.0200 F1.0
+N230 G04 P3.0
+N240 G01 X0.0200 F1.0
+N250 G04 P3.0
+( three moves at F10  -  about 9000 steps/s )
+N300 G01 X0.0200 F10.0
+N310 G04 P3.0
+N320 G01 X0.0200 F10.0
+N330 G04 P3.0
+N340 G01 X0.0200 F10.0
+N350 G04 P3.0
+N900 G90                        ( back to absolute mode )
+N910 M2
+%

@@ -1,0 +1,33 @@
+%
+( OD RETRACT DRAG TEST - CUTS METAL. 3 passes, .020 dia DOC, .250 long. )
+( 2026-11-11: copies the CAM roughing retract exactly - diagonal G00 back to the )
+( previous pass level, one DOC = .020 dia above the cut, and to the start Z. )
+( Look for: rapid drag marks on the last pass surface, indicator on the cross-slide. )
+( START POSITION: tool tip ON the stock OD - light touch - and Z .050 in front of the face. )
+( Incremental. Ends back at the start position. Uses the tool already loaded. )
+( Feed per rev: the spindle must be turning. Edit S and F to suit the material. )
+G20 G7 G18 G40 G80
+G95
+S300 M3
+G91
+G01 X0.0000 Z0.0000 F0.0030
+( pass 1 )
+G01 X-0.0200 Z0.0000 F0.0030
+G01 X0.0000 Z-0.3000
+G00 X0.0200 Z0.3000
+( pass 2 )
+G00 X-0.0200 Z0.0000
+G01 X-0.0200 Z0.0000 F0.0030
+G01 X0.0000 Z-0.3000
+G00 X0.0200 Z0.3000
+( pass 3 )
+G00 X-0.0200 Z0.0000
+G01 X-0.0200 Z0.0000 F0.0030
+G01 X0.0000 Z-0.3000
+G00 X0.0200 Z0.3000
+( back to the start X - OD surface )
+G00 X0.0400 Z0.0000
+M5
+G90 G94
+M2
+%

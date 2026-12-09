@@ -1,0 +1,63 @@
+%
+( X-Z CORNER ROUNDING TEST - AIR ONLY, SPINDLE OFF, MOVES X AND Z )
+( 2026-11-11: how much does LinuxCNC round a shoulder corner at X accel 3? )
+( Each corner: feed Z -.100 toward the chuck, then X +.100 dia - an OD shoulder. )
+( Tested with G64 no tolerance, G64 P.0005 Q.0005 and G61 exact stop, at F4 and F10. )
+( NEEDS .100 of clear Z travel toward the chuck and .100 dia clear in +X. )
+( Start the 60 s capture first, then run this. About 35 s. )
+G20 G7 G18 G94 G40
+M5
+G91
+G01 X0.0000 Z0.0000 F4.0
+G64
+G01 Z-0.1000 F4.0
+G01 X0.1000 F4.0
+G04 P1.0
+G00 X-0.1000
+G04 P0.5
+G00 Z0.1000
+G04 P1.0
+G64
+G01 Z-0.1000 F10.0
+G01 X0.1000 F10.0
+G04 P1.0
+G00 X-0.1000
+G04 P0.5
+G00 Z0.1000
+G04 P1.0
+G64 P0.0005 Q0.0005
+G01 Z-0.1000 F4.0
+G01 X0.1000 F4.0
+G04 P1.0
+G00 X-0.1000
+G04 P0.5
+G00 Z0.1000
+G04 P1.0
+G64 P0.0005 Q0.0005
+G01 Z-0.1000 F10.0
+G01 X0.1000 F10.0
+G04 P1.0
+G00 X-0.1000
+G04 P0.5
+G00 Z0.1000
+G04 P1.0
+G61
+G01 Z-0.1000 F4.0
+G01 X0.1000 F4.0
+G04 P1.0
+G00 X-0.1000
+G04 P0.5
+G00 Z0.1000
+G04 P1.0
+G61
+G01 Z-0.1000 F10.0
+G01 X0.1000 F10.0
+G04 P1.0
+G00 X-0.1000
+G04 P0.5
+G00 Z0.1000
+G04 P1.0
+G64
+G90
+M2
+%

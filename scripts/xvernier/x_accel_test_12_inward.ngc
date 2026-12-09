@@ -1,0 +1,38 @@
+%
+( X ACCELERATION TEST, 12 MOVES INWARD - AIR ONLY, MOVES X ONLY, SPINDLE OFF )
+( 2026-11-11: inward -X moves at X accel 2 - ratio mismatch or real lost motion? )
+( Start the 90 s capture first, then run this. About 45 s. )
+( All moves are INCREMENTAL and INWARD -X, .020 dia each. )
+( The first move takes up backlash and is not counted. .26 dia total. )
+G20 G7 G18 G94 G40
+M5
+G91
+G01 X-0.0200 Z0.0000 F10.0
+G04 P3.0
+G01 X-0.0200 F10.0
+G04 P3.0
+G01 X-0.0200 F10.0
+G04 P3.0
+G01 X-0.0200 F10.0
+G04 P3.0
+G01 X-0.0200 F10.0
+G04 P3.0
+G01 X-0.0200 F10.0
+G04 P3.0
+G01 X-0.0200 F10.0
+G04 P3.0
+G01 X-0.0200 F10.0
+G04 P3.0
+G01 X-0.0200 F10.0
+G04 P3.0
+G01 X-0.0200 F10.0
+G04 P3.0
+G01 X-0.0200 F10.0
+G04 P3.0
+G01 X-0.0200 F10.0
+G04 P3.0
+G01 X-0.0200 F10.0
+G04 P3.0
+G90
+M2
+%
