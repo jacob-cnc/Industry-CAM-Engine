@@ -2,7 +2,7 @@
 
 Off unless the environment variable INDUSTRY_CAM_DEBUG_UI=1 is set. It draws
 on a transparent layer above the main window and never changes the real UI.
-Only F9-F12 and Ctrl+Shift+mouse are used, so arrow-key jogging is untouched.
+Only F9-F12 and Ctrl+Shift+mouse are used.
 
 Keys (from any tab):
     F12              ID tags: off -> depth 1 -> 2 -> 3 -> 4 -> all -> off

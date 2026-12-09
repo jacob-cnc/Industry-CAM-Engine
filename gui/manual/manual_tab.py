@@ -30,7 +30,7 @@ from gui.unit_state import unit_state
 from hal import get_backend, HALBackend
 from hal.interface import TaskState, HomingState, TaskMode, InterpState
 from hal.compound_router import CompoundJogEngine
-from hal.constants import JOG_MODES, DEFAULT_JOG_MODE_INDEX, DEFAULT_JOG_VELOCITY
+from hal.constants import DEFAULT_JOG_MODE_INDEX, COMPOUND_JOG_MODE_INDEX
 from hal.compound_logic import (
     CompoundLinearLogic, CompoundArcLogic,
     Quadrant, ArcStartType, resolve_user_arc, arc_endpoint_angles,
@@ -63,7 +63,6 @@ class ManualTab(QWidget):
         super().__init__(parent)
         self._backend: HALBackend = get_backend()
         self._jog_increment_idx = DEFAULT_JOG_MODE_INDEX
-        self._jog_velocity = DEFAULT_JOG_VELOCITY
 
         # Compound slide state
         self._compound_active = False
@@ -93,10 +92,6 @@ class ManualTab(QWidget):
         # reads something else. This matters now that the default is a velocity
         # mode: the displayed mode must be the mode the handwheels actually use.
         self._on_jog_inc_changed(DEFAULT_JOG_MODE_INDEX)
-
-        # Track which arrow keys are currently held (for velocity jog)
-        self._keys_held: set = set()
-        self.setFocusPolicy(Qt.StrongFocus)
 
         logger.info("ManualTab initialized")
 
@@ -251,9 +246,9 @@ class ManualTab(QWidget):
 
     def _connect_signals(self):
         """Wire section widgets to handlers."""
-        # No on-screen jog buttons (removed 2026-11-22). GUI velocity jog is
-        # the arrow keys — see keyPressEvent / keyReleaseEvent below.
-        self._jog["jog_vel_spin"].valueChanged.connect(self._on_jog_vel_changed)
+        # No GUI jogging at all: the on-screen jog buttons were removed
+        # 2026-11-22 and arrow-key jogging 2026-12-08 (owner: the hardware
+        # MPG handwheels are the jog interface).
         self._jog["jog_inc_combo"].currentIndexChanged.connect(self._on_jog_inc_changed)
         self._jog["btn_clear_trail"].clicked.connect(self._graph.clear_trail)
 
@@ -394,29 +389,8 @@ class ManualTab(QWidget):
     # Handlers
     # ==================================================================
 
-    def _jog_start(self, axis: int, direction: float):
-        """Start velocity jog — mirrors hardware pushbuttons."""
-        self._backend.jog_continuous(axis, direction, self._jog_velocity)
-
-    def _jog_end(self, axis: int):
-        """Stop velocity jog on button release."""
-        self._backend.jog_stop(axis)
-
-    def _on_jog_vel_changed(self, value: float):
-        """Update pushbutton jog velocity (mirrors analog pot / 6-pos knob).
-
-        The spinbox displays in the current unit system (in/s or mm/s).
-        Convert to inches/sec for the backend.
-        """
-        self._jog_velocity = unit_state.from_display(value)
-
     def _on_jog_inc_changed(self, index: int):
         """Update MPG mode selection — updates both GUI state and HAL mux8."""
-        if self._compound_active and JOG_MODES[index][1]:
-            # Velocity mode drops excess counts per joint, which would bend
-            # the compound path. Leave compound mode before switching.
-            self._compound_deactivate()
-            logger.info("Compound slide deactivated: velocity MPG mode selected")
         self._jog_increment_idx = index
         if hasattr(self._backend, 'set_mpg_scale_index'):
             self._backend.set_mpg_scale_index(index)
@@ -507,11 +481,8 @@ class ManualTab(QWidget):
         Called when the global unit toggle switches between inch and metric.
         Updates:
           - Touch-off value spinbox suffix and range
-          - Jog velocity spinbox suffix and range
           - DRO is updated automatically on next poll cycle
         """
-        from hal.constants import MAX_JOG_VELOCITY
-
         # Touch-off value spinbox — update suffix and range
         touchoff_spin = self._touchoff["value"]
         if unit_state.is_metric:
@@ -524,25 +495,6 @@ class ManualTab(QWidget):
             touchoff_spin.setDecimals(4)
             touchoff_spin.setRange(-10.0, 25.0)
             touchoff_spin.setSingleStep(0.001)
-
-        # Jog velocity spinbox — update suffix and range
-        jog_spin = self._jog["jog_vel_spin"]
-        # Block signals to avoid triggering _on_jog_vel_changed during update
-        jog_spin.blockSignals(True)
-        current_vel_inches = self._jog_velocity  # always stored in inches/sec
-        if unit_state.is_metric:
-            jog_spin.setSuffix(" mm/s")
-            jog_spin.setDecimals(1)
-            jog_spin.setRange(0.01 * 25.4, MAX_JOG_VELOCITY * 25.4)
-            jog_spin.setSingleStep(2.5)
-            jog_spin.setValue(current_vel_inches * 25.4)
-        else:
-            jog_spin.setSuffix(" in/s")
-            jog_spin.setDecimals(2)
-            jog_spin.setRange(0.01, MAX_JOG_VELOCITY)
-            jog_spin.setSingleStep(0.1)
-            jog_spin.setValue(current_vel_inches)
-        jog_spin.blockSignals(False)
 
     # ==================================================================
     # Compound Slide
@@ -587,9 +539,10 @@ class ManualTab(QWidget):
         reason = self._compound_interlock_reason(s)
         if reason is None and not getattr(self._backend, "compound_routing_available", False):
             reason = "NO HAL ROUTE"
-        if reason is None and JOG_MODES[self._jog_increment_idx][1]:
-            # Force a position increment; velocity mode would distort the path.
-            self._jog["jog_inc_combo"].setCurrentIndex(DEFAULT_JOG_MODE_INDEX)
+        if reason is None:
+            # The compound slide always runs in COMPOUND_JOG_MODE_INDEX (see
+            # hal/constants.py for the choice and how to change it).
+            self._jog["jog_inc_combo"].setCurrentIndex(COMPOUND_JOG_MODE_INDEX)
         if reason is not None:
             self._compound_refuse(reason)
             return
@@ -873,58 +826,3 @@ class ManualTab(QWidget):
             for item in self._compound_overlay_items:
                 self._graph.removeItem(item)
             self._compound_overlay_items = []
-
-    # ==================================================================
-    # Keyboard Jog (Arrow Keys)
-    # ==================================================================
-
-    def keyPressEvent(self, event):
-        """Handle arrow key press — start velocity jog.
-
-        Arrow key mapping (operator POV, graph has invertY):
-            Up    = X- (decrease diameter, tool moves away from operator)
-            Down  = X+ (increase diameter, tool moves toward operator)
-            Left  = Z- (toward headstock)
-            Right = Z+ (away from headstock)
-
-        Only fires on initial press (not auto-repeat).
-        """
-        key = event.key()
-        if event.isAutoRepeat():
-            return
-
-        if key == Qt.Key_Up and Qt.Key_Up not in self._keys_held:
-            self._keys_held.add(Qt.Key_Up)
-            self._jog_start(0, -1.0)  # X-
-        elif key == Qt.Key_Down and Qt.Key_Down not in self._keys_held:
-            self._keys_held.add(Qt.Key_Down)
-            self._jog_start(0, +1.0)  # X+
-        elif key == Qt.Key_Left and Qt.Key_Left not in self._keys_held:
-            self._keys_held.add(Qt.Key_Left)
-            self._jog_start(1, -1.0)  # Z-
-        elif key == Qt.Key_Right and Qt.Key_Right not in self._keys_held:
-            self._keys_held.add(Qt.Key_Right)
-            self._jog_start(1, +1.0)  # Z+
-        else:
-            super().keyPressEvent(event)
-
-    def keyReleaseEvent(self, event):
-        """Handle arrow key release — stop velocity jog."""
-        key = event.key()
-        if event.isAutoRepeat():
-            return
-
-        if key == Qt.Key_Up:
-            self._keys_held.discard(Qt.Key_Up)
-            self._jog_end(0)
-        elif key == Qt.Key_Down:
-            self._keys_held.discard(Qt.Key_Down)
-            self._jog_end(0)
-        elif key == Qt.Key_Left:
-            self._keys_held.discard(Qt.Key_Left)
-            self._jog_end(1)
-        elif key == Qt.Key_Right:
-            self._keys_held.discard(Qt.Key_Right)
-            self._jog_end(1)
-        else:
-            super().keyReleaseEvent(event)

@@ -13,14 +13,13 @@ from PyQt5.QtCore import Qt
 from PyQt5.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QFormLayout,
     QLabel, QPushButton, QComboBox, QLineEdit,
-    QFrame, QDoubleSpinBox,
+    QDoubleSpinBox,
 )
 
 from gui.colors import COLORS, FONTS
 from gui.components.collapsible_section import CollapsibleSection
 from hal.constants import (
     JOG_MODES, DEFAULT_JOG_MODE_INDEX,
-    DEFAULT_JOG_VELOCITY, MAX_JOG_VELOCITY,
 )
 
 # Jog section "Clear Trail" button (px): height, and the extra space above
@@ -41,48 +40,15 @@ def build_jog_section() -> tuple:
       Pushbuttons (TB3 P6-P9): Velocity jog, speed from analog pot.
       MPG handwheels (7i85S TB2/TB3): Increment jog, step from rotary switch.
 
-    There are no on-screen jog buttons: GUI velocity jog is the arrow keys
-    (see ManualTab.keyPressEvent). The increment and speed displays reflect
-    hardware knob positions and allow software override when needed.
+    There is no GUI jogging: the on-screen jog buttons were removed
+    2026-11-22 and arrow-key jogging 2026-12-08 (owner: the hardware MPG
+    handwheels are the jog interface). This section only selects the MPG
+    mode and clears the position-graph trail.
 
     Returns:
         (section, widgets) where widgets is a dict of named widget references.
     """
     section = CollapsibleSection("Jog Controls", expanded=False)
-
-    # --- Pushbutton speed (mirrors analog pot / future 6-pos knob) ---
-    # The on-screen X±/Z± jog buttons were removed (owner request,
-    # 2026-11-22). Velocity jog from the GUI is the arrow keys
-    # (ManualTab.keyPressEvent); the hardware pushbuttons on TB3 P6-P9 and
-    # the MPG handwheels are unaffected. This Speed value still sets the
-    # velocity both of those use.
-    btn_header = QLabel("Pushbutton Jog")
-    btn_header.setStyleSheet(f"color: {COLORS['text_secondary']}; font-size: 8pt;")
-    section.add_widget(btn_header)
-
-    speed_row = QHBoxLayout()
-    speed_label = QLabel("Speed:")
-    speed_label.setFixedWidth(44)
-    speed_label.setStyleSheet(f"color: {COLORS['text_secondary']}; font-size: 9pt;")
-    jog_vel_spin = QDoubleSpinBox()
-    jog_vel_spin.setRange(0.01, MAX_JOG_VELOCITY)
-    jog_vel_spin.setValue(DEFAULT_JOG_VELOCITY)
-    jog_vel_spin.setSingleStep(0.1)
-    jog_vel_spin.setSuffix(" in/s")
-    jog_vel_spin.setDecimals(2)
-    jog_vel_spin.setToolTip(
-        "Pushbutton jog velocity.\n"
-        "Mirrors analog pot (analogin2). Will track 6-pos knob when wired."
-    )
-    speed_row.addWidget(speed_label)
-    speed_row.addWidget(jog_vel_spin, stretch=1)
-    section.add_layout(speed_row)
-
-    # --- MPG increment (mirrors rotary switch / future 6-pos knob) ---
-    sep = QFrame()
-    sep.setFrameShape(QFrame.HLine)
-    sep.setStyleSheet(f"color: {COLORS['border_normal']};")
-    section.add_widget(sep)
 
     mpg_header = QLabel("MPG Mode (per detent)")
     mpg_header.setStyleSheet(f"color: {COLORS['text_secondary']}; font-size: 8pt;")
@@ -107,7 +73,7 @@ def build_jog_section() -> tuple:
     section.add_layout(inc_row)
 
     # --- Clear trail ---
-    # 50 px, like the Speed/Mode rows above. The QSS height beats the
+    # 50 px, like the Mode row above. The QSS height beats the
     # app-wide QPushButton rule (min-height 44 + 8 px padding), which made
     # the old fixed 26 px button draw 60 px tall and spill out of the
     # section. The spacer above centres it vertically between the Mode combo
@@ -122,7 +88,6 @@ def build_jog_section() -> tuple:
     section.content_layout().addSpacing(CLEAR_TRAIL_SPACE_BELOW)
 
     widgets = {
-        "jog_vel_spin": jog_vel_spin,
         "jog_inc_combo": jog_inc_combo,
         "btn_clear_trail": btn_clear_trail,
     }
