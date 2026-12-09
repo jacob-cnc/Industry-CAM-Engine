@@ -9,8 +9,9 @@ inward along the face level to the first point; comp treats that leg as air
 and enters at the contour start the usual way (straight down the wall, or
 collinear with a sloped first cut).
 
-Invariant, for any X start inside / at / outside the first point: the cleanup
-tip path passes through the contour start and from there IS the contour the
+Invariant, for any X start inside / at / outside the first point: the contour
+pass ahead of the finish (the cleanup; with no allowance the finish pass itself,
+issue #31) passes through the contour start and from there IS the contour the
 faced case (X start inside the first point) cuts. Under LinuxCNC's rs274 (CI):
 the program runs to the end, no rapid runs into material, the cut-region check
 finds no gouge and nothing left to remove.
@@ -19,6 +20,7 @@ import shutil
 
 import pytest
 
+from models.moves import PassType
 from models.tool import ToolDef, ToolDirection, ToolOrientation, ToolType
 from models.validation import PipelineStatus
 from outputs.gcode_writer import GCodeWriter
@@ -45,12 +47,10 @@ X_STARTS = ("inside", "at", "outside")
 ALLOWANCES = (0.0, 0.002, 0.010)
 STRATEGIES = ("staircase", "offset_contour")
 
-# X start exactly AT an arc's start with no allowance: the cleanup has no leg,
-# its first move is the arc, and the transition planner approaches the arc's
-# END (transitions/transition_planner.py: "first move's X"), so the validator
-# sees the arc from the wrong start and refuses it as a gouge. Pre-existing on
-# 1412915 (fails closed), not part of issue #24.
-_ARC_AT_ZERO = "transition approaches an arc-first contour at its end (pre-existing)"
+# X start exactly AT an arc's start with no allowance used to be refused: the
+# cleanup's first move was the arc and the transition approached the arc's END.
+# Since issue #31 the finish planner cuts that contour and leads to the first
+# point, so it posts (no xfail any more).
 
 
 def _x_start(shape, where):
@@ -74,9 +74,7 @@ def _cases():
         for where in X_STARTS:
             for allow in ALLOWANCES:
                 for strategy in STRATEGIES:
-                    marks = ([pytest.mark.xfail(strict=True, reason=_ARC_AT_ZERO)]
-                             if (shape, where, allow) == ("arc", "at", 0.0) else [])
-                    yield pytest.param(shape, where, allow, strategy, marks=marks,
+                    yield pytest.param(shape, where, allow, strategy,
                                        id=f"{shape}-{where}-{allow}-{strategy}")
 
 
@@ -84,12 +82,23 @@ def _path(cleanup):
     return [(cleanup.x_level, cleanup.z_start)] + [(m.x, m.z) for m in cleanup.moves]
 
 
+def _contour_pass(plan, allow):
+    """The pass that cuts the contour ahead of (or, at allowance 0, as) the
+    finished surface: the cleanup, or with no allowance the finish pass."""
+    if allow == 0.0:
+        assert plan.cleanup_passes == []           # issue #31: no cleanup at allowance 0
+        (finish,) = plan.finish_passes
+        return finish
+    (cleanup,) = plan.cleanup_passes
+    return cleanup
+
+
 def _faced_contour(shape, allow, strategy):
     """(contour start, contour moves) of the faced case: X start inside the
-    first point, where the cleanup's leg runs outward along the face to it."""
+    first point, where the pass's lead runs outward along the face to it."""
     res = _generate(shape, "inside", allow, strategy)
     assert res.status in OK, [v.message for v in res.validations]
-    (cleanup,) = res.plan_result.cleanup_passes
+    cleanup = _contour_pass(res.plan_result, allow)
     lead = cleanup.moves[0]
     return (lead.x, lead.z), [(m.move_type, m.x, m.z) for m in cleanup.moves[1:]]
 
@@ -105,16 +114,22 @@ def test_cleanup_passes_through_the_contour_start(shape, where, allow, strategy)
 
     res = _generate(shape, where, allow, strategy)
     assert res.status in OK, [v.message for v in res.validations]
-    (cleanup,) = res.plan_result.cleanup_passes
+    cleanup = _contour_pass(res.plan_result, allow)
+    if allow == 0.0:
+        # the finish planner's pass, with the roughing tool's feed (issue #31)
+        assert cleanup.pass_type == PassType.FINISH
+        assert {m.feed for m in cleanup.moves} == {0.006}
+        assert res.plan_result.finish_tool is None
     path = _path(cleanup)
     hits = [i for i, (x, z) in enumerate(path)
             if abs(x - start[0]) < 1e-9 and abs(z - start[1]) < 1e-9]
     assert hits, f"cleanup never reaches the contour start {start}: {path}"
-    after = cleanup.moves[hits[0]:]          # path[i] is the end of moves[i-1]
+    # the LAST time the path is at the start (a zero-length lead repeats it)
+    after = cleanup.moves[hits[-1]:]         # path[i] is the end of moves[i-1]
     assert [(m.move_type, m.x, m.z) for m in after] == [
         (t, pytest.approx(x, abs=1e-9), pytest.approx(z, abs=1e-9)) for t, x, z in contour]
     # every leg before the contour start runs along the face level
-    assert all(abs(z - start[1]) < 1e-9 for _, z in path[:hits[0] + 1])
+    assert all(abs(z - start[1]) < 1e-9 for _, z in path[:hits[-1] + 1])
 
 
 @pytest.mark.parametrize("strategy", STRATEGIES)
@@ -123,7 +138,7 @@ def test_faced_programs_are_untouched_by_the_inward_leg(shape, strategy):
     """X start inside the first point: the cleanup leads OUTWARD to the contour
     start (the branch issue #24 leaves alone), never inward."""
     res = _generate(shape, "inside", 0.002, strategy)
-    (cleanup,) = res.plan_result.cleanup_passes
+    cleanup = _contour_pass(res.plan_result, 0.002)
     path = _path(cleanup)
     assert path[1][0] > path[0][0]
 

@@ -6,8 +6,9 @@ not want to rough and then finish - the owner's case was a bore opening .193 to
 .194, .001" on the diameter, one cut - so both ends of the allowance range have
 to produce exactly ONE surface-making pass:
 
-  allowance 0                 roughing's contour pass makes the surface, at the
-                              roughing feed. No finish pass.
+  allowance 0                 the finish pass makes the surface with the
+                              roughing tool at the roughing feed (issue #31).
+                              No cleanup pass.
   allowance >= whole removal  the finish pass makes it alone, at the finish
                               feed. No roughing, no cleanup.
 
@@ -93,8 +94,10 @@ def test_zero_allowance_cuts_the_profile_exactly_once(mode, x_profile, x_start, 
         f"{len(on_profile)} passes cut Ø{x_profile}: "
         + str([(p.pass_type.value, p.x_level) for p in on_profile]))
 
-    # A zero allowance leaves a finish pass nothing to remove, so there is none.
-    assert plan.finish_passes == []
+    # The finish planner owns the finished surface (issue #31): no cleanup.
+    assert plan.cleanup_passes == []
+    assert len(plan.finish_passes) == 1
+    assert on_profile[0].pass_type == PassType.FINISH
     # The program must still cut something.
     assert plan.tool_moves
 
@@ -103,14 +106,13 @@ def test_zero_allowance_cuts_the_profile_exactly_once(mode, x_profile, x_start, 
 def test_zero_allowance_still_reaches_final_size(strategy):
     """Dropping the finish pass must not leave the bore undersize.
 
-    The contour pass is what lands on the part line - roughing stops a DOC
-    short of it on an ID and plans no passes at all under offset-contour - so
-    suppressing the cleanup here would have left this bore .020 small.
+    The finish pass is what lands on the part line - roughing stops a DOC
+    short of it on an ID and plans no passes at all under offset-contour.
     """
     result, _ = _plan(mode="id", x_profile=0.600, x_start=0.500, allow=0.0,
                       strategy=strategy)
     plan = result.plan_result
-    deepest = max(m.x for p in (list(plan.roughing_passes) + list(plan.cleanup_passes))
+    deepest = max(m.x for p in (list(plan.roughing_passes) + list(plan.finish_passes))
                   for m in p.moves)
     assert deepest == pytest.approx(0.600, abs=1e-6)
 
@@ -119,9 +121,34 @@ def test_zero_allowance_warns_which_feed_cuts_the_surface():
     """The operator has to know the surface comes off at the ROUGHING feed."""
     result, _ = _plan(mode="id", x_profile=0.600, x_start=0.500, allow=0.0)
     notes = [v for v in result.validations
-             if v.severity == Severity.WARNING and "One-pass" in v.message]
+             if v.severity == Severity.WARNING and "Finish allowance 0" in v.message]
     assert len(notes) == 1
-    assert "roughing feed" in notes[0].message
+    assert "roughing tool at the roughing feed" in notes[0].message
+    # the finish panel's settings are named as unused (issue #31)
+    assert "passes, spring pass, feed and speed are not used" in notes[0].message
+
+
+def test_zero_allowance_ignores_the_finish_panel():
+    """Allowance 0: the finish panel's tool, feed and spring pass are not used
+    (issue #31): one finish-type pass, roughing tool, roughing feed, no change."""
+    from models.params import FinishingParams
+    profile, stock, roughing, finishing = build_from_fields(
+        segments=[{"type": "line", "x": 0.600, "z": 0.0}, {"type": "line", "x": 0.600, "z": -0.4}],
+        stock_dia=1.5, x_start=0.5, z_start=0.05, z_end=-0.4, mode="id", pilot_hole_dia=0.5,
+        doc_dia=0.02, feed=0.006, strategy="staircase", fin_allowance=0.0, peck_enabled=False,
+        peck_length=None, spindle_rpm=800, finish_passes=1, finish_doc_dia=0.002,
+        finish_feed=0.003, finish_spring_pass=True, tool_def=ID_ROUGH)
+    assert finishing.spring_pass
+    result = execute(profile, stock, ID_ROUGH, roughing, finishing, finish_tool=ID_FINISH)
+    assert result.status in OK, [v.message for v in result.validations]
+    plan = result.plan_result
+    (fin,) = plan.finish_passes
+    assert not fin.is_spring_pass
+    assert {m.feed for m in fin.moves} == {0.006}
+    assert plan.finish_tool is None
+    code = GCodeWriter().write(plan)
+    assert _loaded_tools(code) == [ID_ROUGH.tool_number]
+    assert "S800" in code and "F0.0030" not in code
 
 
 def test_zero_allowance_od_is_not_blocked_by_a_gouge():
@@ -167,11 +194,11 @@ def test_finish_only_warns_that_nothing_is_roughed():
 # the owner's actual job: a .194 bore opened .001 on the diameter
 # --------------------------------------------------------------------------
 
-@pytest.mark.parametrize("allow,expect", [
-    (0.0, "cleanup"),      # one roughing-feed pass
-    (0.001, "finish"),     # one finish-feed pass
+@pytest.mark.parametrize("allow", [
+    0.0,       # one finish-type pass, roughing tool and feed (issue #31)
+    0.001,     # one finish pass, finish feed
 ])
-def test_owner_194_bore_one_pass(allow, expect):
+def test_owner_194_bore_one_pass(allow):
     """.193 pilot -> .194 bore, .001 on the diameter, one cut.
 
     At a .008 nose this also used to abort in cutter-comp planning: the pass
@@ -184,20 +211,19 @@ def test_owner_194_bore_one_pass(allow, expect):
     assert result.status in OK, [v.message for v in result.validations]
     plan = result.plan_result
 
-    passes = {"cleanup": plan.cleanup_passes, "finish": plan.finish_passes}
-    assert len(passes[expect]) == 1
-    other = "finish" if expect == "cleanup" else "cleanup"
-    assert passes[other] == []
+    assert len(plan.finish_passes) == 1
+    assert plan.cleanup_passes == []
     assert plan.roughing_passes == []
 
-    cut = passes[expect][0]
+    cut = plan.finish_passes[0]
     assert [m.x for m in cut.moves] == pytest.approx([0.194] * len(cut.moves))
     assert min(m.z for m in cut.moves) == pytest.approx(-0.400)
 
     # It has to post, and cut the bore once.
     code = GCodeWriter().write(plan)
     assert "X0.1940" in code
-    assert code.count("; === FINISH PASS") == (1 if expect == "finish" else 0)
+    assert code.count("; === FINISH PASS") == 1
+    assert "; === CLEANUP PASS" not in code
 
 
 def test_owner_194_bore_feed_matches_the_surviving_pass():
@@ -304,10 +330,11 @@ def _loaded_tools(code):
     return [int(t) for t in re.findall(r"^N\d+\s+T(\d+)\s+M0?6\b", code, flags=re.M)]
 
 
+@pytest.mark.parametrize("strategy", ["staircase", "offset_contour"])
 @pytest.mark.parametrize("mode,x_profile,x_start", ONE_PASS_CASES)
 @pytest.mark.parametrize("form", FORMS)
-def test_one_pass_invariants(mode, x_profile, x_start, form):
-    result, rough, finish = _one_pass(mode, x_profile, x_start, form)
+def test_one_pass_invariants(mode, x_profile, x_start, form, strategy):
+    result, rough, finish = _one_pass(mode, x_profile, x_start, form, strategy)
     plan = result.plan_result
 
     # exactly one pass lands on the finished profile
@@ -317,7 +344,7 @@ def test_one_pass_invariants(mode, x_profile, x_start, form):
 
     # ... it is the pass the form asks for, with that form's feed
     if form == "allowance_0":
-        assert surface.pass_type == PassType.CLEANUP and plan.finish_passes == []
+        assert surface.pass_type == PassType.FINISH and plan.cleanup_passes == []
         want_tool, want_feed = rough, 0.006
     else:
         assert surface.pass_type == PassType.FINISH
@@ -353,8 +380,8 @@ def test_one_pass_invariants(mode, x_profile, x_start, form):
     # the program loads exactly one tool: the one that cuts
     code = GCodeWriter().write(plan)
     assert _loaded_tools(code) == [want_tool.tool_number], code
-    assert code.count("; === FINISH PASS") == (0 if form == "allowance_0" else 1)
-    assert code.count("; === CLEANUP PASS") == (1 if form == "allowance_0" else 0)
+    assert code.count("; === FINISH PASS") == 1
+    assert code.count("; === CLEANUP PASS") == 0
 
 
 CHAMFER_OD = [{"type": "line", "x": 1.1, "z": 0.0}, {"type": "line", "x": 1.2, "z": -0.05},
@@ -382,8 +409,9 @@ def test_zero_allowance_x_start_outside_the_contour_now_posts(case):
     """Allowance 0 with an OD X start outside the contour start (no facing).
     The cleanup used to drop the contour's first point and run from X start
     straight to the next one (a cone, issue #14), so PR #21 refused these. Since
-    issue #24 the cleanup feeds inward along the face to the first point, so
-    the safety net (pipeline._contour_start_missed) has nothing to refuse."""
+    issue #31 the finish pass cuts the final contour and always leads to the
+    first point, so the safety net (pipeline._contour_start_missed) has nothing
+    to refuse."""
     if case == "straight":
         result, _ = _plan(mode="od", x_profile=0.900, x_start=1.000, allow=0.0,
                           od_x_start=1.000, tool=OD_ROUGH)
@@ -393,8 +421,9 @@ def test_zero_allowance_x_start_outside_the_contour_now_posts(case):
         start = (1.100, 0.0)
     assert result.status in OK, [v.message for v in result.validations]
     assert not _refusals(result)
-    (cleanup,) = result.plan_result.cleanup_passes
-    path = [(cleanup.x_level, cleanup.z_start)] + [(m.x, m.z) for m in cleanup.moves]
+    assert result.plan_result.cleanup_passes == []
+    (finish,) = result.plan_result.finish_passes
+    path = [(finish.x_level, finish.z_start)] + [(m.x, m.z) for m in finish.moves]
     assert any(abs(x - start[0]) < 1e-9 and abs(z - start[1]) < 1e-9 for x, z in path), path
 
 
@@ -404,20 +433,22 @@ def test_zero_allowance_x_start_outside_the_contour_now_posts(case):
     (0.90001, False),   # prints X0.9000 / X22.860 in both units: the same program
 ])
 def test_contour_start_safety_net_judges_as_printed(od_x_start, refused):
-    """The safety net itself, on a cleanup pass with its inward face leg taken
-    out (what the planner produced before issue #24): a start mismatch that
-    would show in the program, in either unit, is refused."""
+    """The safety net itself, on the allowance-0 finish pass with its lead to
+    the first point taken out (what the cleanup produced before issue #24): a
+    start mismatch that would show in the program, in either unit, is refused."""
     from dataclasses import replace
     from pipeline.pipeline import _contour_start_missed
     result, _ = _plan(mode="od", x_profile=0.900, x_start=od_x_start, allow=0.0,
                       od_x_start=od_x_start, tool=OD_ROUGH)
     pr = result.plan_result
-    (cleanup,) = pr.cleanup_passes
-    legless = replace(cleanup, moves=[m for m in cleanup.moves if m.z < -1e-9])
-    assert _contour_start_missed([cleanup], pr.profile, pr.stock) is None
+    (finish,) = pr.finish_passes
+    # a pass starting at (X start, Z0) that skips the first point
+    legless = replace(finish, z_start=0.0, moves=[m for m in finish.moves if m.z < -1e-9])
+    assert _contour_start_missed([finish], pr.profile, pr.stock) is None
     refusal = _contour_start_missed([legless], pr.profile, pr.stock)
     assert (refusal is not None) == refused
     if refused:
+        assert "engine fault" in refusal.recommendation
         assert "X start" in refusal.recommendation and "finish allowance" in refusal.recommendation
 
 
@@ -436,12 +467,15 @@ def test_zero_allowance_surface_pass_is_the_profile_as_printed(stock_dia, od_x_s
     assert not _refusals(result)
     for unit in ("inch", "metric"):
         code = GCodeWriter().write(result.plan_result, unit_mode=unit)
-        contour = code.split("; === CLEANUP PASS", 1)[1].split(" G40", 1)[0]
-        cut = [l.split(";")[0].split()[1:] for l in contour.splitlines()
+        contour = code.split("; === FINISH PASS", 1)[1].split(" G40", 1)[0]
+        comp_on = contour.split(" G42", 1)[1]
+        cut = [l.split(";")[0].split()[1:] for l in comp_on.splitlines()
                if re.match(r"N\d+ G0?1 X", l)]
         start_x = "X0.9000" if unit == "inch" else "X22.860"
-        # every feed move of the surface pass at the profile's printed diameter: no taper
-        assert cut and {words[1] for words in cut} == {start_x}, contour
+        # every compensated move that reaches the face or below (the cut, not the
+        # entry in air above Z0) is at the profile's printed diameter: no taper
+        cutting = [w for w in cut if float(w[2][1:]) <= 0.0]
+        assert cutting and {w[1] for w in cutting} == {start_x}, contour
 
 
 def test_x_start_outside_the_contour_still_posts_as_a_finish_only_pass():
@@ -481,13 +515,14 @@ needs_rs274 = pytest.mark.skipif(shutil.which("rs274") is None,
 
 
 @needs_rs274
+@pytest.mark.parametrize("strategy", ["staircase", "offset_contour"])
 @pytest.mark.parametrize("mode,x_profile,x_start", ONE_PASS_CASES)
 @pytest.mark.parametrize("form", FORMS)
-def test_one_pass_runs_to_the_end_in_linuxcnc(mode, x_profile, x_start, form):
+def test_one_pass_runs_to_the_end_in_linuxcnc(mode, x_profile, x_start, form, strategy):
     from validation.cut_regions import compute_sections, parse_canon, run_rs274
     from validation.rapid_collision import check_rapids, operator_findings
 
-    result, rough, finish = _one_pass(mode, x_profile, x_start, form)
+    result, rough, finish = _one_pass(mode, x_profile, x_start, form, strategy)
     plan = result.plan_result
     code = GCodeWriter().write(plan)
 
@@ -505,11 +540,11 @@ def test_one_pass_runs_to_the_end_in_linuxcnc(mode, x_profile, x_start, form):
     assert sections.gouge.is_empty, sections.notes
     assert sections.not_removed.is_empty, sections.notes
     assert sections.ok, sections.notes
-    # the single surface pass is the section that removes material next to the part
-    surface = sections.cleanup if form == "allowance_0" else sections.finish
-    assert not surface.is_empty
+    # the single surface pass is the finish section, in both forms (issue #31)
+    assert not sections.finish.is_empty
+    assert sections.cleanup.is_empty
     if form == "allowance_is_removal":
-        assert sections.rough.is_empty and sections.cleanup.is_empty
+        assert sections.rough.is_empty
 
 
 @needs_rs274

@@ -48,14 +48,17 @@ def test_wall_only_cleanup_keeps_existing_bottom_allowance():
     assert plan.cleanup_passes[0].moves[-1].z == pytest.approx(-.567)
 
 
-def test_zero_allowance_cleanup_retains_terminal_shoulder():
+def test_zero_allowance_final_contour_retains_terminal_shoulder():
+    """Allowance 0: the finish pass cuts the final contour (issue #31, no
+    cleanup) and it still ends on the authored shoulder."""
     fields = bore_fields(fin_allowance=0,
         segments=[dict(x=3.117, z=0), dict(x=3.117, z=-.568), dict(x=2.995, z=-.568)])
     p, s, r, f = build_from_fields(**fields)
     plan = execute(p, s, fields["tool_def"], r, f).plan_result
     assert plan is not None
-    assert plan.cleanup_passes[0].moves[-1].x == pytest.approx(2.995)
-    assert plan.cleanup_passes[0].moves[-1].z == pytest.approx(-.568)
+    assert plan.cleanup_passes == []
+    assert plan.finish_passes[0].moves[-1].x == pytest.approx(2.995)
+    assert plan.finish_passes[0].moves[-1].z == pytest.approx(-.568)
 
 
 def test_cleanup_kernel_failure_is_not_silently_omitted(monkeypatch):
