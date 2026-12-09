@@ -112,6 +112,8 @@ def _engine_outline(segments, corner_breaks, mode, result) -> list:
     return out
 
 
+from gui.atomic_file import atomic_write as _atomic_write  # noqa: E402
+
 class ProgramState(Enum):
     """State machine states for the Program Tab."""
     IDLE = auto()
@@ -1258,6 +1260,10 @@ class ProgramTab(QWidget):
 
         self.set_state(ProgramState.GENERATING)
         self.generate_requested.emit()
+        # Until this Generate succeeds there is no program for the current
+        # fields (campaign C1: a blocked Generate left the previous program
+        # here, and Save wrote it next to the new JSON).
+        self._last_gcode_text = ""
 
         # Save the currently displayed block's data before generating
         self._save_active_block_data()
@@ -2002,25 +2008,51 @@ class ProgramTab(QWidget):
             "blocks": blocks_data,
         }
 
+        new_json = json.dumps(data, indent=2)
         try:
-            with open(path, 'w', encoding='utf-8') as f:
-                json.dump(data, f, indent=2)
+            with open(path, encoding='utf-8') as f:
+                old_json = f.read()
+        except OSError:
+            old_json = None
+        try:
+            _atomic_write(path, new_json)
         except Exception as e:
             QMessageBox.warning(self, "Save Error", f"Failed to save program:\n{e}")
             return
 
-        # Save companion .ngc file with the generated G-code
-        if self._last_gcode_text:
-            ngc_path = os.path.splitext(path)[0] + '.ngc'
+        # Companion .ngc (campaign C1): only a program generated from exactly
+        # these fields - any edit since Generate returns the tab to BUILDING.
+        # Written by atomic replace, so LinuxCNC never reads a half-written file.
+        ngc_path = os.path.splitext(path)[0] + '.ngc'
+        fresh = bool(self._last_gcode_text) and self._state in (
+            ProgramState.DISPLAYING, ProgramState.PLAYING)
+        if fresh:
             try:
-                with open(ngc_path, 'w', encoding='utf-8') as f:
-                    f.write(self._last_gcode_text)
+                _atomic_write(ngc_path, self._last_gcode_text)
                 logger.info("Saved G-code companion: %s", ngc_path)
             except Exception as e:
                 QMessageBox.warning(
                     self, "Save Warning",
                     f"Program saved, but G-code file failed:\n{e}",
                 )
+        elif os.path.exists(ngc_path) and old_json is not None and old_json.strip() != new_json.strip():
+            # The part changed but there is no program for it: the old .ngc
+            # next to it would cut the OLD part. Move it aside (not deleted).
+            stale = ngc_path + ".stale"
+            try:
+                os.replace(ngc_path, stale)
+                logger.warning("Program changed without a new Generate: %s -> %s", ngc_path, stale)
+                QMessageBox.warning(
+                    self, "G-code not saved",
+                    f"{os.path.basename(path)} was saved, but there is no generated program for "
+                    f"these settings.\n\nThe old {os.path.basename(ngc_path)} cut the previous "
+                    f"version, so it was renamed to {os.path.basename(stale)}.\n\n"
+                    "Generate, then Save again to write the G-code.")
+            except OSError as e:
+                QMessageBox.warning(
+                    self, "G-code is out of date",
+                    f"{os.path.basename(ngc_path)} is from an earlier version of this program "
+                    f"and could not be renamed ({e}). Do not run it - Generate and Save again.")
 
     def _load_program_data(self, data: dict):
         """Restore legacy or multi-block conversation, including the edited block."""

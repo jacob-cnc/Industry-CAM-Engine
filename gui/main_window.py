@@ -60,6 +60,9 @@ class MainWindow(QMainWindow):
         self._setup_ui()
         self._wire_signals()
         self._set_initial_tool()
+        problem = getattr(self._tools_tab, "startup_problem", "")
+        if problem:                                   # campaign C7
+            self._status_bar.show_error(problem)
 
         self._prev_estop = False
         self._auto_idle_polls = 0

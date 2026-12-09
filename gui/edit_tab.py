@@ -523,6 +523,11 @@ class EditTab(QWidget):
             gcode_text: Complete G-code program as string.
         """
         self._editor.setPlainText(gcode_text)
+        # A generated program is NOT the file opened before (campaign C2:
+        # Save wrote part B into A.ngc). Save now asks for a file name.
+        self._current_file_path = None
+        self._update_file_label()
+        self._file_label.setText("(generated - not saved)")
         # Move cursor to start
         cursor = self._editor.textCursor()
         cursor.movePosition(QTextCursor.Start)
@@ -827,8 +832,10 @@ class EditTab(QWidget):
 
             gcode_text = GCodeWriter().write(result.plan_result, unit_mode=unit_state.mode.value)
             self._editor.setPlainText(gcode_text)
-            self._current_file_path = path
+            # Never save G-code over the .json it came from (campaign C2).
+            self._current_file_path = None
             self._update_file_label()
+            self._file_label.setText(f"(generated from {os.path.basename(path)} - not saved)")
 
             # Auto-preview
             self._on_preview()
@@ -854,8 +861,7 @@ class EditTab(QWidget):
             "",
             "G-code Files (*.ngc *.nc *.gcode *.tap);;All Files (*)",
         )
-        if file_path:
-            self._write_file(file_path)
+        if file_path and self._write_file(file_path):
             self._current_file_path = file_path
             self._update_file_label()
 
@@ -895,16 +901,25 @@ class EditTab(QWidget):
             with open(path, 'r', encoding='latin-1') as f:
                 return f.read()
 
-    def _write_file(self, file_path: str):
-        """Write editor content to a file."""
+    def _write_file(self, file_path: str) -> bool:
+        """Write editor content to a file (atomic replace: LinuxCNC running
+        the old file keeps reading it intact). Refuses a .json target."""
+        if file_path.lower().endswith(".json"):
+            QMessageBox.warning(
+                self, "Not Saved",
+                f"{os.path.basename(file_path)} is a conversational program file - "
+                "G-code is never saved over it. Use Save As with an .ngc name.")
+            return False
         try:
-            with open(file_path, 'w', encoding='utf-8') as f:
-                f.write(self._editor.toPlainText())
+            from gui.atomic_file import atomic_write as _atomic_write
+            _atomic_write(file_path, self._editor.toPlainText())
+            return True
         except (IOError, OSError) as e:
             QMessageBox.warning(
                 self, "File Error",
                 f"Could not save file:\n{e}",
             )
+            return False
 
     def _update_file_label(self):
         """Update the file path label in the toolbar."""

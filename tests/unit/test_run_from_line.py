@@ -146,6 +146,10 @@ def test_run_tab_types_n_number_and_runs_resume_program(monkeypatch, tmp_path):
     app = QApplication.instance() or QApplication([])  # noqa: F841
     b = get_backend(force_mock=True)
     b.estop_reset(); b.machine_on(); b._interp_state = InterpState.IDLE
+    # The mock is a process-wide singleton: force ON whatever an earlier test
+    # left (Run From now requires a powered machine - campaign C5).
+    from hal.interface import TaskState
+    b._task_state, b._machine_on = TaskState.ON, True
     b._task_mode = TaskMode.MANUAL
     from gui.run_tab import RunTab
     tab = RunTab()
@@ -195,6 +199,10 @@ def test_run_from_mapping_survives_stale_not_busy_polls(monkeypatch, tmp_path):
     QApplication.instance() or QApplication([])
     b = get_backend(force_mock=True)
     b.estop_reset(); b.machine_on(); b._interp_state = InterpState.IDLE
+    # The mock is a process-wide singleton: force ON whatever an earlier test
+    # left (Run From now requires a powered machine - campaign C5).
+    from hal.interface import TaskState
+    b._task_state, b._machine_on = TaskState.ON, True
     b._task_mode = TaskMode.MANUAL
     from gui.run_tab import RunTab
     tab = RunTab()

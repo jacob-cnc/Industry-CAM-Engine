@@ -397,6 +397,8 @@ class Tools_Tab(QWidget):
                 self._refresh_active_offset()
                 self._accept_table(path, tools)
                 self._table_sync_failed = False
+                self.startup_problem = ""
+                self._button_bar._table_name_label.setStyleSheet("")
             except Exception as exc:
                 QMessageBox.warning(self, "Tool Table Not Loaded", str(exc))
             return
@@ -821,9 +823,16 @@ class Tools_Tab(QWidget):
                     self._verify_controller_table(load_tool_table(path))
                 self._accept_table(path, load_tool_table(path))
         except Exception as exc:
-            logger.warning("Tool table not loaded: %s", exc)
-            self._button_bar.set_table_name("Tool table not loaded")
+            # Campaign C7: stays fail-closed (no cards = no tool the CAM or a
+            # tool change could use with the wrong geometry), but say so where
+            # the operator looks, and how to fix it - not only in a tooltip.
+            logger.error("Tool table not loaded at startup: %s", exc)
+            self.startup_problem = (f"Tool table NOT loaded: {exc} Press Load in the Tools tab "
+                                    "to re-sync LinuxCNC with tool.tbl.")
+            self._button_bar.set_table_name("NOT LOADED - press Load")
             self._button_bar._table_name_label.setToolTip(str(exc))
+            self._button_bar._table_name_label.setStyleSheet(
+                f"color: {COLORS['status_error']}; font-weight: bold;")
 
     # ------------------------------------------------------------------
     # Delete Button Management

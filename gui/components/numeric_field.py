@@ -242,6 +242,14 @@ class NumericField(QLineEdit):
             self._apply_style(valid=True)
             self._valid = True
 
+    def _is_unchanged(self, parsed_display: float) -> bool:
+        """True if parsed_display is what the stored value shows as."""
+        last = self._last_good_value
+        if last is None:
+            return False
+        shown = last * unit_state.CONVERSION_FACTOR if self._is_unit_aware_metric else last
+        return round(parsed_display, self._active_decimals) == round(shown, self._active_decimals)
+
     def _on_editing_finished(self) -> None:
         """Commit value when user finishes editing (Enter or focus lost).
 
@@ -249,6 +257,16 @@ class NumericField(QLineEdit):
         25.4 to convert back to inches before storing.
         """
         parsed = self._parse_text(self.text())
+        if parsed is not None and self._is_in_range(parsed) and self._is_unchanged(parsed):
+            # Campaign C6: Enter / focus-out with the value as shown is not an
+            # edit. It used to emit anyway (twice: Enter then focus-out), and
+            # on a tool card that rewrote tool.tbl and re-applied G43 - and in
+            # mm the rounded display re-parsed to a slightly different inch
+            # value. Keep the exact stored value, emit nothing.
+            self._set_display(self._last_good_value)
+            self._apply_style(valid=True)
+            self._valid = True
+            return
         if parsed is not None and self._is_in_range(parsed):
             # Convert display value back to internal inches
             if self._is_unit_aware_metric:

@@ -413,12 +413,18 @@ class RunTab(QWidget):
     # =================================================================
 
     def set_active(self, active: bool):
-        """Start/stop polling based on tab visibility."""
+        """Start/stop polling based on tab visibility.
+
+        Campaign C4: while a program runs, polling continues when the tab is
+        hidden - completion detection, the resume-file -> source reopen and
+        the live material all depend on it. It stops once the run ends.
+        """
         self._active = active
         if active:
             self._poll_timer.start()
             self._graphic_timer.start()
-        else:
+            self._check_source_on_disk()
+        elif not self._is_running:
             self._poll_timer.stop()
             self._graphic_timer.stop()
 
@@ -551,6 +557,7 @@ class RunTab(QWidget):
             return
 
         self._gcode_path = path
+        self._source_sig = self._file_signature(path)
         filename = os.path.basename(path)
 
         line_count = self._gcode_text.count('\n') + 1
@@ -633,7 +640,8 @@ class RunTab(QWidget):
         program has work  -> ignored
         nothing queued    -> start the loaded program at line 1
         Returns what happened: "resumed", "ignored", "started", "no-program",
-        "machine-off", "cancelled" or "failed".
+        "machine-off", "cancelled", "failed" or "reloaded" (file changed on disk:
+        reloaded for the operator to check, not started).
         """
         self._backend.poll()          # decide on fresh state, not the 5 Hz cache
         state = self._backend.state
@@ -655,11 +663,52 @@ class RunTab(QWidget):
         if not self._gcode_path:
             self.show_error("No program loaded - open one in the Run tab")
             return "no-program"
+        if self._check_source_on_disk("Cycle Start"):
+            return "reloaded"
         return self._start_from_line(0, source)
 
     def _on_start(self):
         """On-screen Cycle Start — same behaviour as the green button."""
         self.cycle_start("screen")
+
+    # -----------------------------------------------------------------
+    # Program file changed on disk (campaign C3)
+    # -----------------------------------------------------------------
+    # Program/Edit saves replace the file. LinuxCNC keeps the copy it opened,
+    # and this tab kept its own text: Cycle Start ran the OLD program while
+    # preview, tool check and the Run-From resume program used the old text.
+    @staticmethod
+    def _file_signature(path: str):
+        import hashlib
+        try:
+            with open(path, "rb") as f:
+                return hashlib.sha256(f.read()).hexdigest()
+        except OSError:
+            return None
+
+    def _source_changed(self) -> bool:
+        if not self._gcode_path:
+            return False
+        return self._file_signature(self._gcode_path) != getattr(self, "_source_sig", None)
+
+    def _check_source_on_disk(self, before: str = "") -> bool:
+        """Reload the program if its file changed since it was loaded.
+        Returns True when it reloaded (or the file is gone) - the caller must
+        NOT start: the operator should look at the new program first."""
+        if self._is_running or not self._source_changed():
+            return False
+        name = os.path.basename(self._gcode_path)
+        if not os.path.isfile(self._gcode_path):
+            self.show_error(f"{name} no longer exists - nothing started")
+            return True
+        logger.warning("%s changed on disk - reloading before %s", self._gcode_path,
+                       before or "showing it")
+        self._load_gcode_file(self._gcode_path)
+        msg = f"{name} changed on disk and was reloaded - check the preview"
+        if before:
+            msg += f", then press {before} again"
+        self.show_error(msg)
+        return True
 
     def _ensure_source_loaded(self) -> bool:
         """Make sure LinuxCNC has the source program open (not a resume file)."""
@@ -743,6 +792,18 @@ class RunTab(QWidget):
         if not self._gcode_path:
             return
         self.clear_error()
+        # Fresh state, and only from a stopped, powered machine (campaign C5:
+        # this used the 5 Hz cache and relied on the button being disabled).
+        self._backend.poll()
+        state = self._backend.state
+        if not state.machine_on:
+            self.show_error("Machine is off - turn it on before Run From")
+            return
+        if state.program_busy or state.paused:
+            self.show_error("A program is running or paused - stop it before Run From")
+            return
+        if self._check_source_on_disk("Run From"):
+            return
         idx = self._resolve_start_index()
         if idx is None:
             return
@@ -752,7 +813,6 @@ class RunTab(QWidget):
             self._start_from_line(0, "run-from")
             return
 
-        state = self._backend.state
         try:
             plan = build_resume_program(self._gcode_text, idx,
                                         tool_in_spindle=state.tool_in_spindle)
@@ -960,6 +1020,9 @@ class RunTab(QWidget):
                 self._seen_busy = True
             elif self._seen_busy or self._polls_since_start > self._START_GRACE:
                 self._set_idle_state()
+                if not self._active:                 # kept polling only for the run (C4)
+                    self._poll_timer.stop()
+                    self._graphic_timer.stop()
 
         # Update button state for pause
         if state.interp_state == InterpState.PAUSED:
