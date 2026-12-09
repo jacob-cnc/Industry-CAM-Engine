@@ -41,7 +41,7 @@ questions in your own status file.
 
 ---
 
-## 1. Deploy (owner), with LinuxCNC closed
+## 1. Deploy (the Gate, with the owner present), with LinuxCNC closed
 
 The deploy was pre-checked on 2026-12-09:
 - The live folder is on `claude/red-button-via-gui` at cca4831, which is an
