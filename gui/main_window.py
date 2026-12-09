@@ -227,6 +227,11 @@ class MainWindow(QMainWindow):
 
         # 5b. Tool resolver — lets Program tab look up any tool by number
         self._program_tab.set_tool_resolver(self._resolve_tool_by_number)
+        # the groove panels show the tool table's blade width: refresh on edits (F18)
+        self._tools_tab.tool_changed.connect(
+            lambda _n: self._program_tab.set_tool_resolver(self._resolve_tool_by_number))
+        self._tools_tab.tools_reloaded.connect(
+            lambda *_: self._program_tab.set_tool_resolver(self._resolve_tool_by_number))
 
         # 5c. Tool graphic on the Manual screen: tool cards from the Tools tab,
         #     rebuilt when the table is edited or reloaded (tool-graphic plan).

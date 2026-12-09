@@ -218,36 +218,66 @@ def validate_id_block_tool(tool, block_label: str, operation: str,
     )]
 
 
-# The corner the grooving planner programs on an ID groove: plunge Z is the
-# blade's +Z (tailstock-side) edge and the blade extends toward the chuck, with
-# the tip at the bore wall (+X) - LinuxCNC Q4 (planners/grooving_planner.py).
-ID_GROOVE_PROGRAMMED_Q = 4
+def validate_grooving_tool(tool, block_label: str, internal: bool,
+                           groove_width: float) -> List[ValidationResult]:
+    """Gate 1 for a groove block: the tool, its blade and the groove width.
 
-
-def validate_id_groove_corner(tool, block_label: str) -> List[ValidationResult]:
-    """Gate 1 for an ID groove cut with a grooving tool: its orientation must
-    be the corner the planner programs (Q4).
-
-    The planner emits the same plunge Z for every orientation, so with the
-    controlled point on another corner the blade cuts beside the groove the
-    block asks for: Q3 (chuck-side corner) one blade width toward +Z, Q8
-    (centre) half a blade width (PR #18 review, 2026-12-09; R-015). A
-    non-grooving tool (e.g. a boring bar) is not judged here. OD tools are
-    refused first by validate_id_block_tool.
+    The planner programs the point the tool's Q names (a corner, or the blade
+    centreline) on the matching groove edge, using the tool table's blade
+    width (F18). So the block needs:
+    - a grooving tool (Tools-tab type Grooving/Parting or Grooving Internal):
+      no other tool type says which point of a blade it drives or how wide
+      the blade is (PR #28 review);
+    - a Q on the side being grooved: OD Q1/Q2/Q6, ID Q3/Q4/Q8 (an OD Q on an
+      ID groove is refused first, by validate_id_block_tool);
+    - a blade width, no wider than the groove: a narrower groove would be cut
+      past both of its edges.
+    groove_width: |Z start - Z end| of the block, inches.
     """
-    if getattr(tool, "tool_type", None) != ToolType.GROOVING:
-        return []
-    q = int(getattr(tool.orientation, "value", tool.orientation) or 0)
-    if q == ID_GROOVE_PROGRAMMED_Q or q in OD_ORIENTATIONS:
-        return []
+    from models.tool import ID_ORIENTATIONS
     name = f"T{tool.tool_number}"
-    return [ValidationResult(
-        severity=Severity.ERROR,
-        category="safety",
-        message=(f"{name} (grooving) has orientation Q{q}, but block '{block_label}' is an "
-                 f"ID groove and the grooving planner programs the blade's tailstock-side "
-                 f"corner at the bore wall, which is Q{ID_GROOVE_PROGRAMMED_Q}. With Q{q} the "
-                 f"groove would be cut beside the Z range the block asks for."),
-        recommendation=(f"Set {name}'s orientation to Q{ID_GROOVE_PROGRAMMED_Q} in the Tools "
-                        f"tab and touch off that corner (bore-wall side, toward the tailstock)."),
-    )]
+    side, needed = ("ID", ID_ORIENTATIONS) if internal else ("OD", OD_ORIENTATIONS)
+    groover = "Grooving Internal" if internal else "Grooving/Parting"
+    if getattr(tool, "tool_type", None) != ToolType.GROOVING:
+        kind = getattr(getattr(tool, "tool_type", None), "value", "unknown")
+        return [ValidationResult(
+            severity=Severity.ERROR, category="safety",
+            message=(f"{name} is a {kind} tool (its Tools-tab type), not a grooving tool. "
+                     f"Block '{block_label}' is an {side} groove, which needs a "
+                     f"{groover} tool with a measured blade width, so the engine knows which "
+                     f"point of the blade it drives and how wide the blade is."),
+            recommendation=(f"Choose a {groover} tool for block '{block_label}', or set up "
+                            f"{name} as one in the Tools tab (type {groover}, Blade W, and "
+                            f"the corner you touch off)."),
+        )]
+    q = int(getattr(tool.orientation, "value", tool.orientation) or 0)
+    if q not in needed:
+        qs = ", ".join(f"Q{n}" for n in sorted(needed))
+        return [ValidationResult(
+            severity=Severity.ERROR, category="safety",
+            message=(f"{name} (grooving) has orientation Q{q}, which does not name a corner "
+                     f"or the centreline of a blade cutting an {side} groove. Block "
+                     f"'{block_label}' needs {qs}."),
+            recommendation=(f"Set {name}'s orientation in the Tools tab to the point you "
+                            f"touch off ({qs}), or choose a {groover} tool."),
+        )]
+    w = tool.blade_width
+    if not w > 0:
+        return [ValidationResult(
+            severity=Severity.ERROR, category="safety",
+            message=(f"{name} (grooving) has no blade width in the tool table, so the engine "
+                     f"can't place its Q{q} point on the edges of groove '{block_label}'."),
+            recommendation=(f"Measure the blade and enter its width as Blade W on {name}'s "
+                            f"card in the Tools tab."),
+        )]
+    from models.constants import TOLERANCE
+    if groove_width < w - TOLERANCE:
+        return [ValidationResult(
+            severity=Severity.ERROR, category="safety",
+            message=(f"Groove '{block_label}' is {groove_width:.4f} wide (Z start to Z end), "
+                     f"narrower than {name}'s {w:.4f} blade, so the blade would cut past both "
+                     f"edges of the groove."),
+            recommendation=(f"Widen the groove to at least {w:.4f}, or choose a grooving "
+                            f"tool with a blade no wider than {groove_width:.4f}."),
+        )]
+    return []
