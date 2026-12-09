@@ -335,6 +335,27 @@ def _expand_g76_for_sim(tokens: list, current_x: float, current_z: float,
 # G-code Panel with line highlighting
 # ---------------------------------------------------------------------------
 
+# Running material workers, kept alive here rather than parented to a viewer:
+# a QThread destroyed while running aborts the whole process ("QThread:
+# Destroyed while thread is still running"), which happened when a viewer was
+# deleted mid-computation (2026-12-08). The worker finishes on its own and
+# drops out of this set; its result goes nowhere if the viewer is gone.
+_LIVE_WORKERS: set = set()
+
+
+def wait_for_material_workers(timeout_ms: int = 60000) -> None:
+    """Block until every running material worker has finished (app exit, tests)."""
+    for w in list(_LIVE_WORKERS):
+        try:
+            w.wait(timeout_ms)
+        except RuntimeError:                 # already deleted
+            pass
+
+
+import atexit as _atexit
+_atexit.register(wait_for_material_workers)
+
+
 class _MaterialWorker(QThread):
     """run_material (geometry/material_sweep) off the GUI thread: it takes a
     few seconds on a long program. Shapely releases the GIL in its array
@@ -1049,8 +1070,10 @@ class SimViewerWidget(QWidget):
         items = [(mv.move_type, mv.graphic[0] if mv.graphic else None, mv.path or ())
                  for mv in moves]
         self._material_note = "Material: computing..."
-        worker = _MaterialWorker(self._material_gen, self._stock, items, self)
+        worker = _MaterialWorker(self._material_gen, self._stock, items, None)
         worker.done.connect(self._on_material_done)
+        _LIVE_WORKERS.add(worker)
+        worker.finished.connect(lambda w=worker: _LIVE_WORKERS.discard(w))
         worker.finished.connect(worker.deleteLater)
         self._material_worker = worker
         worker.start()

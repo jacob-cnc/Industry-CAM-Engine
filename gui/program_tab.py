@@ -1180,12 +1180,19 @@ class ProgramTab(QWidget):
                 parts["gouge"].extend(r.hit_geom for r in reports
                                       if r.hit_geom is not None and r.hit_depth > HIT_ERROR)
         except CutRegionsUnavailable as exc:
-            self._generate_notes.append(f"Shaded sections not shown: {exc}")
+            # FAIL CLOSED (campaign A4c): this is the gouge / rapid-collision
+            # check on the G-code as LinuxCNC runs it. If it can't run, the
+            # program is shown but NOT handed to Edit/Run.
+            self._program_errors.append(
+                f"The gouge / rapid check could not run, so the program was not checked: {exc}")
             self._sim_viewer.set_uncut_overlay(getattr(self, "_uncut_outlines", []))
             return
-        except Exception as exc:                      # never let shading break Generate
+        except Exception as exc:                      # shading never crashes Generate ...
             logger.exception("cut sections failed")
-            self._generate_notes.append(f"Shaded sections not shown (internal error: {exc})")
+            # ... but an unchecked program is never passed on (A4c)
+            self._program_errors.append(
+                f"The gouge / rapid check failed with an internal error, so the program was "
+                f"not checked: {exc}")
             self._sim_viewer.set_uncut_overlay(getattr(self, "_uncut_outlines", []))
             return
         rings = {k: geom_rings(unary_union(v)) if v else [] for k, v in parts.items()}
