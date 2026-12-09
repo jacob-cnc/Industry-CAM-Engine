@@ -238,20 +238,26 @@ class GCodeWriter:
         lines.append("")
 
         # Tool call (LinuxCNC standard: Tn M6, then G43)
+        # Only a tool that cuts is loaded (one-pass programs, issue #14): a
+        # finish-only program (allowance = the whole removal) has nothing for the
+        # roughing tool to do, so it starts on the finish tool instead of making
+        # the operator mount the roughing tool only to change it straight away.
+        rough_cuts = bool(pr.face_passes or pr.roughing_passes or pr.cleanup_passes)
+        first_tool = pr.tool if rough_cuts or not pr.finish_passes else finish_tool
         if program_start:
-            lines.append(self._line(f"T{pr.tool.tool_number} M6", f"Load tool T{pr.tool.tool_number} - {pr.tool.description}"))
+            lines.append(self._line(f"T{first_tool.tool_number} M6", f"Load tool T{first_tool.tool_number} - {first_tool.description}"))
             lines.append(self._line("G43", "Tool length comp on"))
-            lines.extend(self._tool_check_lines(pr.tool))
-        elif self.loaded_tool != pr.tool.tool_number:
+            lines.extend(self._tool_check_lines(first_tool))
+        elif self.loaded_tool != first_tool.tool_number:
             lines.append(self._line("M5", "Spindle stop for tool change"))
             lines.append(self._line("M0", "Mandatory stop - change tool"))
-            lines.append(self._line(f"T{pr.tool.tool_number} M6", f"Load tool T{pr.tool.tool_number} - {pr.tool.description}"))
+            lines.append(self._line(f"T{first_tool.tool_number} M6", f"Load tool T{first_tool.tool_number} - {first_tool.description}"))
             lines.append(self._line("G43", "Tool length comp on"))
-            lines.extend(self._tool_check_lines(pr.tool))
+            lines.extend(self._tool_check_lines(first_tool))
             lines.append(self._line(f"S{pr.roughing_params.spindle_rpm:.0f} M3", "Spindle CW - resume"))
         else:
-            lines.append(f"; T{pr.tool.tool_number} already loaded")
-        self.loaded_tool = pr.tool.tool_number
+            lines.append(f"; T{first_tool.tool_number} already loaded")
+        self.loaded_tool = first_tool.tool_number
         lines.append("")
 
         # Roughing runs UNCOMPENSATED (G40). With the correct Q the control point
@@ -321,8 +327,11 @@ class GCodeWriter:
             lines.append(self._line("G40", "Cutter comp off - exit"))
             for retract in pr.cleanup_passes[-1].retract_moves:
                 lines.append(self._emit_move(retract, "Diagonal retract after cleanup"))
-            if not same_tool:
-                # Different tool — retract to park, stop for tool change
+            if not same_tool and pr.finish_passes:
+                # Different tool — retract to park, stop for tool change.
+                # Not when nothing follows: a zero-allowance program ends on
+                # this pass (issue #14), so a change to the finish tool there
+                # would only stop the machine for a tool that never cuts.
                 lines.append(self._line("G40", "Cutter comp off for tool change"))
                 lines.extend(self._safe_retract_to_park(
                     park_x, park_z, is_id, pr.stock_boundary, "Retract to park for tool change"
@@ -367,8 +376,9 @@ class GCodeWriter:
                         f"only {pr.finishing_params.doc_dia:.4f} per pass: use fewer "
                         "passes, or a larger finish allowance.")
                 previous_cut = signature
-            # Tool change needed if no cleanup handled it and tools differ
-            if not pr.cleanup_passes and not same_tool:
+            # Tool change needed unless the finish tool is already in (a cleanup
+            # pass changed to it, or a finish-only program started on it)
+            if self.loaded_tool != finish_tool.tool_number:
                 lines.append("; === TOOL CHANGE (roughing → finishing) ===")
                 lines.append(self._line("G40", "Cutter comp off for tool change"))
                 lines.extend(self._safe_retract_to_park(
