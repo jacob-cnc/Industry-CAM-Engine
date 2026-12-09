@@ -23,7 +23,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 
 TITLE = "Industry-CAM Debug Campaign - Plan & Progress"
 STARTED = "2026-12-08"
-REVISION = 10  # bump on every rebuild that changes content
+REVISION = 11  # bump on every rebuild that changes content
 
 BASELINE = [
     ("Milestone (roll back here)",
@@ -102,7 +102,7 @@ ITEMS = [
     ("A3", "P0", "Arc dipping below end vertex -> roughing gouge, SUCCESS",
      "Close the part at the deepest Z; assert single-face zones. Probe p7.py reproduces.", "done", "Closure drops to .002 below the deepest Z (kernel); a multi-region part raises (f48e6df)"),
     ("A5a", "P0", "ID with no pilot hole bores from solid", "Block the input.", "done", "ID profile with no pilot hole refused: drill first (b7de4c4)"),
-    ("A5b", "P0", "X start > first diameter leaves an uncut lip", "Block or face it.", "revised", "NOT changed: by the owner's 2026-11-12 convention stock is proud of Z0 only inside the face band; every saved ID program sets X start inside the bore. OWNER DECISION: warn, refuse, or leave?"),
+    ("A5b", "P0", "X start > first diameter leaves an uncut lip", "Block or face it.", "dropped", "Owner 2026-12-09: leave it. By the 2026-11-12 convention stock is proud of Z0 only inside the face band; every saved ID program sets X start inside the bore"),
     ("D1", "P2", "Offset-contour roughing drops outer passes on kernel failure", "", "done", "Clip/offset/edge failures raise; split pass refused (was: roughing ended early / implicit feed across a gap) (83b5ab7)"),
     ("D2", "P2", "Contour pass silently truncated on chain gap", "", "done", "Chain by closest end within .0001; a real gap raises. Restored dropped tiny edges in 4 saved programs (83b5ab7)"),
     ("D3", "P2", "Face planner x_level = z_level (fake validated face moves)", "", "open", "Deferred: face motion is checked on the emitted G-code by rs274 (Phase 2); only the Shapely pre-check sees fake face moves"),
@@ -127,7 +127,7 @@ ITEMS = [
      "REVISED: owner accepts velocity mode. Explicit COMPOUND_JOG_MODE_INDEX = 4 (Medium) "
      "in hal/constants.py; activation always selects it; velocity pick no longer exits compound. "
      "on claude/debug-campaign (dd28c25) - suite green; awaiting owner GUI/machine check"),
-    ("B5", "P1", "Long MDI (>~6 s) aborted; GUI frozen meanwhile", "", "open", ""),
+    ("B5", "P1", "Long MDI (>~6 s) aborted; GUI frozen meanwhile", "", "active", ""),
     ("B6", "P1", "GUI-thread blocking undermines red pause; resume halui-only", "", "open", ""),
     ("B7", "P1", "Tools tab Set X/Z ignores mm mode; raw MDI switch", "", "open", ""),
     ("B8", "P1", "Touch-off / tool change / MDI failures not shown", "", "open", ""),
@@ -212,6 +212,7 @@ LOG = [
                    "D7/D10/D11 deferred: none can cut wrong today. Suite 1596/0; 26 programs: only Hemisphere changed (now generates)."),
     ("2026-12-08", "Note: plan revisions 5, 6 and the first r10 commit (98cc5e5) carried no content change (script edit failed, "
                    "commit ran anyway). Fixed by gating the commit on the edit."),
+    ("2026-12-09", "Owner: A5b leave it. Phase 4 started (offline-first; sim/machine checks go to the machine list)."),
 ]
 
 # ---------------------------------------------------------------------------
