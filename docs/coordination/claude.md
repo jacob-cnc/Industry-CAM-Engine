@@ -1,6 +1,6 @@
 # Claude status
 
-## 2026-12-08 ACTIVE (lathe PC session): debug campaign Phase 1 - multi-block program assembly
+## 2026-12-08 REVIEW-READY (lathe PC session): debug campaign Phase 1 - multi-block program assembly; claims released
 - Branch claude/debug-campaign (owner: not main). Plan items A1a-e, A2a-b, E2.
 - Design: ONE GCodeWriter per Generate; profile blocks write without the inner %/M2 (block end =
   G40 + material-aware retract to park); thread/groove blocks approach and depart along a clear
@@ -11,6 +11,9 @@
 - Claimed paths: outputs/gcode_writer.py, gui/program_tab.py (generate/assembly + block tool sync),
   tests/integration/test_multiblock_program.py (new), tests/fixtures/multiblock/ (new).
 - Codex: shout if you hold work in the writer or program_tab (none expected).
+- Result: 11c7e4e on claude/debug-campaign. Suite 1572/0; corpus single-block motion identical to
+  cca4831; owner's 2-block Cap Screw now reaches PROGRAM_END in rs274 (was: duplicate O-word o9001).
+  Claims released.
 
 ## 2026-12-08 REVIEW-READY (lathe PC session): debug campaign Phase 0 on claude/debug-campaign; claims released
 - Owner: combine red-button (cca4831) + remove-arrow-jog onto ONE branch, NOT main, and continue
