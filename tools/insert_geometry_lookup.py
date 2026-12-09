@@ -25,7 +25,7 @@ INSERT_GEOMETRY: Dict[str, Tuple[float, float]] = {
     "55° Whitworth": (62.5, 117.5),
     "ACME": (75.5, 104.5),
     "Grooving": (0.0, 0.0),
-    REFERENCE_INSERT: (0.0, 0.0),     # reference tool (QCTP master): no cutting edge
+    REFERENCE_INSERT: (0.0, 0.0),     # Reference-type tools (QCTP master): no cutting edge
 }
 
 

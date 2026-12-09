@@ -2,11 +2,13 @@
 
 The gouge / rapid check fails closed (campaign A4c) and needs a tool geometry;
 T99 has none (D0 I0 J0), so Test Run Program was refused. A reference tool is
-now an explicit property - its insert is tools.tool_card_data.REFERENCE_INSERT,
-never its number - and its moves are left out of the checks with a note.
-These tests hold the limits of that: every real tool is still checked, a real
-tool without geometry is still refused, and the reference mark can't take a
-tool with a cutting geometry out of the checks.
+now an explicit property - its Tools-tab TYPE is models.tool.REFERENCE_TYPE
+(owner ruling on PR #19), never its number or insert - and its moves are left
+out of the checks with a note. Today's T99 ("type=custom|insert=QCTP Master
+Tool") loads as that type with no table edit, and saves back byte-identical.
+These tests hold the limits: every real tool is still checked, a real tool
+without geometry is still refused, the reference mark can't take a tool with a
+cutting geometry out of the checks, and nothing LinuxCNC reads changes.
 """
 
 import copy
@@ -67,39 +69,143 @@ def _generate(blocks, resolver):
 
 
 # --------------------------------------------------------------------------
-# The reference mark is the insert, not the tool number
+# The reference mark is the TYPE, not the tool number or the insert
 # --------------------------------------------------------------------------
 
-def test_reference_is_marked_by_the_insert_not_the_number():
-    from tools.tool_card_data import REFERENCE_INSERT, tool_card_to_tool_def
+LIVE_TOOL_TABLE = os.path.join(REPO, "tool.tbl")     # read only, never written
+
+
+def _t99_lines():
+    """T99's row in the frozen fixture and in the live machine table (if any)."""
+    out = []
+    for path in (TEST_TOOL_TABLE, LIVE_TOOL_TABLE):
+        if os.path.exists(path):
+            with open(path, encoding="utf-8") as fh:
+                out += [pytest.param(ln.rstrip("\n"), id=os.path.relpath(path, REPO))
+                        for ln in fh if ln.startswith("T99 ")]
+    return out
+
+
+def _words(line):
+    """What LinuxCNC reads from a row: its T P X Z D I J Q words, as numbers."""
+    numeric = line.split(";", 1)[0].split()
+    return {w[0].upper(): float(w[1:]) for w in numeric}
+
+
+def test_reference_is_marked_by_the_type_not_the_number_or_insert():
+    from models.tool import REFERENCE_INSERT, REFERENCE_TYPE
+    from tools.tool_card_data import tool_card_to_tool_def
     cards = _cards()
     defs = {n: tool_card_to_tool_def(c) for n, c in cards.items()}
     assert [n for n, t in defs.items() if t.is_reference] == [99]
-    assert cards[99].insert_code == REFERENCE_INSERT
+    assert cards[99].tool_type == REFERENCE_TYPE          # migrated on load
     renumbered = dataclasses.replace(cards[99], tool_number=7)
     assert tool_card_to_tool_def(renumbered).is_reference
-    unmarked = dataclasses.replace(cards[99], insert_code="Custom")
-    assert not tool_card_to_tool_def(unmarked).is_reference
+    # the insert string alone no longer marks anything; the type does
+    as_custom = dataclasses.replace(cards[99], tool_type="Custom")
+    assert as_custom.insert_code == REFERENCE_INSERT
+    assert not tool_card_to_tool_def(as_custom).is_reference
+    new_ref = dataclasses.replace(cards[3], tool_type=REFERENCE_TYPE, nose_radius=0.0)
+    assert tool_card_to_tool_def(new_ref).is_reference
 
 
-def test_reference_insert_is_a_choice_with_no_edge_angles():
+def test_reference_type_offers_no_cutting_choices():
+    from models.tool import REFERENCE_INSERT, REFERENCE_TYPE
     from tools.insert_geometry_lookup import get_angles
-    from tools.tool_card_data import REFERENCE_INSERT, TYPE_INSERTS
-    assert REFERENCE_INSERT in TYPE_INSERTS["Custom"]
+    from tools.tool_card_data import TOOL_TYPES, TYPE_INSERTS, TYPE_ORIENTATIONS
+    assert REFERENCE_TYPE in TOOL_TYPES
+    assert TYPE_INSERTS[REFERENCE_TYPE] == [REFERENCE_INSERT]
+    assert all(REFERENCE_INSERT not in v for k, v in TYPE_INSERTS.items() if k != REFERENCE_TYPE)
+    assert TYPE_ORIENTATIONS[REFERENCE_TYPE] == [9]
     assert get_angles(REFERENCE_INSERT) == (0.0, 0.0)
 
 
-def test_t99_card_saves_its_tool_table_line_unchanged():
-    """The live table's T99 entry needs no edit: shown on a Tools-tab card (the
-    insert now a list choice) and saved, its line is byte for byte the same."""
+@pytest.mark.parametrize("line", _t99_lines())
+def test_t99_row_round_trips_byte_identical(line):
+    """Migration with no table edit: T99's row (fixture AND live table) loads as
+    a Reference tool and, saved unchanged - directly or through its Tools-tab
+    card - is byte for byte the same line. The Tools tab saves every row on any
+    card edit, so this is what keeps T99's row stable."""
     from gui.components.tool_geometry_row import ToolGeometryRow
-    from tools.tool_table_io import serialize_tool
-    with open(TEST_TOOL_TABLE) as fh:
-        line = next(ln.rstrip("\n") for ln in fh if ln.startswith("T99 "))
-    row = ToolGeometryRow(_cards()[99])
+    from models.tool import REFERENCE_TYPE
+    from tools.tool_table_io import deserialize_tool, serialize_tool
+    card = deserialize_tool(line)
+    assert card.tool_type == REFERENCE_TYPE
+    assert serialize_tool(card) == line
+    row = ToolGeometryRow(card)
     try:
-        assert row._insert_combo.currentText() == "QCTP Master Tool"
-        assert serialize_tool(row.get_data()) == line
+        assert row._type_combo.currentText() == REFERENCE_TYPE
+        shown = row.get_data()
+        assert serialize_tool(shown) == line
+        assert (shown.x_offset, shown.z_offset, shown.x_wear, shown.z_wear) == \
+            (card.x_offset, card.z_offset, card.x_wear, card.z_wear)
+    finally:
+        row.deleteLater()
+
+
+def test_whole_fixture_table_round_trips_byte_identical(tmp_path):
+    from tools.tool_table_io import load_tool_table, save_tool_table
+    out = tmp_path / "tool.tbl"
+    save_tool_table(load_tool_table(TEST_TOOL_TABLE), str(out))
+    # text mode: the platform's line ending (\n on the lathe), same characters
+    with open(TEST_TOOL_TABLE, encoding="utf-8") as fh:
+        assert out.read_text(encoding="utf-8") == fh.read()
+
+
+@pytest.mark.parametrize("x,z,xw,zw", [(0.0, 0.0, 0.0, 0.0), (0.123456, -1.5, 0.0005, -0.002),
+                                       (-2.25, 3.000001, -0.0001, 0.0)])
+@pytest.mark.parametrize("form", ["legacy", "reference", "linuxcnc_rewrite"])
+def test_reference_type_never_changes_what_linuxcnc_reads(x, z, xw, zw, form):
+    """For any offsets and wear, in the old form, the new form, and the order
+    LinuxCNC 2.9.6 rewrites rows in (G10 L1: T P D X Z I J Q, comment kept): the
+    words LinuxCNC reads come back the same after load + save, and the offsets
+    the card holds are the file's totals minus the wear."""
+    from tools.tool_table_io import deserialize_tool, serialize_tool
+    meta = (f"ice=2|xwear={xw:.9f}|zwear={zw:.9f}|type="
+            + ("reference" if form == "reference" else "custom")
+            + "|insert=QCTP Master Tool|blade=0.000|desc=QCTP Master Tool")
+    if form == "linuxcnc_rewrite":
+        line = (f"T99  P99  D+0.000000 X{x + xw:+f} Z{z + zw:+f} I+0.000000 J+0.000000 "
+                f"Q9 ;{meta}")
+    else:
+        line = (f"T99 P99 X{x + xw:+.6f} Z{z + zw:+.6f} D0.000000 I0.0 J0.0 Q9 ;{meta}")
+    card = deserialize_tool(line)
+    assert card.tool_type == "Reference"
+    assert card.x_offset == pytest.approx(x, abs=1e-9) and card.z_offset == pytest.approx(z, abs=1e-9)
+    saved = serialize_tool(card)
+    assert _words(saved) == pytest.approx(_words(line), abs=1e-9)
+    if form != "linuxcnc_rewrite":
+        assert saved == line
+    assert len((saved + "\n").encode()) < 256
+
+
+def test_choosing_reference_on_a_card_hides_and_clears_the_cutting_fields():
+    """A new Reference tool: the card asks only for number, offsets, wear and
+    description, clears its nose radius / angles, and saves type=reference
+    without touching its offsets."""
+    from gui.components.tool_geometry_row import ToolGeometryRow
+    from models.tool import REFERENCE_TYPE
+    from tools.tool_card_data import tool_card_to_tool_def
+    from tools.tool_table_io import serialize_tool
+    t4 = _cards()[4]
+    row = ToolGeometryRow(dataclasses.replace(t4, x_offset=0.25, z_offset=-1.125))
+    try:
+        assert not row._nose_radius_field.isHidden()
+        row._type_combo.setCurrentText(REFERENCE_TYPE)
+        for w in (row._insert_combo, row._orient_combo, row._params_container,
+                  row._orientation_graphic, row._custom_insert_edit):
+            assert w.isHidden()
+        for w in (row._x_offset_field, row._z_offset_field, row._wear_x_field,
+                  row._wear_z_field, row._desc_edit, row._tool_number_spin):
+            assert not w.isHidden()
+        data = row.get_data()
+        assert (data.nose_radius, data.front_angle, data.back_angle) == (0.0, 0.0, 0.0)
+        assert (data.x_offset, data.z_offset) == (0.25, -1.125)
+        assert data.orientation == 9 and not data.legacy_reference
+        assert tool_card_to_tool_def(data).is_reference
+        line = serialize_tool(data)
+        assert "type=reference" in line and " D0.000000 I0.0 J0.0 Q9 " in line
+        assert _words(line)["X"] == pytest.approx(0.25 + t4.x_wear)
     finally:
         row.deleteLater()
 
@@ -140,7 +246,7 @@ def test_reference_findings_note_a_clean_reference_and_refuse_one_that_cuts():
     cutting = {**tools, 99: dataclasses.replace(tools[99], nose_radius=0.016)}
     errors, notes = reference_tool_findings(cutting)
     assert notes == [] and len(errors) == 1
-    assert "T99 is marked as a reference tool" in errors[0]
+    assert "T99 is a Reference tool" in errors[0]
     no_ref = {n: t for n, t in tools.items() if n != 99}
     assert reference_tool_findings(no_ref) == ([], [])
 
@@ -150,10 +256,10 @@ def test_reference_findings_note_a_clean_reference_and_refuse_one_that_cuts():
 # --------------------------------------------------------------------------
 
 def test_real_tool_without_geometry_is_still_refused():
-    """T99's exact table entry without the reference insert is a real tool with
+    """T99's exact table entry with the Custom type is a real tool with
     no edge angles: refused before planning (campaign D8), as before F9."""
     code, _errors, _notes, raised = _generate([_profile(1, OD_SEGS, tool=99)],
-                                              _resolver(**{"99": {"insert_code": "Custom"}}))
+                                              _resolver(**{"99": {"tool_type": "Custom"}}))
     assert code == ""
     assert any("no edge angles" in r for r in raised), raised
 
@@ -163,7 +269,7 @@ def test_reference_tool_with_a_cutting_geometry_is_refused():
         [_profile(1, OD_SEGS, tool=99)],
         _resolver(**{"99": {"nose_radius": 0.016, "front_angle": 95.0, "back_angle": 175.0}}))
     assert code == ""
-    assert any("T99 is marked as a reference tool" in e for e in errors), errors
+    assert any("T99 is a Reference tool" in e for e in errors), errors
 
 
 @needs_rs274

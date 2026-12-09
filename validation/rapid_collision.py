@@ -231,7 +231,7 @@ def reference_tool_findings(tools: dict):
     why. A tool marked as a reference that HAS a cutting geometry (nose radius
     or edge angles) is an error: the mark would take a cutting tool out of the
     checks."""
-    from models.tool import REFERENCE_INSERT
+    from models.tool import REFERENCE_TYPE
     errors, notes = [], []
     for n in sorted(tools):
         t = tools[n]
@@ -239,14 +239,14 @@ def reference_tool_findings(tools: dict):
             continue
         if t.nose_radius > 0.0 or t.front_angle != 0.0 or t.back_angle != 0.0:
             errors.append(
-                f"T{n} is marked as a reference tool (insert '{REFERENCE_INSERT}' in the Tools "
-                f"tab) but has a cutting geometry (nose R{t.nose_radius:.4f}, edge angles "
+                f"T{n} is a {REFERENCE_TYPE} tool (its Tools-tab type) but the tool table gives "
+                f"it a cutting geometry (nose R{t.nose_radius:.4f}, edge angles "
                 f"{t.front_angle:.1f}/{t.back_angle:.1f}). Reference tools are not gouge- or "
-                f"rapid-checked, so a tool that cuts must not be one. Pick T{n}'s real insert, "
-                f"or clear its nose radius and edge angles, in the Tools tab.")
+                f"rapid-checked, so a tool that cuts must not be one. Set T{n}'s real tool type "
+                f"in the Tools tab, or remove D, I and J from its tool table row.")
         else:
             notes.append(
-                f"T{n} is a reference tool (insert '{REFERENCE_INSERT}'): it has no cutting "
+                f"T{n} is a reference tool (type '{REFERENCE_TYPE}'): it has no cutting "
                 f"edge, so its moves were NOT checked for gouges or rapids into material. "
                 f"Any other tool in the program was checked, as if T{n} had removed nothing. "
                 f"Make sure T{n}'s moves run clear of the part.")

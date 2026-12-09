@@ -9,7 +9,8 @@ Zero Qt dependencies — pure data layer.
 from dataclasses import dataclass
 from typing import List, Dict
 
-from models.tool import REFERENCE_INSERT, ToolDef, ToolOrientation, ToolDirection, ToolType
+from models.tool import (REFERENCE_INSERT, REFERENCE_TYPE, ToolDef, ToolOrientation,
+                         ToolDirection, ToolType)
 
 
 # ---------------------------------------------------------------------------
@@ -45,6 +46,10 @@ class ToolCardData:
     blade_width: float = 0.0
     iso_code: str = ""      # full ISO insert code, e.g. "CNMG432" (optional)
     ic: float = 0.0         # insert inscribed circle / blade length, inches; 0 = from iso_code
+    # A Reference tool read from the pre-type row form "type=custom|insert=QCTP
+    # Master Tool" (F9). It is saved back in that form, so an unchanged row stays
+    # byte-identical; choosing a type on the card clears it.
+    legacy_reference: bool = False
 
 
 # ---------------------------------------------------------------------------
@@ -60,6 +65,7 @@ TOOL_TYPES: List[str] = [
     "Grooving/Parting",
     "Knurling",
     "Custom",
+    REFERENCE_TYPE,         # setting datum, no cutting edge (QCTP master); F9
 ]
 
 # Valid LinuxCNC orientations (Q) per tool type, first = default. Per the
@@ -79,6 +85,8 @@ TYPE_ORIENTATIONS: Dict[str, List[int]] = {
     "Grooving/Parting": [2, 1, 6], # OD blade: chuck-side, tailstock-side corner, centre
     "Knurling": [9],
     "Custom": [1, 2, 3, 4, 5, 6, 7, 8, 9],
+    # No cutting corner: Q9 (centre). The card hides Q; a saved Q is kept.
+    REFERENCE_TYPE: [9],
 }
 
 TYPE_INSERTS: Dict[str, List[str]] = {
@@ -90,14 +98,14 @@ TYPE_INSERTS: Dict[str, List[str]] = {
     "Grooving/Parting": ["Grooving", "Custom"],
     "Knurling": ["Custom"],
     "Custom": ["CNMG", "CCMT", "WNMG", "DNMG", "DCMT", "VNMG", "TNMG", "SNMG", "RCMT",
-               "60° UN/Metric", "55° Whitworth", "ACME", "Grooving", REFERENCE_INSERT,
-               "Custom"],
+               "60° UN/Metric", "55° Whitworth", "ACME", "Grooving", "Custom"],
+    REFERENCE_TYPE: [REFERENCE_INSERT],   # hidden on the card; written for older readers
 }
 
 
 def is_reference_card(card: "ToolCardData") -> bool:
-    """True when the card's insert marks it as a reference (non-cutting) tool."""
-    return card.insert_code == REFERENCE_INSERT
+    """True when the card's type is Reference (a non-cutting setting tool)."""
+    return card.tool_type == REFERENCE_TYPE
 
 
 # ---------------------------------------------------------------------------
@@ -114,6 +122,7 @@ _CARD_TYPE_TO_TOOL_TYPE: Dict[str, ToolType] = {
     "Grooving/Parting": ToolType.GROOVING,
     "Knurling": ToolType.TURNING,
     "Custom": ToolType.TURNING,
+    REFERENCE_TYPE: ToolType.TURNING,     # never planned with: ToolDef.is_reference
 }
 
 # Mapping from GUI tool_type string to pipeline ToolDirection
@@ -126,6 +135,7 @@ _CARD_TYPE_TO_DIRECTION: Dict[str, ToolDirection] = {
     "Grooving/Parting": ToolDirection.NEUTRAL,
     "Knurling": ToolDirection.NEUTRAL,
     "Custom": ToolDirection.NEUTRAL,
+    REFERENCE_TYPE: ToolDirection.NEUTRAL,
 }
 
 
@@ -197,7 +207,9 @@ def tool_def_to_tool_card(tool: ToolDef) -> ToolCardData:
         - tool_type: ToolType enum + direction → string
     """
     # Determine GUI tool_type from pipeline ToolType + direction
-    if tool.tool_type == ToolType.TURNING:
+    if tool.is_reference:
+        card_type = REFERENCE_TYPE
+    elif tool.tool_type == ToolType.TURNING:
         if tool.direction == ToolDirection.LEFT:
             card_type = "Turning LH"
         else:

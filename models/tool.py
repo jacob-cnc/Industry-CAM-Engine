@@ -96,18 +96,22 @@ class ToolDef:
     front_angle: float = 0.0
     back_angle: float = 0.0
     # A reference tool (the QCTP master, T99 in this shop) is a setting datum
-    # with no cutting edge: the Tools tab marks it by its insert
-    # (REFERENCE_INSERT below). Its moves can't be swept, so the
-    # Generate checks leave them out and say so (feature F9, 2026-12-09); every
-    # other tool in the same program is still checked.
+    # with no cutting edge: its Tools-tab type is REFERENCE_TYPE (below). Its
+    # moves can't be swept, so the Generate checks leave them out and say so
+    # (feature F9, 2026-12-09); every other tool in the same program is still
+    # checked.
     is_reference: bool = False
 
 
-# The insert that marks a REFERENCE tool: the quick-change tool post master
-# (T99 in this shop's table, "insert=QCTP Master Tool"), used to set the Z
-# datum, with no cutting edge (D0 I0 J0). It is the only way a tool becomes a
-# reference tool (tools.tool_card_data.tool_card_to_tool_def); the tool number
-# plays no part.
+# The Tools-tab type of a REFERENCE tool (owner ruling on PR #19, 2026-12-09).
+# It is the only thing that makes a tool a reference tool
+# (tools.tool_card_data.tool_card_to_tool_def); number and insert play no part.
+# Stored in the tool table's comment metadata (type=reference), which LinuxCNC
+# carries but never reads.
+REFERENCE_TYPE = "Reference"
+# The insert a reference tool carries, and the pre-type marker: a row saved as
+# "type=custom|insert=QCTP Master Tool" (today's T99) loads as REFERENCE_TYPE
+# (tools.tool_table_io.deserialize_tool), with no table edit.
 REFERENCE_INSERT = "QCTP Master Tool"
 
 

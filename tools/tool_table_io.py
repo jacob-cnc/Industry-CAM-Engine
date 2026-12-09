@@ -24,6 +24,7 @@ import tempfile
 from urllib.parse import quote, unquote
 from typing import List
 
+from models.tool import REFERENCE_INSERT, REFERENCE_TYPE
 from tools.tool_card_data import ToolCardData
 
 
@@ -40,6 +41,9 @@ _TYPE_TO_KEY = {
     "Grooving/Parting": "grooving_parting",
     "Knurling": "knurling",
     "Custom": "custom",
+    # F9. Comment metadata only: LinuxCNC reads T P X Z D I J Q and keeps the
+    # comment untouched, so the type changes nothing the controller uses.
+    REFERENCE_TYPE: "reference",
 }
 
 _KEY_TO_TYPE = {v: k for k, v in _TYPE_TO_KEY.items()}
@@ -81,6 +85,9 @@ def serialize_tool(tool: ToolCardData) -> str:
 
     # Build metadata comment
     type_key = _TYPE_TO_KEY.get(tool.tool_type, "custom")
+    if tool.tool_type == REFERENCE_TYPE and tool.legacy_reference:
+        type_key = "custom"          # the form it was read in (F9 migration): unchanged row
+
     blade_str = f"{tool.blade_width:.3f}"
     metadata = (
         f"ice=2|xwear={tool.x_wear:.9f}|zwear={tool.z_wear:.9f}|"
@@ -227,10 +234,17 @@ def deserialize_tool(line: str, *, unversioned_x_units: str | None = None) -> To
             f"T{int(words['T'])} has unusable wear metadata (xwear="
             f"{metadata.get('xwear')!r}, zwear={metadata.get('zwear')!r}); both must be "
             "real numbers. Re-enter this tool's wear on the Tools tab.")
+    tool_type = _KEY_TO_TYPE.get(metadata.get("type", ""), "Turning RH")
+    insert_code = (unquote(metadata.get("insert", "CNMG")) if version
+                   else metadata.get("insert", "CNMG"))
+    # F9: before the Reference type the QCTP master was a Custom tool with this
+    # insert (today's T99). It loads as a Reference tool with no table edit.
+    legacy_reference = tool_type == "Custom" and insert_code == REFERENCE_INSERT
     return ToolCardData(
         tool_number=int(words["T"]),
-        tool_type=_KEY_TO_TYPE.get(metadata.get("type", ""), "Turning RH"),
-        insert_code=unquote(metadata.get("insert", "CNMG")) if version else metadata.get("insert", "CNMG"),
+        tool_type=REFERENCE_TYPE if legacy_reference else tool_type,
+        insert_code=insert_code,
+        legacy_reference=legacy_reference,
         orientation=int(words.get("Q", 0)),
         description=unquote(metadata.get("desc", "")) if version else metadata.get("desc", comment.strip() if not metadata else ""),
         nose_radius=words.get("D", 0.0) / 2.0,
