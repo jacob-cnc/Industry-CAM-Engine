@@ -90,3 +90,11 @@ def test_sensible_groove_and_thread_pass():
     code, errors, crit = _generate([_profile(1, OD_SEGS), _groove(2, tool=3, start_dia=0.9),
                                     _thread(3, tool=2)])
     assert code and not errors and crit == 0, errors
+
+
+def test_profile_with_a_handless_tool_is_refused(tmp_path):
+    """Campaign D9: a Custom-type card (no hand) with a nose radius used for a
+    profile got a G40 contour - nose never compensated."""
+    from tests.integration.test_multiblock_program import _resolver
+    code, errors, _ = _generate([_profile(1, OD_SEGS, tool=3)])   # fixture T3: Custom, R.016
+    assert code == ""

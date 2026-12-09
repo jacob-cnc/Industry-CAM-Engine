@@ -1728,9 +1728,18 @@ class ProgramTab(QWidget):
         says which way the cutting corner points; Q5/Q7/Q9 (pointing along Z,
         round) are not checked.
         """
-        from models.tool import ToolType
+        from models.tool import ToolType, ToolDirection
         q = int(getattr(tool_def.orientation, "value", tool_def.orientation) or 0)
         name = f"T{tool_def.tool_number}"
+        # campaign D9 (2026-12-08): a tool with no hand (card type Custom,
+        # Grooving, Threading, Knurling) gets a G40 contour - its nose radius
+        # is never compensated and tapers / arcs come out off size.
+        if tool_def.direction == ToolDirection.NEUTRAL and tool_def.nose_radius > 1e-4:
+            raise ValueError(
+                f"{name} ({role}) has no cutting hand (its Tools-tab type is not Turning "
+                f"RH/LH or Boring Bar), so its R{tool_def.nose_radius:.4f} nose can't be "
+                f"compensated and block '{block.display_label}' would cut tapers and arcs off "
+                f"size. Set {name}'s type in the Tools tab, or choose a turning / boring tool.")
         if mode == "od" and (tool_def.tool_type == ToolType.BORING or q in self._ID_ORIENTATIONS):
             raise ValueError(
                 f"{name} ({role}) is an inside/boring tool (Q{q}) but block "
