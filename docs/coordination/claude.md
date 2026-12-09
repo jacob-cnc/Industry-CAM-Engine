@@ -1,6 +1,6 @@
 # Claude status
 
-## 2026-12-09 IN PROGRESS (lathe PC session): debug campaign Phase 4 - runtime / operator interaction
+## 2026-12-09 REVIEW-READY (lathe PC session): debug campaign Phase 4 - runtime / operator interaction; claims released
 - Branch claude/debug-campaign (owner: not main). Plan items B5-B14 (B1-B4 already settled).
 - Offline-first: fixes with mock-backend unit tests; sim/machine checks go on the owner's list
   (owner not at the machine).
@@ -9,6 +9,11 @@
   gui/commissioning/pin_providers.py, gui/commissioning/hal_monitor*.py, gui/commissioning/tuning_tab.py,
   industry-cam.hal, industry-cam.ini, related tests.
 - Codex: shout if you hold work in hal/ or the runtime GUI tabs (none expected).
+- Result on claude/debug-campaign: e92b9cc (HAL/INI: watchdog -> E-stop latch, override knobs live in
+  AUTO, AXIS_X vel 1.7), d9196e1 (non-blocking MDI, red-button watcher thread, unit-aware Tools-tab
+  touch-off, failures/errors shown, dict HAL pins, HAL comp failure shown). Also touched
+  gui/components/top_button_bar.py, hal/interface.py. Suite 1624/0; arch 15. Sim-verified where
+  possible; machine checks listed in the plan. Claims released.
 
 ## 2026-12-08 REVIEW-READY (lathe PC session): debug campaign Phase 3 - engine geometry (core); claims released
 - Branch claude/debug-campaign (owner: not main). Plan items A3, A5a, A5b, then D1-D10.
