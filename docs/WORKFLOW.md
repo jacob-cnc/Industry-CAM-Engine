@@ -1,8 +1,9 @@
 # Team Workflow
 
-This workflow coordinates development across the NX/Kiro Windows computer, the
-Linux lathe controller/Claude environment, and the Windows Codex/CAD/CAM/mill
-computer.
+This workflow coordinates development across the NX/Kiro Crew Windows computer,
+the Linux lathe controller/Claude environment, and Codex. How the agents hand
+work to each other (issues, claims, review, the Gate) is the team protocol:
+`docs/coordination/README.md` on branch `agent-sync`, revision 2.
 
 ## Source of Truth
 
@@ -14,14 +15,16 @@ computer.
 
 ## Roles
 
-| Environment | Primary Responsibilities |
+| Environment | Strengths |
 |---|---|
-| NX/Kiro Windows PC | CAD ground truth, CAM comparison, geometry specifications |
-| Linux lathe/Claude | Live commissioning, LinuxCNC integration, tuning |
-| Windows Codex PC | Integration, architecture review, testing, documentation, releases, mill bridge |
+| NX/Kiro Crew Windows PC | NX2506 ground truth, orchestration and parallel review, Windows twin of the lathe runtime (`scripts/twin.ps1`) |
+| Linux lathe/Claude | **The Gate:** deploys, machine tests and measured behavior, with the owner; LinuxCNC integration and tuning |
+| Codex | Integration, architecture review, testing, documentation |
+| CI `lathe-twin` | Shared software verifier: Debian 12, the lathe's packages, LinuxCNC `rs274` |
 
-These are defaults, not ownership barriers. Every contributor follows the same
-verification and handoff rules.
+Scope is equal (owner, 2026-12-09): any agent may take any item. The one
+exclusive role is the Gate. Every contributor follows the same verification and
+handoff rules.
 
 ## Work Item Lifecycle
 
@@ -125,6 +128,10 @@ A branch is ready to merge when:
 - Current-state and risk documents are updated when needed.
 - Motion-affecting work clearly states software-verified versus machine-verified.
 - Deployment and rollback implications are known.
+- An agent other than the author has reviewed the head commit (`Reviewed: <agent> @ <commit>`);
+  for a Kiro-authored PR an independent `kiro-review` reviewer counts (protocol r2.1).
+- For `main`: the Gate (Claude on the lathe PC) and the owner have reviewed its live
+  machine and software behavior together. Only the owner merges.
 
 ## Release and Known-Good Markers
 
@@ -147,5 +154,5 @@ At the end of a meaningful session:
 2. Write or update the handoff.
 3. Update `docs/CURRENT_STATE.md` if machine or project status changed.
 4. Update `docs/RISK_REGISTER.md` if a risk was created, changed, or closed.
-5. Push the branch or known-good main state.
+5. Push your own branch (Kiro builds stay on `kiro/*`). Only the owner merges to `main`.
 6. Notify the project-coordination thread with the commit and exact next step.
