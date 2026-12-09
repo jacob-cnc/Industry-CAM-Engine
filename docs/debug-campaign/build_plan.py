@@ -23,7 +23,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 
 TITLE = "Industry-CAM Debug Campaign - Plan & Progress"
 STARTED = "2026-12-08"
-REVISION = 8  # bump on every rebuild that changes content
+REVISION = 9  # bump on every rebuild that changes content
 
 BASELINE = [
     ("Milestone (roll back here)",
@@ -100,11 +100,11 @@ ITEMS = [
     # ---------------- Phase 3 ----------------
     ("PHASE", "3", "Engine geometry", "", "", ""),
     ("A3", "P0", "Arc dipping below end vertex -> roughing gouge, SUCCESS",
-     "Close the part at the deepest Z; assert single-face zones. Probe p7.py reproduces.", "open", ""),
-    ("A5a", "P0", "ID with no pilot hole bores from solid", "Block the input.", "open", ""),
-    ("A5b", "P0", "X start > first diameter leaves an uncut lip", "Block or face it.", "open", ""),
-    ("D1", "P2", "Offset-contour roughing drops outer passes on kernel failure", "", "open", ""),
-    ("D2", "P2", "Contour pass silently truncated on chain gap", "", "open", ""),
+     "Close the part at the deepest Z; assert single-face zones. Probe p7.py reproduces.", "done", "Closure drops to .002 below the deepest Z (kernel); a multi-region part raises (f48e6df)"),
+    ("A5a", "P0", "ID with no pilot hole bores from solid", "Block the input.", "done", "ID profile with no pilot hole refused: drill first (b7de4c4)"),
+    ("A5b", "P0", "X start > first diameter leaves an uncut lip", "Block or face it.", "revised", "NOT changed: by the owner's 2026-11-12 convention stock is proud of Z0 only inside the face band; every saved ID program sets X start inside the bore. OWNER DECISION: warn, refuse, or leave?"),
+    ("D1", "P2", "Offset-contour roughing drops outer passes on kernel failure", "", "done", "Clip/offset/edge failures raise; split pass refused (was: roughing ended early / implicit feed across a gap) (83b5ab7)"),
+    ("D2", "P2", "Contour pass silently truncated on chain gap", "", "done", "Chain by closest end within .0001; a real gap raises. Restored dropped tiny edges in 4 saved programs (83b5ab7)"),
     ("D3", "P2", "Face planner x_level = z_level (fake validated face moves)", "", "open", ""),
     ("D4", "P2", "Single diagonal contour exit blocks ball/convex parts", "", "open", ""),
     ("D5", "P2", "Multi-face zones checked on first face only", "", "open", ""),
@@ -164,6 +164,15 @@ ITEMS = [
      "open", "Owner decision 2026-12-08: live checkout moves only after the campaign"),
 ]
 
+MACHINE_TESTS = [
+    "Jog: no arrow-key jogging; handwheels jog in every mode; Manual tab has no Speed row.",
+    "Compound slide: activating it selects Medium; a taper and an arc in Medium look right; picking another mode keeps compound on.",
+    "Tuning tab (commissioning): opens with the INI's values (not 8000 / P 1000); Save/Apply disabled until loaded. Do NOT press Save unless intended.",
+    "Red cycle-pause button (cca4831, never machine-run): pause/resume during a program, incl. while Generate is busy.",
+    "Multi-block program (e.g. Cap Screw: profile T4 + thread T2): air-cut above the part - block-end retract to park, M0 tool change, thread approach along X1.05/clear line, single M2 at the end.",
+    "Any saved program: regenerate and compare with the old .ngc before cutting (corpus shows identical motion except tiny restored edges in offset-roughing programs).",
+]
+
 PARKING_LOT = [
     "Drilling-cycle branches (feat/drilling-cycles-phase1/2/2b) on GitHub, unmerged.",
     "Live checkout still on claude/red-button-via-gui; moving it to claude/debug-campaign is the owner's call.",
@@ -194,6 +203,8 @@ LOG = [
     ("2026-12-08", "Phase 2 complete (6c0b8ac, c2019f8, 825d292). 26 corpus/owner programs (live table): only change = "
                    "Test Run Program (T99, no tool geometry) now blocked; no motion change anywhere. Suite 1586/0. "
                    "Also fixed: material worker QThread destroyed while running (aborted the process)."),
+    ("2026-12-08", "Phase 3 in progress: A3 f48e6df, A5a b7de4c4, D1/D2 83b5ab7. A5b left for owner (convention). Owner away "
+                   "from the machine: continue offline, machine checks collected in 'Needs testing at the machine'."),
 ]
 
 # ---------------------------------------------------------------------------
@@ -239,6 +250,7 @@ def build_html():
     base = "".join(f"<tr><td class=k>{e(k)}</td><td>{e(v)}</td></tr>" for k, v in BASELINE)
     rules = "".join(f"<li>{e(r)}</li>" for r in RULES)
     park = "".join(f"<li>{e(p)}</li>" for p in PARKING_LOT)
+    mtests = "".join(f"<li>&#9744; {e(t)}</li>" for t in MACHINE_TESTS)
     log = "".join(f"<tr><td class=k>{e(d)}</td><td>{e(t)}</td></tr>" for d, t in LOG)
     built = datetime.datetime.now().strftime("%Y-%m-%d %H:%M")
     return f"""<!doctype html><html><head><meta charset="utf-8"><title>{e(TITLE)}</title>
@@ -271,6 +283,7 @@ source: docs/debug-campaign/build_plan.py (branch docs/debug-campaign)</div>
 <div class=meta>P0 silent wrong motion / gouge / crash &middot; P1 runtime &amp; operator &middot;
 P2 correctness &middot; P3 hygiene. Crossed out = done or dropped.</div>
 <table>{''.join(rows)}</table>
+<h2>Needs testing at the machine (owner present, low speed / air cut)</h2><ul style="list-style:none;margin-left:4pt">{mtests}</ul>
 <h2>Parking lot (not in scope unless the owner pulls it in)</h2><ul>{park}</ul>
 <h2>Progress log</h2><table>{log}</table>
 </body></html>"""
