@@ -164,8 +164,12 @@ def drilling_problems(code, blocks):
                     and abs(m[2] - r_plane) < 1e-9)
         if any(m[1] != 0.0 for m in on_center[:leave + 1]):
             probs.append("a drilling move inside the cycle is off center")
-        if any(m[1] != 0.0 or m[2] < r_plane for m in mv[:start] if m[0] != 4):
-            probs.append("approach not along the centreline from park Z")
+        # before it (tool change at park, X to the centreline): all at park Z,
+        # in front of the clearance plane, ending on center
+        pre = [m for m in mv[:start] if m[0] != 4]
+        if (not pre or pre[-1][1] != 0.0 or pre[0][2] < r_plane
+                or any(m[2] != pre[0][2] for m in pre)):
+            probs.append(f"approach not along the centreline from park Z: {pre}")
         deepest = r_plane
         for g, _x, z in mv:
             if g == 1:
