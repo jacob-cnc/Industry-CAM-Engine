@@ -62,9 +62,13 @@ def test_manual_tab_has_no_jog_speed_control(tab):
 
 
 def _activate_compound(tab):
+    # The mock backend is shared across the suite; earlier tests can leave it
+    # machine-off or out of MANUAL. This test is about the jog-mode choice,
+    # not the interlocks, so clear the interlock explicitly.
     be = tab._backend
     with mock.patch.object(type(be), "compound_routing_available", True, create=True), \
-            mock.patch.object(be, "set_compound_routing", return_value=True, create=True):
+            mock.patch.object(be, "set_compound_routing", return_value=True, create=True), \
+            mock.patch.object(tab, "_compound_interlock_reason", return_value=None):
         tab._compound_activate()
 
 
