@@ -1,8 +1,9 @@
 # Industry-CAM Feature Plan (after the debug campaign)
 
-Started 2026-12-09 · revision 3 · living plan: edit this file as work lands (cross out with `~~ ~~` when done or dropped).
+Started 2026-12-09 · revision 4 · living plan: edit this file as work lands (cross out with `~~ ~~` when done or dropped).
 
 **Status values:**
+- GitHub issues and PRs are the live board (protocol r2.1). This file records the scope and the owner's picks.
 - **PROPOSED:** suggested, waiting for the owner to pick it.
 - **OPEN:** picked, not started.
 - **ACTIVE:** being worked on now.
@@ -42,8 +43,8 @@ Priority: **P1** = safety, or a job is waiting on it · **P2** = clear operator 
 
 | ID | Pri | Item | Status |
 |---|---|---|---|
-| F1 | P1 | **Drilling cycles: integrate the owner's three drilling branches.**<br>**What's built** (2026-11-21; spec in `.kiro/specs/drilling-cycles`; tasks 1-8 done):<br>• On-center drilling with explicit G0/G1/G4 pecks along Z. It does not use G83, which drills along Y in G18.<br>• A Program-tab panel, drill tools on the Tools tab, and a drill outline.<br>**Work:**<br>• Merge onto the campaign branch (one conflict, in `gui/program_tab.py`).<br>• Check it against the campaign fixes: clear-line approach and departure, the Generate rapid-collision check, the tool-change park, the engine header, and M1 before the block.<br>• Run it through rs274 and the sim.<br>• Add the air-cut steps to the machine checklist.<br>**Size:** M | PROPOSED |
-| F2 | P2 | **One-pass programs** (allowance 0, or allowance = the whole removal).<br>• `claude/zero-finish-allowance` merges cleanly.<br>• It is for the owner's .193 → .194 bore job: the allowance .001 form uses the finish tool at the finish feed.<br>• Work: re-run the suite on the campaign branch and check the new paths with the material sweep.<br>**Size:** S | PROPOSED |
+| F1 | P1 | **Drilling cycles: integrate the owner's three drilling branches.**<br>**What's built** (2026-11-21; spec in `.kiro/specs/drilling-cycles`; tasks 1-8 done):<br>• On-center drilling with explicit G0/G1/G4 pecks along Z. It does not use G83, which drills along Y in G18.<br>• A Program-tab panel, drill tools on the Tools tab, and a drill outline.<br>**Work:**<br>• Merge onto the campaign branch (one conflict, in `gui/program_tab.py`).<br>• Check it against the campaign fixes: clear-line approach and departure, the Generate rapid-collision check, the tool-change park, the engine header, and M1 before the block.<br>• Run it through rs274 and the sim.<br>• Add the air-cut steps to the machine checklist.<br>**Size:** M <br>→ Wave 1 (owner, 2026-12-09): issue [#13](https://github.com/jacob-cnc/Industry-CAM-Engine/issues/13), PR [#20](https://github.com/jacob-cnc/Industry-CAM-Engine/pull/20) (Kiro; reviewed; needs-gate). | REVIEW |
+| F2 | P2 | **One-pass programs** (allowance 0, or allowance = the whole removal).<br>• `claude/zero-finish-allowance` merges cleanly.<br>• It is for the owner's .193 → .194 bore job: the allowance .001 form uses the finish tool at the finish feed.<br>• Work: re-run the suite on the campaign branch and check the new paths with the material sweep.<br>**Size:** S <br>→ Wave 1: issue [#14](https://github.com/jacob-cnc/Industry-CAM-Engine/issues/14), PR [#21](https://github.com/jacob-cnc/Industry-CAM-Engine/pull/21) (Kiro; reviewed; needs-gate). This found F19 and F20. | REVIEW |
 | ~~F3~~ | P3 | ~~**QSettings test isolation.**~~<br>• `fix/qsettings-test-isolation` merges cleanly.<br>• The suite stops touching the real settings store.<br>**Size:** S<br>→ Already landed: the same patch is `3075c2d`, which is on main and in `claude/debug-campaign` (Kiro, 2026-12-09; confirmed with `git cherry`). | DONE |
 | ~~F4~~ | P2 | ~~**Extra Slow MPG jog preset.**~~<br>• The branch shifts the jog-mode indexes: index 4 becomes a new, faster Medium.<br>• `COMPOUND_JOG_MODE_INDEX` = 4 and `DEFAULT_JOG_MODE_INDEX` shift with it.<br>• It changes `industry-cam.hal`, so it waits until after the machine test and needs a machine check.<br>**Size:** S<br>→ **Owner, 2026-12-09:** any changes from the Extra Slow addition are OK, including the shifted defaults. Take the branch as-is.<br>→ Already landed: the same patch is `a71a4e5`, which is on main and in `claude/debug-campaign`. Both indexes are 4, which is the new Medium in the six-entry list, so nothing is left to do. | DONE |
 
@@ -51,11 +52,20 @@ Priority: **P1** = safety, or a job is waiting on it · **P2** = clear operator 
 
 | ID | Pri | Item | Status |
 |---|---|---|---|
-| F5 | P1 | **Refuse an OD-orientation tool on an ID groove or ID thread.**<br>• Today a Q1/Q2/Q6 tool on an ID block is caught only by the rapid check, late and with a cryptic message.<br>• Refuse it at the block, with a plain message that names the tool and the orientation it needs.<br>**Size:** S | PROPOSED |
-| F6 | P1 | **ID groove or thread deeper than the pilot hole.**<br>• The ID clear line assumes the pilot runs at least as deep as the groove or thread.<br>• Check the block depth against the pilot depth, and refuse with the numbers.<br>**Size:** S | PROPOSED |
+| F5 | P1 | **Refuse an OD-orientation tool on an ID groove or ID thread.**<br>• Today a Q1/Q2/Q6 tool on an ID block is caught only by the rapid check, late and with a cryptic message.<br>• Refuse it at the block, with a plain message that names the tool and the orientation it needs.<br>**Size:** S <br>→ Wave 1: issue [#15](https://github.com/jacob-cnc/Industry-CAM-Engine/issues/15), PR [#18](https://github.com/jacob-cnc/Industry-CAM-Engine/pull/18) (Kiro; also adds Grooving Internal; needs-gate). | REVIEW |
+| F6 | P1 | **ID groove or thread deeper than the pilot hole.**<br>• The ID clear line assumes the pilot runs at least as deep as the groove or thread.<br>• Check the block depth against the pilot depth, and refuse with the numbers.<br>**Size:** S <br>→ Wave 1: issue [#16](https://github.com/jacob-cnc/Industry-CAM-Engine/issues/16). Owner ruling, option A: a pilot depth per ID block (blank = through to the stock back face). Kiro is building it, stacked on #18. | ACTIVE |
 | F7 | P2 | **Per-block park for thread and groove blocks.**<br>• Thread and groove blocks use the first profile block's park; profile blocks use their own.<br>• Give each block its own park, or use one program park, and check the move between them.<br>**Size:** M | PROPOSED |
 | F8 | P1 | **Boring-bar minimum-bore check.**<br>• No check models the bar body. With the .180 min-bore carbide bar in a .1875 pilot, a rub on the back of the bar is invisible to every check.<br>• Add a Min bore field to boring tools, and refuse a block whose pilot or path is smaller.<br>• `grooving_planner`'s pilot − .050 clear line has the same gap.<br>• This is a check only, not the per-block retract the owner declined.<br>**Size:** M | PROPOSED |
-| F9 | P3 | **Reference programs that use T99 (QCTP master) can be sent to Edit/Run again.**<br>• The Generate check now needs tool geometry, so Test Run Program is refused.<br>• Fix: give T99 a geometry, or let the check skip a reference tool explicitly.<br>**Size:** S | PROPOSED |
+| F9 | P3 | **Reference programs that use T99 (QCTP master) can be sent to Edit/Run again.**<br>• The Generate check now needs tool geometry, so Test Run Program is refused.<br>• Fix: give T99 a geometry, or let the check skip a reference tool explicitly.<br>**Size:** S <br>→ Wave 1: issue [#17](https://github.com/jacob-cnc/Industry-CAM-Engine/issues/17), PR [#19](https://github.com/jacob-cnc/Industry-CAM-Engine/pull/19) (Kiro; needs-gate). | REVIEW |
+
+### Added 2026-12-09 (found in Wave 1; owner rulings on the issues)
+
+| ID | Pri | Item | Status |
+|---|---|---|---|
+| F18 | P1 | **Grooving programs the corner that the tool's Q names (OD and ID)** ([#22](https://github.com/jacob-cnc/Industry-CAM-Engine/issues/22)).<br>• Today the planner always programs the +Z edge (R-015), so a Q2 tool touched off on its chuck-side corner cuts one blade width toward the tailstock.<br>• Owner: OD groove tools are touched off on the chuck-side corner; follow LinuxCNC's Q convention. | ACTIVE (Kiro) |
+| F19 | P2 | **Face passes only when they remove material** ([#23](https://github.com/jacob-cnc/Industry-CAM-Engine/issues/23)).<br>• Found in F2: an OD with X start 0 and Z start within the allowance gets face passes in the air. | ACTIVE (Kiro) |
+| F20 | P2 | **Cleanup skips the profile's first point when an OD's X start is outside it** ([#24](https://github.com/jacob-cnc/Industry-CAM-Engine/issues/24)).<br>• Grouped with the contour overhaul ([#25](https://github.com/jacob-cnc/Industry-CAM-Engine/issues/25)), after the campaign. Until then, use the staircase strategy wherever contour fails. | after-campaign |
+| — | — | **Contour toolpaths: debug and overhaul** ([#25](https://github.com/jacob-cnc/Industry-CAM-Engine/issues/25)); **face-pass integration into profile blocks** ([#26](https://github.com/jacob-cnc/Industry-CAM-Engine/issues/26), the owner's ideas, explore only). | after-campaign |
 
 ### Phase 3: responsiveness on the N150
 
@@ -102,3 +112,4 @@ Things found during the work. Not in scope unless the owner pulls them in.
 | 2026-12-09 | **r1:** plan written while the debug campaign waits for its machine test. All items PROPOSED.<br>Trial merges onto `claude/debug-campaign`: drilling has 1 conflict (`gui/program_tab.py`); the other three merge cleanly. (F3 and F4 merged cleanly because they were already in.) |
 | 2026-12-09 | **r2:** the plan moved from PDF to this markdown file (owner).<br>F4 is OPEN: the owner accepts every change from the Extra Slow addition, including the shifted defaults. |
 | 2026-12-09 | **r3:** F3 and F4 marked DONE; both were already on main and the campaign branch (spotted by Kiro). Workflow follows team protocol r2.1. |
+| 2026-12-09 | **r4:** synced with GitHub. Wave 1 (F1, F2, F5, F6, F9) was opened by the owner through Kiro. Kiro's PRs #18-#21 are reviewed and need-gate, built into `gate/2026-12-09`. F18-F20 added from Wave 1 findings. |
