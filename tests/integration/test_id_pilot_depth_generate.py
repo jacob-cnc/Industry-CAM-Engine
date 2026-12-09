@@ -4,8 +4,8 @@ written; at the pilot depth, or with Pilot Depth blank (through, and every
 program saved before F6), it generates as before and runs to the end in
 LinuxCNC's interpreter (rs274; those tests skip without it and run in CI).
 
-The groove is cut in a blind 1.000 dia pilot, the 1-8 UNC thread in its
-.875 tap-drill pilot. Each block carries its own Pilot Depth.
+A 1-8 UNC thread and a groove below it, both in a blind .875 tap-drill
+pilot. Each block carries its own Pilot Depth.
 """
 import copy
 
@@ -19,7 +19,7 @@ from tools.tool_card_data import ToolCardData
 needs_rs274 = pytest.mark.skipif(not mb.RS274, reason="rs274 (LinuxCNC) not installed; CI runs it")
 
 GROOVE_T, THREAD_T = 5, 6
-GROOVE_PILOT, THREAD_PILOT = 1.0, 0.875
+PILOT = 0.875                     # 1-8 UNC tap drill; the groove is cut in it too
 
 
 def _thread_card():
@@ -37,7 +37,7 @@ def id_tools(monkeypatch, tmp_path):
 
 
 def _groove(pilot_depth=None, z_start=-0.6, z_end=-0.65, block_id=1):
-    b = mb._groove(block_id, tool=GROOVE_T, internal=True, start_dia=GROOVE_PILOT,
+    b = mb._groove(block_id, tool=GROOVE_T, internal=True, start_dia=PILOT,
                    z_start=z_start, z_end=z_end, depth=0.04)
     if pilot_depth is not None:
         b["params"]["pilot_depth"] = pilot_depth
@@ -49,7 +49,7 @@ def _thread(pilot_depth=None, end_z=-0.5, block_id=1):
     params = {"thread_v": 2, "thread_type": "UNC", "designation": "1-8 UNC",
               "thread_class": "2B", "form": "60", "is_internal": True,
               "x_start": 1.0, "x_end": 1.0, "start_z": 0.1, "end_z": end_z,
-              "pitch": 0.125, "pilot_dia": THREAD_PILOT, "spindle_rpm": 100.0,
+              "pitch": 0.125, "pilot_dia": PILOT, "spindle_rpm": 100.0,
               "num_passes": 6, "spring_passes": 1, "num_starts": 1, "entry_angle": 29.5,
               "tool_number": THREAD_T, "pitch_unit": "TPI"}
     if pilot_depth is not None:
@@ -141,7 +141,7 @@ def test_id_groove_at_or_above_its_pilot_generates_and_runs(id_tools, tmp_path, 
     code = mb.generate([_groove(pilot_depth)])
     run_dir = tmp_path / "rs274"
     run_dir.mkdir()
-    mb._check_all(code, run_dir, expect_tools=[GROOVE_T], pilot_dia=GROOVE_PILOT)
+    mb._check_all(code, run_dir, expect_tools=[GROOVE_T], pilot_dia=PILOT)
 
 
 @needs_rs274
@@ -150,7 +150,7 @@ def test_id_thread_at_its_pilot_depth_generates_and_runs(id_tools, tmp_path, pil
     code = mb.generate([_thread(pilot_depth)])
     run_dir = tmp_path / "rs274"
     run_dir.mkdir()
-    mb._check_all(code, run_dir, expect_tools=[THREAD_T], pilot_dia=THREAD_PILOT)
+    mb._check_all(code, run_dir, expect_tools=[THREAD_T], pilot_dia=PILOT)
 
 
 @needs_rs274
