@@ -23,7 +23,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 
 TITLE = "Industry-CAM Debug Campaign - Plan & Progress"
 STARTED = "2026-12-08"
-REVISION = 5  # bump on every rebuild that changes content
+REVISION = 7  # bump on every rebuild that changes content
 
 BASELINE = [
     ("Milestone (roll back here)",
@@ -68,21 +68,21 @@ ITEMS = [
     # ---------------- Phase 1 ----------------
     ("PHASE", "1", "Multi-block program assembly", "", "", ""),
     ("A1a", "P0", "2nd profile block's % ends the program",
-     "LinuxCNC stops at the embedded %; preview still draws the rest. Confirmed with rs274.", "active", ""),
+     "LinuxCNC stops at the embedded %; preview still draws the rest. Confirmed with rs274.", "done", "One writer per program; % / M2 only at the file ends (11c7e4e)"),
     ("A1b", "P0", "End retract computed from block 1's position",
-     "Runs after the inserted blocks -> diagonal rapid out through the bore.", "open", ""),
+     "Runs after the inserted blocks -> diagonal rapid out through the bore.", "done", "Each block retracts from its own last position; program end belongs to the last block (11c7e4e)"),
     ("A1c", "P0", "Groove/thread/tool-change rapids ignore stock",
-     "write_tool_change has no stock boundary (park X3 Z3 direct); groove stock size invented.", "open", ""),
+     "write_tool_change has no stock boundary (park X3 Z3 direct); groove stock size invented.", "done", "Thread/groove approach + depart along a clear line via park Z; no invented stock size (11c7e4e)"),
     ("A1d", "P1", "Duplicate N numbers across blocks",
-     "Run-From N can land in the wrong block.", "open", ""),
+     "Run-From N can land in the wrong block.", "done", "Unique N and O numbers. Also fixed: duplicate o9001 made the owner's Cap Screw program stop in LinuxCNC (11c7e4e)"),
     ("A1e", "P2", "Thread/groove-first program has no preamble/M2",
-     "Fails safe (rs274 rejects) but unusable.", "open", ""),
+     "Fails safe (rs274 rejects) but unusable.", "done", "write_program_start / write_program_end for thread/groove first or last (11c7e4e)"),
     ("A2a", "P0", "Profile block tool number never synced",
-     "Thread on T1 after finish on T4 gets no tool change.", "open", ""),
-    ("A2b", "P0", "Grooving/parting panel Tool field ignored", "", "open", ""),
+     "Thread on T1 after finish on T4 gets no tool change.", "done", "Tool changes follow writer.loaded_tool; profile block number tracks its roughing tool (11c7e4e)"),
+    ("A2b", "P0", "Grooving/parting panel Tool field ignored", "", "done", "Panel Tool field is the block's tool (11c7e4e)"),
     ("E2", "P1", "No test for multi-block assembly",
      "Write first: 2 profiles + groove + thread through rs274, assert PROGRAM_END + every block present.",
-     "open", ""),
+     "done", "tests/integration/test_multiblock_program.py: 8 cases via the real Program tab + rs274 (11c7e4e)"),
 
     # ---------------- Phase 2 ----------------
     ("PHASE", "2", "Safety net: fail closed, check what is emitted", "", "", ""),
@@ -168,6 +168,8 @@ PARKING_LOT = [
     "Drilling-cycle branches (feat/drilling-cycles-phase1/2/2b) on GitHub, unmerged.",
     "Live checkout still on claude/red-button-via-gui; moving it to claude/debug-campaign is the owner's call.",
     "PR #7/#8 superseded (close); PR #9 docs open.",
+    "Multi-block: thread/groove blocks use the FIRST profile block's park; profile blocks use their own. Different parks per block are not reconciled.",
+    "Multi-block: ID clear line assumes the pilot hole runs at least as deep as the ID groove/thread.",
 ]
 
 LOG = [
@@ -183,6 +185,9 @@ LOG = [
     ("2026-12-08", "Phase 0 complete: A6a ec9e394, A6b 0ce0237, A6c 92abe91, E1 a6403a6. Suite (live VNMG table) "
                    "1564/0; architecture 15 errors (baseline)."),
     ("2026-12-08", "Owner: live checkout moves to claude/debug-campaign only at campaign end (Z1). Phase 1 started."),
+    ("2026-12-08", "Phase 1 complete (11c7e4e). Found: the owner's real 2-block Cap Screw program never ran past its tool "
+                   "change in LinuxCNC (duplicate O-word o9001) - now runs to M2. Suite 1572/0; corpus: single-block "
+                   "motion identical to the milestone. Architecture 15 (baseline)."),
 ]
 
 # ---------------------------------------------------------------------------
