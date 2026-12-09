@@ -257,10 +257,20 @@ def test_ordinary_allowance_still_roughs_then_finishes(mode, x_profile, x_start)
 import re  # noqa: E402
 import shutil  # noqa: E402
 
-ID_FINISH = ToolDef(5, 0.004, 55.0, 0.10, ToolOrientation.ID_FRONT_RIGHT,
-                    ToolDirection.RIGHT, ToolType.BORING)
-OD_FINISH = ToolDef(6, 0.008, 55.0, 0.5, ToolOrientation.OD_FRONT_RIGHT,
-                    ToolDirection.RIGHT, ToolType.TURNING)
+# Tools as the lathe's table has them (tests/fixtures/tool.tbl T1 / T4): edge
+# angles I95 J175, and LinuxCNC Q3 (boring bar, corner +X-Z of the nose centre)
+# and Q2 (RH OD turning, -X-Z). The enum member names are legacy; only the Q
+# value matters (models/tool.py). The rs274 checks below sweep the real insert
+# outline, which they can only do for a tool with edge angles.
+_Q3, _Q2 = ToolOrientation(3), ToolOrientation(2)
+ID_ROUGH = ToolDef(1, 0.008, 80.0, 0.10, _Q3, ToolDirection.RIGHT, ToolType.BORING,
+                   front_angle=95.0, back_angle=175.0)
+ID_FINISH = ToolDef(5, 0.004, 55.0, 0.10, _Q3, ToolDirection.RIGHT, ToolType.BORING,
+                    front_angle=95.0, back_angle=175.0)
+OD_ROUGH = ToolDef(4, 0.016, 80.0, 0.5, _Q2, ToolDirection.RIGHT, ToolType.TURNING,
+                   front_angle=95.0, back_angle=175.0)
+OD_FINISH = ToolDef(6, 0.008, 55.0, 0.5, _Q2, ToolDirection.RIGHT, ToolType.TURNING,
+                    front_angle=95.0, back_angle=175.0)
 
 # (mode, x_profile, x_start): the owner's .193 -> .194 bore, a deeper bore, an OD
 ONE_PASS_CASES = [("id", 0.194, 0.193), ("id", 0.600, 0.500), ("od", 0.900, 1.000)]
@@ -270,9 +280,9 @@ FORMS = ["allowance_0", "allowance_is_removal"]
 def _one_pass(mode, x_profile, x_start, form, strategy="staircase"):
     removal = abs(x_profile - x_start)
     allow = 0.0 if form == "allowance_0" else removal
-    finish = ID_FINISH if mode == "id" else OD_FINISH
-    result, rough = _plan(mode=mode, x_profile=x_profile, x_start=x_start, allow=allow,
-                          strategy=strategy, finish_tool=finish)
+    rough, finish = (ID_ROUGH, ID_FINISH) if mode == "id" else (OD_ROUGH, OD_FINISH)
+    result, _ = _plan(mode=mode, x_profile=x_profile, x_start=x_start, allow=allow,
+                      strategy=strategy, tool=rough, finish_tool=finish)
     assert result.status in OK, [v.message for v in result.validations]
     return result, rough, finish
 
@@ -304,10 +314,18 @@ def test_one_pass_invariants(mode, x_profile, x_start, form):
     feeds = {m.feed for m in surface.moves if m.move_type == MoveType.FEED}
     assert feeds == {want_feed}
 
-    # ... it ends on the finished contour: every move at the profile diameter,
-    # and it runs the whole length
-    assert [m.x for m in surface.moves] == pytest.approx([x_profile] * len(surface.moves))
-    assert min(m.z for m in surface.moves) == pytest.approx(-0.400)
+    # ... its tip path (from where the pass starts, not only the move end points)
+    # reaches the contour's start point and from there IS the finished contour:
+    # straight down the profile diameter to full depth. Checking end points only
+    # missed an OD pass that ran from X start straight to the far end - a cone.
+    path = [(surface.x_level, surface.z_start)] + [(m.x, m.z) for m in surface.moves]
+    starts = [i for i, (x, z) in enumerate(path)
+              if abs(x - x_profile) < 1e-6 and abs(z) < 1e-6]
+    assert starts, f"the pass never reaches the contour start X{x_profile} Z0: {path}"
+    on_contour = path[starts[0]:]
+    assert [x for x, _ in on_contour] == pytest.approx([x_profile] * len(on_contour)), path
+    assert [z for _, z in on_contour] == sorted((z for _, z in on_contour), reverse=True)
+    assert on_contour[-1][1] == pytest.approx(-0.400)
 
     # nothing in the program cuts beyond the finished profile
     every = [m for p in (list(plan.face_passes) + list(plan.roughing_passes)
@@ -325,13 +343,45 @@ def test_one_pass_invariants(mode, x_profile, x_start, form):
     assert code.count("; === CLEANUP PASS") == (1 if form == "allowance_0" else 0)
 
 
+CHAMFER_OD = [{"type": "line", "x": 1.1, "z": 0.0}, {"type": "line", "x": 1.2, "z": -0.05},
+              {"type": "line", "x": 1.2, "z": -0.6}]
+
+
+def _chamfer_od(allow):
+    """OD with a .05 chamfer at the face, X start at the stock (no facing)."""
+    profile, stock, roughing, finishing = build_from_fields(
+        segments=CHAMFER_OD, stock_dia=1.4, x_start=1.4, z_start=0.05, z_end=-0.6,
+        mode="od", pilot_hole_dia=0.0, doc_dia=0.04, feed=0.006, strategy="staircase",
+        fin_allowance=allow, peck_enabled=False, peck_length=None, spindle_rpm=800,
+        finish_passes=1, finish_doc_dia=max(allow, 0.002), finish_feed=0.003,
+        tool_def=OD_ROUGH)
+    return execute(profile, stock, OD_ROUGH, roughing, finishing, finish_tool=OD_FINISH)
+
+
+@pytest.mark.parametrize("allow", [0.0, 0.002])
+def test_cleanup_reaches_the_contour_start_when_x_start_is_outside_it(allow):
+    """X start outside the contour start (no facing): the cleanup feeds inward
+    along the face to the contour's first point before following it. It used
+    to skip that point and run from X start straight to the next one - a
+    shallower bevel than the chamfer, or with no allowance a cone (issue #14)."""
+    result = _chamfer_od(allow)
+    assert result.status in OK, [v.message for v in result.validations]
+    (cleanup,) = result.plan_result.cleanup_passes
+    path = [(cleanup.x_level, cleanup.z_start)] + [(m.x, m.z) for m in cleanup.moves]
+    # the contour start is X1.1 Z0, offset by the allowance
+    first = next(i for i, (x, z) in enumerate(path) if abs(x - (1.1 + allow)) < 0.002)
+    assert path[first][1] == pytest.approx(allow / 2.0, abs=1e-6)       # at face level
+    assert all(x > path[first][0] for x, _ in path[:first])            # fed inward to it
+    assert path[first + 1] == pytest.approx((1.2 + allow, -0.05 + allow / 2.0), abs=0.002)
+
+
 def test_two_tool_program_with_an_allowance_still_changes_tools():
     """Regression guard for the tool-load rule: an ordinary allowance roughs
     with the roughing tool and changes to the finish tool exactly once."""
-    result, rough = _plan(mode="id", x_profile=0.600, x_start=0.500, allow=0.010,
-                          finish_tool=ID_FINISH)
+    result, _ = _plan(mode="id", x_profile=0.600, x_start=0.500, allow=0.010,
+                      tool=ID_ROUGH, finish_tool=ID_FINISH)
     code = GCodeWriter().write(result.plan_result)
-    assert _loaded_tools(code) == [rough.tool_number, ID_FINISH.tool_number]
+    assert _loaded_tools(code) == [ID_ROUGH.tool_number, ID_FINISH.tool_number]
 
 
 # --------------------------------------------------------------------------
@@ -374,6 +424,23 @@ def test_one_pass_runs_to_the_end_in_linuxcnc(mode, x_profile, x_start, form):
     assert not surface.is_empty
     if form == "allowance_is_removal":
         assert sections.rough.is_empty and sections.cleanup.is_empty
+
+
+@needs_rs274
+@pytest.mark.parametrize("allow", [0.0, 0.002])
+def test_chamfer_od_with_x_start_outside_runs_clean_in_linuxcnc(allow):
+    """The cleanup's face leg into the chamfer start runs under comp in
+    LinuxCNC, with no rapid into material and nothing left to remove."""
+    from validation.cut_regions import compute_sections, run_rs274
+    from validation.rapid_collision import check_rapids, operator_findings
+
+    plan = _chamfer_od(allow).plan_result
+    code = GCodeWriter().write(plan)
+    assert "PROGRAM_END" in run_rs274(code, [OD_ROUGH, OD_FINISH])
+    errors, _notes = operator_findings(check_rapids(code, plan))
+    assert errors == [], errors
+    sections = compute_sections(code, plan)
+    assert sections.ok, sections.notes
 
 
 @needs_rs274
