@@ -101,6 +101,18 @@ def test_groove_blade_width_and_corner():
     assert (min(rs), max(rs)) == pytest.approx((0.0, 0.4), abs=1e-9)     # away from the work
 
 
+@pytest.mark.parametrize("q,z_span", [(4, (-0.118, 0.0)), (3, (0.0, 0.118)),
+                                      (8, (-0.059, 0.059))])
+def test_internal_groove_blade_points_at_the_bore_wall(q, z_span):
+    """ID grooving tool (F5 ruling): the body runs from the tip toward the
+    centreline (-r, the air inside the bore); the Q corner sets the Z side."""
+    o = tool_outline(InsertSpec(q, 0.008, 0.0, 0.0, "groove", 0.4, blade_width=0.118))
+    zs = [p[1] for p in o.outline]
+    rs = [p[0] for p in o.outline]
+    assert (min(zs), max(zs)) == pytest.approx(z_span, abs=1e-9)
+    assert (min(rs), max(rs)) == pytest.approx((-0.4, 0.0), abs=1e-9)
+
+
 def test_unknown_size_is_drawn_nominal_and_says_so():
     o = tool_outline(InsertSpec(2, R, 95.0, 175.0, "C", 0.0))
     assert not o.size_known and any("unknown" in n for n in o.notes)

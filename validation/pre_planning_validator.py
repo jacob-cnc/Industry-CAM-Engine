@@ -11,6 +11,7 @@ from typing import List
 
 from models.profile import ClosedProfile, SegmentType, MachiningMode
 from models.stock import StockDef
+from models.tool import OD_ORIENTATIONS, ToolType
 from models.validation import ValidationResult, Severity
 from models.constants import TOLERANCE
 from geometry.arc_helpers import compute_arc_x_extremum, is_arc_within_x_bounds
@@ -184,3 +185,69 @@ def validate_profile(profile: ClosedProfile, stock: StockDef) -> List[Validation
             ))
 
     return results
+
+
+def validate_id_block_tool(tool, block_label: str, operation: str,
+                           role: str) -> List[ValidationResult]:
+    """Gate 1 for an inside (ID) block: refuse an outside (OD) tool.
+
+    An OD orientation (Q1/Q2/Q6, models.tool.OD_ORIENTATIONS) points the
+    cutting corner at the centreline, so inside a bore the insert faces away
+    from the wall it has to cut and its body sits where that wall is. Owner
+    slip 2026-11-09 (a boring bar on an OD profile) added this for profiles;
+    F5 (2026-12-09) applies it to ID grooves and ID threads, which before were
+    caught only by the whole-program rapid check, late and with a message
+    about a rapid. Q5/Q7/Q9 (along Z, centre) are not refused.
+
+    operation: what the block is, for the message ("ID profile", "ID groove",
+    "ID thread"); role: what the tool does in it ("roughing", "grooving", ...).
+    """
+    q = int(getattr(tool.orientation, "value", tool.orientation) or 0)
+    if q not in OD_ORIENTATIONS:
+        return []
+    name = f"T{tool.tool_number}"
+    return [ValidationResult(
+        severity=Severity.ERROR,
+        category="safety",
+        message=(f"{name} ({role}) is an OD tool: its orientation Q{q} points the cutting "
+                 f"corner toward the centreline. Block '{block_label}' is an {operation}, "
+                 f"which needs an inside tool with the corner pointing at the bore wall "
+                 f"(orientation Q3, Q4 or Q8)."),
+        recommendation=(f"Choose an inside tool for block '{block_label}', or, if {name} "
+                        f"really is an inside tool, correct its orientation in the Tools tab."),
+    )]
+
+
+# The corner the grooving planner programs on an ID groove: plunge Z is the
+# blade's +Z (tailstock-side) edge and the blade extends toward the chuck, with
+# the tip at the bore wall (+X) - LinuxCNC Q4 (planners/grooving_planner.py).
+ID_GROOVE_PROGRAMMED_Q = 4
+
+
+def validate_id_groove_corner(tool, block_label: str) -> List[ValidationResult]:
+    """Gate 1 for an ID groove cut with a grooving tool: its orientation must
+    be the corner the planner programs (Q4).
+
+    The planner emits the same plunge Z for every orientation, so with the
+    controlled point on another corner the blade cuts beside the groove the
+    block asks for: Q3 (chuck-side corner) one blade width toward +Z, Q8
+    (centre) half a blade width (PR #18 review, 2026-12-09; R-015). A
+    non-grooving tool (e.g. a boring bar) is not judged here. OD tools are
+    refused first by validate_id_block_tool.
+    """
+    if getattr(tool, "tool_type", None) != ToolType.GROOVING:
+        return []
+    q = int(getattr(tool.orientation, "value", tool.orientation) or 0)
+    if q == ID_GROOVE_PROGRAMMED_Q or q in OD_ORIENTATIONS:
+        return []
+    name = f"T{tool.tool_number}"
+    return [ValidationResult(
+        severity=Severity.ERROR,
+        category="safety",
+        message=(f"{name} (grooving) has orientation Q{q}, but block '{block_label}' is an "
+                 f"ID groove and the grooving planner programs the blade's tailstock-side "
+                 f"corner at the bore wall, which is Q{ID_GROOVE_PROGRAMMED_Q}. With Q{q} the "
+                 f"groove would be cut beside the Z range the block asks for."),
+        recommendation=(f"Set {name}'s orientation to Q{ID_GROOVE_PROGRAMMED_Q} in the Tools "
+                        f"tab and touch off that corner (bore-wall side, toward the tailstock)."),
+    )]

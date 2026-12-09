@@ -7,7 +7,7 @@ Compact grid layout showing all tool geometry fields inline:
 - Embedded OrientationGraphicWidget (160×160)
 
 X-axis values (offset and wear) are displayed as DIAMETER (×2 of stored radius).
-Blade width field is only visible when tool_type == "Grooving/Parting".
+Blade width field is only visible for grooving tool types (GROOVING_TYPES).
 A Reference tool (QCTP master, F9) shows only number, type, description,
 offsets and wear: no insert, orientation, nose radius, angles or graphic.
 
@@ -30,7 +30,8 @@ from gui.colors import COLORS, FONTS
 from gui.components.numeric_field import NumericField, NumericFieldConfig
 from gui.components.orientation_graphic import OrientationGraphicWidget
 from models.tool import REFERENCE_INSERT, REFERENCE_TYPE
-from tools.tool_card_data import ToolCardData, TOOL_TYPES, TYPE_ORIENTATIONS, TYPE_INSERTS
+from tools.tool_card_data import (ToolCardData, TOOL_TYPES, TYPE_ORIENTATIONS, TYPE_INSERTS,
+                                  GROOVING_TYPES)
 from tools.filter_cascade import get_valid_orientations, get_valid_inserts
 from tools.insert_geometry_lookup import get_angles
 
@@ -517,9 +518,10 @@ class ToolGeometryRow(QWidget):
         )
 
     def _update_blade_width_visibility(self, tool_type: str) -> None:
-        """Show blade width field only for Grooving/Parting tools; a Reference
-        tool's card shows only number, offsets, wear and description (F9)."""
-        self._blade_width_container.setVisible(tool_type == "Grooving/Parting")
+        """Show blade width field only for grooving tools (OD and internal); a
+        Reference tool's card shows only number, offsets, wear and description
+        (F9)."""
+        self._blade_width_container.setVisible(tool_type in GROOVING_TYPES)
         cutting = tool_type != REFERENCE_TYPE
         for w in (self._insert_combo, self._orient_combo, self._params_container,
                   self._orientation_graphic):

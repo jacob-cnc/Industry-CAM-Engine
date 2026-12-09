@@ -39,6 +39,7 @@ _TYPE_TO_KEY = {
     "Threading External": "threading_external",
     "Threading Internal": "threading_internal",
     "Grooving/Parting": "grooving_parting",
+    "Grooving Internal": "grooving_internal",
     "Knurling": "knurling",
     "Custom": "custom",
     # F9. Comment metadata only: LinuxCNC reads T P X Z D I J Q and keeps the

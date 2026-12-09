@@ -9,8 +9,8 @@ Zero Qt dependencies — pure data layer.
 from dataclasses import dataclass, field
 from typing import List, Dict
 
-from models.tool import (REFERENCE_INSERT, REFERENCE_TYPE, ToolDef, ToolOrientation,
-                         ToolDirection, ToolType)
+from models.tool import (ID_ORIENTATIONS, REFERENCE_INSERT, REFERENCE_TYPE, ToolDef,
+                         ToolOrientation, ToolDirection, ToolType)
 
 
 # ---------------------------------------------------------------------------
@@ -65,10 +65,14 @@ TOOL_TYPES: List[str] = [
     "Threading External",
     "Threading Internal",
     "Grooving/Parting",
+    "Grooving Internal",
     "Knurling",
     "Custom",
     REFERENCE_TYPE,         # setting datum, no cutting edge (QCTP master); F9
 ]
+
+# Grooving tool types; both show the blade width and draw a blade.
+GROOVING_TYPES = ("Grooving/Parting", "Grooving Internal")
 
 # Valid LinuxCNC orientations (Q) per tool type, first = default. Per the
 # LinuxCNC 2.9.6 manual Fig 2.16 for a FRONT-TOOL lathe, cutting corner relative
@@ -85,6 +89,14 @@ TYPE_ORIENTATIONS: Dict[str, List[int]] = {
     "Threading External": [6],     # symmetric insert pointing at the centreline
     "Threading Internal": [8],     # symmetric insert pointing at the bore wall
     "Grooving/Parting": [2, 1, 6], # OD blade: chuck-side, tailstock-side corner, centre
+    # ID blade (F5, owner 2026-12-09): only Q4, the bore-wall + tailstock-side
+    # corner. That is the corner the grooving planner programs (plunge Z = the
+    # blade's +Z edge, blade toward the chuck:
+    # planners/grooving_planner.compute_plunge_positions). shortcut: Q3 (chuck-
+    # side corner) and Q8 (centre) would put the groove one / half a blade
+    # width toward +Z, so they are not offered and an ID groove refuses them
+    # (validate_id_groove_corner) until the planner offsets Z per corner (R-015).
+    "Grooving Internal": [4],
     "Knurling": [9],
     "Custom": [1, 2, 3, 4, 5, 6, 7, 8, 9],
     # No cutting corner: Q9 (centre). The card hides Q; a saved Q is kept.
@@ -98,6 +110,7 @@ TYPE_INSERTS: Dict[str, List[str]] = {
     "Threading External": ["60° UN/Metric", "55° Whitworth", "ACME", "Custom"],
     "Threading Internal": ["60° UN/Metric", "55° Whitworth", "ACME", "Custom"],
     "Grooving/Parting": ["Grooving", "Custom"],
+    "Grooving Internal": ["Grooving", "Custom"],
     "Knurling": ["Custom"],
     "Custom": ["CNMG", "CCMT", "WNMG", "DNMG", "DCMT", "VNMG", "TNMG", "SNMG", "RCMT",
                "60° UN/Metric", "55° Whitworth", "ACME", "Grooving", "Custom"],
@@ -129,6 +142,7 @@ _CARD_TYPE_TO_TOOL_TYPE: Dict[str, ToolType] = {
     "Threading External": ToolType.THREADING,
     "Threading Internal": ToolType.THREADING,
     "Grooving/Parting": ToolType.GROOVING,
+    "Grooving Internal": ToolType.GROOVING,
     "Knurling": ToolType.TURNING,
     "Custom": ToolType.TURNING,
     REFERENCE_TYPE: ToolType.TURNING,     # never planned with: ToolDef.is_reference
@@ -142,6 +156,7 @@ _CARD_TYPE_TO_DIRECTION: Dict[str, ToolDirection] = {
     "Threading External": ToolDirection.NEUTRAL,
     "Threading Internal": ToolDirection.NEUTRAL,
     "Grooving/Parting": ToolDirection.NEUTRAL,
+    "Grooving Internal": ToolDirection.NEUTRAL,
     "Knurling": ToolDirection.NEUTRAL,
     "Custom": ToolDirection.NEUTRAL,
     REFERENCE_TYPE: ToolDirection.NEUTRAL,
@@ -224,6 +239,8 @@ def tool_def_to_tool_card(tool: ToolDef) -> ToolCardData:
             card_type = "Turning LH"
         else:
             card_type = "Turning RH"
+    elif tool.tool_type == ToolType.GROOVING and tool.orientation.value in ID_ORIENTATIONS:
+        card_type = "Grooving Internal"
     else:
         card_type = _TOOL_TYPE_TO_CARD_TYPE.get(tool.tool_type, "Custom")
 
@@ -258,7 +275,7 @@ def insert_spec(card: ToolCardData):
     from models.tool import InsertSpec
     from tools.insert_geometry_lookup import INSERT_SHAPE, parse_iso_code
     iso = parse_iso_code(card.iso_code) if card.iso_code else None
-    if card.tool_type == "Grooving/Parting" or card.insert_code == "Grooving":
+    if card.tool_type in GROOVING_TYPES or card.insert_code == "Grooving":
         shape = "groove"
     elif iso:
         shape = iso[0]

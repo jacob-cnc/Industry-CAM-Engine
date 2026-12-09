@@ -50,6 +50,13 @@ class ToolType(Enum):
 Q_TIP_DIRECTION = {1: (-1, 1), 2: (-1, -1), 3: (1, -1), 4: (1, 1), 5: (0, 1), 6: (-1, 0),
                    7: (0, -1), 8: (1, 0), 9: (0, 0)}
 
+# Which side of the part a Q cuts, from the radial sign of its tip direction:
+# corner toward the centreline (-X) = an outside (OD) tool, Q1/Q2/Q6; toward
+# the bore wall (+X) = an inside (ID) tool, Q3/Q4/Q8. Q5/Q7 (along Z) and Q9
+# (centre) are in neither set and are not refused on either side.
+OD_ORIENTATIONS = frozenset(q for q, (dr, _dz) in Q_TIP_DIRECTION.items() if dr < 0)
+ID_ORIENTATIONS = frozenset(q for q, (dr, _dz) in Q_TIP_DIRECTION.items() if dr > 0)
+
 
 def nose_centre_offset(tool) -> tuple:
     """Nose centre minus imaginary tip, (radius, Z), for this tool."""
