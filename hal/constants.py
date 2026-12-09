@@ -51,6 +51,15 @@ DEFAULT_JOG_MODE_INDEX = 4  # "Medium" velocity mode (owner request 2026-11-22)
 # at a speed proportional to spin rate, not a fixed step per detent. Index 4
 # must stay in step with JOG_MODES above if that list is ever reordered.
 
+# MPG mode the compound slide runs in. Activating compound mode switches the
+# MPG Mode combo to this entry. OWNER DECISION 2026-12-08: "Medium" (a
+# VELOCITY mode) is accepted for compound jogging. Trade-off: in a velocity
+# mode LinuxCNC may drop counts per joint when the handwheel outruns the joint,
+# which can bend a taper/arc path slightly. To go back to exact per-detent
+# compound moves, set this to 0 (.0002) or 1 (.001) - a position mode. While
+# compound is active the operator may still pick any mode from the combo.
+COMPOUND_JOG_MODE_INDEX = 4  # "Medium"
+
 # Legacy alias for code that still references JOG_INCREMENTS
 JOG_INCREMENTS = [0.0002, 0.001, 0.01, 0.1]
 DEFAULT_JOG_INCREMENT_INDEX = 1  # 0.001"
