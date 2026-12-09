@@ -648,3 +648,50 @@ def test_zero_allowance_generate_ignores_a_saved_finish_tool(finish_tool, tmp_pa
     run, canon = mb.rs274(code, tmp_path)
     assert "PROGRAM_END" in canon, (run.stdout + run.stderr)[-400:]
     assert mb.tool_changes(canon) == [4]
+
+
+# The preview's "tool can't follow this fillet" badge uses the tool that cuts
+# the final contour, by Generate's rule (PR #32 review): the roughing tool at
+# allowance 0, whatever the finish panel holds.
+
+STEP_OD = [{"type": "line", "x": 0.6, "z": 0.0, "radius": 0},
+           {"type": "line", "x": 0.6, "z": -0.3, "radius": 0},
+           {"type": "line", "x": 1.0, "z": -0.3, "radius": 0},
+           {"type": "line", "x": 1.0, "z": -0.6, "radius": 0}]
+# a concave R.010 fillet at the step (X.6 Z-.3), smaller than T4's R.016 nose
+STEP_BREAKS = [None, {"type": "fillet", "size": 0.0, "angle": 45.0, "radius": 0.010}, None]
+
+
+@pytest.mark.parametrize("allow,finish_tool,warned", [
+    (0.0, 98, True),      # review case: T4 R.016 cuts the final contour; stale T98 is ignored
+    (0.0, 4, True),       # same tool in both panels
+    (0.010, 98, False),   # with an allowance the finish tool cuts it; T98 is unknown: no badge
+])
+def test_fillet_preview_uses_the_final_contour_tool(allow, finish_tool, warned):
+    import copy
+    from PyQt5.QtWidgets import QApplication
+    from tests.integration import test_multiblock_program as mb
+
+    app = QApplication.instance() or QApplication([])
+    block = mb._profile(1, STEP_OD, tool=4, finish_tool=finish_tool)
+    block["params"]["roughing"]["fin_allowance"] = allow
+    block["params"]["corner_breaks"] = STEP_BREAKS
+
+    from gui.program_tab import ProgramTab
+    tab = ProgramTab()
+    try:
+        tab.set_tool_resolver(mb._resolver())
+        tab._load_program_data({"version": 2, "blocks": copy.deepcopy([block])})
+        assert tab.get_corner_breaks()[1] is not None
+        tab._refresh_cb_state()
+        status, message = tab._segment_list._vertex_notes.get(1, ("ok", ""))
+    finally:
+        tab.close()
+        tab.deleteLater()
+        app.processEvents()
+
+    if warned:
+        assert status == "tool radius", (status, message)
+        assert "concave R0.0100" in message and "(0.0160) of T4" in message, message
+    else:
+        assert status != "tool radius", (status, message)
