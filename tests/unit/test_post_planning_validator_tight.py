@@ -66,3 +66,44 @@ def test_tracing_the_boundary_is_not_a_gouge():
              _mv(MoveType.FEED, 1.001, 0.0, PassType.CLEANUP),
              _mv(MoveType.FEED, 1.001, -0.8, PassType.CLEANUP)]
     assert not _errors(moves, _polys())
+
+
+# --- comp-off roughing: tip vs nose (2026-12-08, Hemisphere + VNMG) ---------
+from shapely.geometry import Point as _Pt  # noqa: E402
+from models.tool import ToolDef, ToolDirection, ToolOrientation, ToolType  # noqa: E402
+
+VNMG = ToolDef(4, 0.032, 35.0, 0.375, ToolOrientation.OD_FRONT_LEFT, ToolDirection.RIGHT,
+               ToolType.TURNING)
+
+
+def _ball():
+    """A part whose top is a 45-degree slope: the region below z = -(r - .1)."""
+    from shapely.geometry import Polygon
+    part = Polygon([(0.0, 0.1), (0.1, 0.0), (0.6, -0.5), (0.6, -1.0), (0.0, -1.0)])
+    return ValidationPolygons(part, part.buffer(0.0025).difference(part),
+                              box(0.0, -1.0, 0.7, 0.1))
+
+
+def test_tip_inside_a_slope_but_nose_clear_is_not_a_gouge():
+    # tip .006 inside the 45 deg surface: an R.032 nose (centre +R,+R) is
+    # well clear - comp is off, the nose cuts
+    tip_r, tip_z = 0.35, -0.25 - 0.006
+    moves = [_mv(MoveType.RAPID, 2 * 0.65, 0.05, PassType.TRANSITION),
+             _mv(MoveType.FEED, 2 * tip_r, 0.05, PassType.ROUGH),
+             _mv(MoveType.FEED, 2 * tip_r, tip_z, PassType.ROUGH)]
+    assert _errors(moves, _ball())                                  # point model
+    assert not _errors(moves, _ball(), rough_tool=VNMG)            # nose model: clear
+
+
+def test_nose_into_the_part_is_still_a_gouge():
+    tip_r, tip_z = 0.35, -0.25 - 0.08                               # deep: nose inside too
+    moves = [_mv(MoveType.RAPID, 2 * 0.65, 0.05, PassType.TRANSITION),
+             _mv(MoveType.FEED, 2 * tip_r, 0.05, PassType.ROUGH),
+             _mv(MoveType.FEED, 2 * tip_r, tip_z, PassType.ROUGH)]
+    assert _errors(moves, _ball(), rough_tool=VNMG)
+
+
+def test_finish_moves_never_waived():
+    moves = [_mv(MoveType.FEED, 0.9992, 0.0, PassType.FINISH),
+             _mv(MoveType.FEED, 0.9992, -0.5, PassType.FINISH)]
+    assert _errors(moves, _polys(), rough_tool=VNMG, finish_tool=VNMG)

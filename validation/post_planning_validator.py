@@ -34,6 +34,8 @@ def validate_all_moves(
     boundary_tol: float = 0.0002,
     reset_at_phase_change: bool = False,
     contour_overlap_check: bool = True,
+    rough_tool=None,
+    finish_tool=None,
 ) -> List[ValidationResult]:
     """Post-planning safety validation using Shapely polygons.
 
@@ -56,6 +58,15 @@ def validate_all_moves(
             end-point checked). Off since 2026-12-08 (campaign A4a).
         contour_overlap_check: finish / cleanup segments lying INSIDE the
             part (not just crossing it) are gouges too (A4e).
+        rough_tool / finish_tool: when given, a gouge the point model flags on
+            a comp-OFF roughing move (ROUGH, FACE, and transitions between
+            them) is WAIVED when the real nose circle swept along that move is
+            clear of the part (campaign 2026-12-08). The imaginary tip of an
+            R.032 insert sits up to ~.013 inside a sloped surface while the
+            nose clears it: Hemisphere + VNMG was blocked by those false
+            gouges. Only removes flags - a nose-only collision is the rs274
+            sweep check's job (validation/cut_regions, rapid_collision).
+            CLEANUP / FINISH (G41/G42) are unchanged.
 
     Returns:
         List of ValidationResult (empty = all moves safe).
@@ -70,8 +81,33 @@ def validate_all_moves(
     prev_x = None
     prev_z = None
     prev_pass_type = None
+    # Comp-OFF motion: roughing and facing, and transitions leaving them.
+    # Transitions between cleanup / finish passes keep the point check.
+    plain = (PassType.ROUGH, PassType.FACE)
+    real = [m.pass_type for m in moves]
+    prev_real, next_real = [None] * len(moves), [None] * len(moves)
+    last = None
+    for k, pt in enumerate(real):
+        prev_real[k] = last
+        if pt != PassType.TRANSITION:
+            last = pt
+    last = None
+    for k in range(len(moves) - 1, -1, -1):
+        next_real[k] = last
+        if real[k] != PassType.TRANSITION:
+            last = real[k]
+    has_nose = rough_tool is not None and getattr(rough_tool, "nose_radius", 0.0) > 1e-6
 
     for i, move in enumerate(moves):
+        if move.pass_type == PassType.TRANSITION:
+            # leaving a roughing / facing point: comp is still off (it engages
+            # on the cleanup / finish ENTRY move, after this transition)
+            comp_off = prev_real[i] in plain
+        else:
+            comp_off = move.pass_type in plain
+        nose = has_nose and comp_off
+        n_before = len(results)
+        move_prev = (prev_x, prev_z)
         end_x_r = move.x / 2.0
         end_z = move.z
         end_point = Point(end_x_r, end_z)
@@ -207,6 +243,13 @@ def validate_all_moves(
                                     ))
                                     break  # One crossing is enough
 
+        if nose and len(results) > n_before and not _nose_check(
+                i, move, move_prev[0], move_prev[1], rough_tool, finished_part, boundary_tol):
+            # The imaginary TIP is inside the part but the real nose circle is
+            # clear: comp is off here, the nose cuts, the tip is a virtual
+            # corner. Waive (only ever removes a flag the point model raised).
+            del results[n_before:]
+
         prev_x = move.x
         prev_z = move.z
 
@@ -271,3 +314,42 @@ def _densify_arc_move(
         segments = [LineString([(start_x_r, start_z), (end_x_r, end_z)])]
 
     return segments
+
+
+def _nose_check(i, move, prev_x, prev_z, tool, finished_part, tol):
+    """Gouge check for a comp-OFF move: the nose circle (centre = imaginary tip
+    + nose_centre_offset) swept from the previous point to this one must stay
+    out of the finished part (penetration <= tol)."""
+    from models.tool import nose_centre_offset
+    R = tool.nose_radius
+    off = nose_centre_offset(tool)
+    end = (move.x / 2.0, move.z)
+    if prev_x is None or prev_z is None:
+        tips = [end]
+    elif move.move_type in (MoveType.ARC_CW, MoveType.ARC_CCW):
+        segs = _densify_arc_move(prev_x / 2.0, prev_z, end[0], end[1], move)
+        tips = [segs[0].coords[0]] + [sg.coords[-1] for sg in segs] if segs else [end]
+    else:
+        tips = [(prev_x / 2.0, prev_z), end]
+    centres = [(r + off[0], z + off[1]) for r, z in tips]
+    path = LineString(centres) if len(centres) > 1 and LineString(centres).length > 0 \
+        else Point(centres[-1])
+    dist = path.distance(finished_part)
+    if dist <= 0.0:                         # the centre path itself enters the part
+        depth = R + max((Point(c).distance(finished_part.exterior) for c in centres
+                         if finished_part.contains(Point(c))), default=0.0)
+    else:
+        depth = R - dist
+    if depth <= tol:
+        return []
+    return [ValidationResult(
+        severity=Severity.ERROR,
+        category="safety",
+        message=(
+            f"Move {i} ({move.pass_type.value.upper()} {move.move_type.value.upper()}): the "
+            f"T{tool.tool_number} nose (R{R:.4f}) runs {depth:.4f} into the Finished Part "
+            f"zone on its way to ({move.x:.4f} dia, {move.z:.4f}). GOUGE DETECTED."),
+        recommendation="This move's nose path enters the finished part.",
+        location=(move.x, move.z),
+        move_index=i,
+    )]

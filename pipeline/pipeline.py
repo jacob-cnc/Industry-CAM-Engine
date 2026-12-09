@@ -261,7 +261,8 @@ def _execute(
         tool_moves.extend(all_passes[-1].retract_moves)
 
     # Step 10: Post-planning validation (Shapely)
-    post_results = validate_all_moves(tool_moves, polygons, profile.mode)
+    post_results = validate_all_moves(tool_moves, polygons, profile.mode,
+                                      rough_tool=tool, finish_tool=finish_tool)
     all_validations.extend(post_results)
 
     if _has_errors(post_results):
