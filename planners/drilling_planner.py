@@ -30,6 +30,10 @@ from models.tool import ToolDef, ToolDirection, ToolType
 # above the previous peck (src/emc/rs274ngc/interp_internal.hh G83_RAPID_DELTA).
 G83_RAPID_DELTA = 0.010
 
+# More pecks than this is a typo (e.g. a hand-edited peck of 0.000001), not a
+# cycle: refuse it before planning millions of moves on the GUI thread.
+MAX_PECKS = 1000
+
 
 class DrillingPlanner:
     """Plan one on-center axial drilling operation; never emits G-code.
@@ -94,6 +98,12 @@ class DrillingPlanner:
         if params.peck_style != "none" and params.peck_amount <= 0.0:
             raise ValueError(
                 f"Peck amount must be greater than 0 (got {params.peck_amount:g}).")
+        depth = params.z_start - params.z_end
+        if params.peck_style != "none" and depth / params.peck_amount > MAX_PECKS:
+            raise ValueError(
+                f"A peck amount of {params.peck_amount:g} over the {depth:.4f} from Z start "
+                f"to Z end makes more than {MAX_PECKS} pecks. Use a peck amount of at "
+                f"least {depth / MAX_PECKS:.4f}.")
         if params.peck_style == "chip_break" and params.retract_amount <= 0.0:
             raise ValueError(
                 f"Chip-break retract amount must be greater than 0 "
