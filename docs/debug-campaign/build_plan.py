@@ -23,7 +23,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 
 TITLE = "Industry-CAM Debug Campaign - Plan & Progress"
 STARTED = "2026-12-08"
-REVISION = 9  # bump on every rebuild that changes content
+REVISION = 10  # bump on every rebuild that changes content
 
 BASELINE = [
     ("Milestone (roll back here)",
@@ -105,15 +105,15 @@ ITEMS = [
     ("A5b", "P0", "X start > first diameter leaves an uncut lip", "Block or face it.", "revised", "NOT changed: by the owner's 2026-11-12 convention stock is proud of Z0 only inside the face band; every saved ID program sets X start inside the bore. OWNER DECISION: warn, refuse, or leave?"),
     ("D1", "P2", "Offset-contour roughing drops outer passes on kernel failure", "", "done", "Clip/offset/edge failures raise; split pass refused (was: roughing ended early / implicit feed across a gap) (83b5ab7)"),
     ("D2", "P2", "Contour pass silently truncated on chain gap", "", "done", "Chain by closest end within .0001; a real gap raises. Restored dropped tiny edges in 4 saved programs (83b5ab7)"),
-    ("D3", "P2", "Face planner x_level = z_level (fake validated face moves)", "", "open", ""),
-    ("D4", "P2", "Single diagonal contour exit blocks ball/convex parts", "", "open", ""),
-    ("D5", "P2", "Multi-face zones checked on first face only", "", "open", ""),
-    ("D6", "P2", "Stock-size check uses segment end points only", "", "open", ""),
-    ("D7", "P2", "Concave arc < nose radius raises instead of BLOCKED", "", "open", ""),
-    ("D8", "P2", "Tool reach check off for I/J 0/0 tools", "", "open", ""),
-    ("D9", "P2", "Custom/grooving card types get no nose comp on contours", "", "open", ""),
-    ("D10", "P3", "Centre overshoot X can exceed X soft limit with big TNR", "", "open", ""),
-    ("D11", "P2", "Parser ignores %, G76/G33, G91, G8", "Preview misdraws threading.", "open", ""),
+    ("D3", "P2", "Face planner x_level = z_level (fake validated face moves)", "", "open", "Deferred: face motion is checked on the emitted G-code by rs274 (Phase 2); only the Shapely pre-check sees fake face moves"),
+    ("D4", "P2", "Single diagonal contour exit blocks ball/convex parts", "", "open", "Deferred (feature): rapid routing around beads = arc strategy Phase 2"),
+    ("D5", "P2", "Multi-face zones checked on first face only", "", "open", "Partly: finished part now must be one face (f48e6df). Multi-face roughing zones show as uncut material in the checks - deferred"),
+    ("D6", "P2", "Stock-size check uses segment end points only", "", "dropped", "Already covered: arcs are split at their X/Z extremes on entry, so the end-point check sees the apex (tried a kernel check - redundant, reverted)"),
+    ("D7", "P2", "Concave arc < nose radius raises instead of BLOCKED", "", "revised", "Fails safe today: ValueError -> Generate error dialog naming the arc and tool. Only message/BLOCKED-status polish left - deferred"),
+    ("D8", "P2", "Tool reach check off for I/J 0/0 tools", "", "done", "Profile tool with I/J both 0 refused (tool reach could not be checked) (597667c)"),
+    ("D9", "P2", "Custom/grooving card types get no nose comp on contours", "", "done", "Profile tool with no cutting hand (Custom/Grooving/Threading/Knurling type) and a nose radius refused (e0b0eb7)"),
+    ("D10", "P3", "Centre overshoot X can exceed X soft limit with big TNR", "", "open", "Deferred: needs a nose R ~.0625+; owner's largest is R.032"),
+    ("D11", "P2", "Parser ignores %, G76/G33, G91, G8", "Preview misdraws threading.", "open", "Deferred: preview only (G76/G33 drawn as rapids)"),
 
     # ---------------- Phase 4 ----------------
     ("PHASE", "4", "Runtime / operator interaction (sim, then machine with owner)", "", "", ""),
@@ -171,6 +171,8 @@ MACHINE_TESTS = [
     "Red cycle-pause button (cca4831, never machine-run): pause/resume during a program, incl. while Generate is busy.",
     "Multi-block program (e.g. Cap Screw: profile T4 + thread T2): air-cut above the part - block-end retract to park, M0 tool change, thread approach along X1.05/clear line, single M2 at the end.",
     "Any saved program: regenerate and compare with the old .ngc before cutting (corpus shows identical motion except tiny restored edges in offset-roughing programs).",
+    "Hemisphere Test with the VNMG T4 now generates (a562ebe): air cut first - 36 rapids brush <= .0020 of material (limit .003); roughing relies on the nose clearing a sloped surface the imaginary tip dips into.",
+    "Programs with GROOVE / THREAD blocks: approach and departure along the clear line (X = largest stock dia + .050, or inside the pilot) - watch the first one.",
 ]
 
 PARKING_LOT = [
@@ -205,6 +207,11 @@ LOG = [
                    "Also fixed: material worker QThread destroyed while running (aborted the process)."),
     ("2026-12-08", "Phase 3 in progress: A3 f48e6df, A5a b7de4c4, D1/D2 83b5ab7. A5b left for owner (convention). Owner away "
                    "from the machine: continue offline, machine checks collected in 'Needs testing at the machine'."),
+    ("2026-12-08", "a562ebe: validator waives a comp-off roughing 'gouge' when the real nose is clear - unblocks Hemisphere "
+                   "+ VNMG (imaginary-tip false positives). e0b0eb7 D9, 597667c D8. D6 dropped (already covered). D3/D4/D5/"
+                   "D7/D10/D11 deferred: none can cut wrong today. Suite 1596/0; 26 programs: only Hemisphere changed (now generates)."),
+    ("2026-12-08", "Note: plan revisions 5, 6 and the first r10 commit (98cc5e5) carried no content change (script edit failed, "
+                   "commit ran anyway). Fixed by gating the commit on the edit."),
 ]
 
 # ---------------------------------------------------------------------------
