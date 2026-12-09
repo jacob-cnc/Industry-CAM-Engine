@@ -11,7 +11,7 @@ from typing import List
 
 from models.profile import ClosedProfile, SegmentType, MachiningMode
 from models.stock import StockDef
-from models.tool import OD_ORIENTATIONS, ToolType
+from models.tool import BLOCK_REFUSED_CARD_TYPES, OD_ORIENTATIONS, ToolType
 from models.validation import ValidationResult, Severity
 from models.constants import TOLERANCE
 from geometry.arc_helpers import compute_arc_x_extremum, is_arc_within_x_bounds
@@ -215,6 +215,24 @@ def validate_id_block_tool(tool, block_label: str, operation: str,
                  f"(orientation Q3, Q4 or Q8)."),
         recommendation=(f"Choose an inside tool for block '{block_label}', or, if {name} "
                         f"really is an inside tool, correct its orientation in the Tools tab."),
+    )]
+
+
+def validate_block_tool_type(tool, block_kind: str) -> List[ValidationResult]:
+    """Gate 1 for a groove or thread block: refuse a Tools-tab type that clearly
+    cannot do it (a drill, or the other side's grooving blade), per
+    models.tool.BLOCK_REFUSED_CARD_TYPES. block_kind: "OD thread", "ID thread",
+    "OD groove" or "ID groove". Any other type passes (no new blockers for
+    Custom / turning tools; gate 2026-12-09 review)."""
+    refused, needs = BLOCK_REFUSED_CARD_TYPES[block_kind]
+    card_type = getattr(tool, "card_type", "")
+    if card_type not in refused:
+        return []
+    return [ValidationResult(
+        severity=Severity.ERROR,
+        category="safety",
+        message=(f"T{tool.tool_number} is a {card_type} tool; an {block_kind} block needs "
+                 f"{needs} tool."),
     )]
 
 

@@ -112,6 +112,27 @@ class ToolDef:
     # Insert is REFERENCE_INSERT but the type is not Reference: checked as a real
     # tool, and Generate says how to make it a reference tool (PR #19 review).
     reference_insert_on_real_tool: bool = False
+    # The Tools-tab type ("Twist Drill", "Grooving Internal", ...), set by
+    # tools.tool_card_data.tool_card_to_tool_def; "" when the tool did not come
+    # from a card. Read by BLOCK_REFUSED_CARD_TYPES (below).
+    card_type: str = ""
+
+
+# Tools-tab types of the on-center axial hole-making tools (F1, drilling).
+DRILL_CARD_TYPES = ("Center Drill", "Spot Drill", "Twist Drill", "Reamer", "Tap")
+
+# Gate 2026-12-09: Tools-tab types that clearly cannot do a block, refused
+# before planning (validation.pre_planning_validator.validate_block_tool_type),
+# and what the block needs instead. Only these are refused: Custom, turning,
+# boring and the other types keep whatever checks they had before. Reference
+# is refused on these blocks separately (gui/program_tab._refuse_reference_tool).
+# block kind -> (refused Tools-tab types, the tool the block needs)
+BLOCK_REFUSED_CARD_TYPES = {
+    "OD thread": (DRILL_CARD_TYPES + ("Grooving/Parting", "Grooving Internal"), "a threading"),
+    "ID thread": (DRILL_CARD_TYPES + ("Grooving/Parting", "Grooving Internal"), "a threading"),
+    "OD groove": (DRILL_CARD_TYPES + ("Grooving Internal",), "an OD grooving"),
+    "ID groove": (DRILL_CARD_TYPES + ("Grooving/Parting",), "an ID grooving"),
+}
 
 
 # The Tools-tab type of a REFERENCE tool (owner ruling on PR #19, 2026-12-09).

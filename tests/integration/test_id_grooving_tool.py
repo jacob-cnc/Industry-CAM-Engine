@@ -123,4 +123,7 @@ def test_od_grooving_tool_on_an_id_groove_is_still_refused(monkeypatch, tmp_path
     _with_groove_tool(monkeypatch, tmp_path, _groove_card("Grooving/Parting", q))
     msg = _generate_expecting_refusal(monkeypatch, _bore_then_groove(),
                                       (GroovingPlanner, "compute_plunge_positions"))
-    assert f"T{GROOVE_T} (grooving) is an OD tool" in msg and f"Q{q}" in msg
+    # gate 2026-12-09: the Tools-tab type check runs first (its message is the
+    # clearer one); F5's orientation check still backs it (test_id_block_tool_side).
+    assert msg == (f"T{GROOVE_T} is a Grooving/Parting tool; an ID groove block needs an "
+                   f"ID grooving tool.")

@@ -9,8 +9,8 @@ Zero Qt dependencies — pure data layer.
 from dataclasses import dataclass, field
 from typing import List, Dict
 
-from models.tool import (ID_ORIENTATIONS, REFERENCE_INSERT, REFERENCE_TYPE, ToolDef,
-                         ToolOrientation, ToolDirection, ToolType)
+from models.tool import (DRILL_CARD_TYPES, ID_ORIENTATIONS, REFERENCE_INSERT, REFERENCE_TYPE,
+                         ToolDef, ToolOrientation, ToolDirection, ToolType)
 
 
 # ---------------------------------------------------------------------------
@@ -89,7 +89,7 @@ GROOVING_TYPES = ("Grooving/Parting", "Grooving Internal")
 
 # On-center axial hole-making tools (spec: drilling-cycles). All are Q9 (CENTER);
 # their nose_radius is the drill radius and point_angle the drill point angle.
-DRILL_TYPES = ("Center Drill", "Spot Drill", "Twist Drill", "Reamer", "Tap")
+DRILL_TYPES = DRILL_CARD_TYPES
 
 # Valid LinuxCNC orientations (Q) per tool type, first = default. Per the
 # LinuxCNC 2.9.6 manual Fig 2.16 for a FRONT-TOOL lathe, cutting corner relative
@@ -248,6 +248,7 @@ def tool_card_to_tool_def(card: ToolCardData) -> ToolDef:
         back_angle=card.back_angle,
         is_reference=is_reference_card(card),
         reference_insert_on_real_tool=reference_insert_on_real_tool(card),
+        card_type=card.tool_type,
     )
 
 

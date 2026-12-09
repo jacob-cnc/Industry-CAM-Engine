@@ -1637,6 +1637,7 @@ class ProgramTab(QWidget):
         block.tool_number = params.tool_number          # the panel's Tool field
         tool_def = self._resolve_tool_for_block(block)
         self._refuse_reference_tool(tool_def, "threading")
+        self._refuse_wrong_tool_type(tool_def, "ID thread" if internal else "OD thread")
         if internal:
             self._refuse_od_tool_in_bore(tool_def, block, "ID thread", "threading")
         try:
@@ -1738,6 +1739,8 @@ class ProgramTab(QWidget):
             block.tool_number = int(data["tool_number"])
         tool_def = self._resolve_tool_for_block(block)
         self._refuse_reference_tool(tool_def, "grooving")
+        self._refuse_wrong_tool_type(
+            tool_def, "ID groove" if block.block_type == "grooving_id" else "OD groove")
         if block.block_type == "grooving_id":
             self._refuse_od_tool_in_bore(tool_def, block, "ID groove", "grooving")
             from validation.pre_planning_validator import validate_id_groove_corner
@@ -1823,6 +1826,16 @@ class ProgramTab(QWidget):
                 f"T{tool_def.tool_number} is a reference tool; reference tools are only "
                 f"allowed in profile blocks, whose moves are not gouge-checked. Pick a real "
                 f"{kind} tool.")
+
+    @staticmethod
+    def _refuse_wrong_tool_type(tool_def, block_kind: str) -> None:
+        """Stop Generate, before planning, when a groove or thread block has a
+        Tools-tab type that clearly can't do it (a drill, the other side's
+        grooving blade): validation.pre_planning_validator.validate_block_tool_type."""
+        from validation.pre_planning_validator import validate_block_tool_type
+        errors = validate_block_tool_type(tool_def, block_kind)
+        if errors:
+            raise ValueError(errors[0].message)
 
     @staticmethod
     def _refuse_od_tool_in_bore(tool_def, block, operation: str, role: str) -> None:
