@@ -316,3 +316,121 @@ def test_real_tool_rapid_into_material_is_refused_next_to_a_reference_tool():
     assert code == ""
     assert any("grooving_od" in e and "into material" in e for e in errors), errors
     assert any(n.startswith("T99 is a reference tool") for n in notes), notes
+
+
+# --------------------------------------------------------------------------
+# Review of PR #19: the legacy migration is ONLY the known T99 row
+# --------------------------------------------------------------------------
+
+_LEGACY_META = ("ice=2|xwear=0|zwear=0|type=custom|insert=QCTP Master Tool|blade=0|"
+                "desc=Real custom tool")
+# The reviewer's probe: a real tool T4 given the QCTP master's insert.
+REVIEW_T4 = f"T4 P4 X+0 Z+0 D0 I0 J0 Q9 ;{_LEGACY_META}"
+
+
+@pytest.mark.parametrize("line", [
+    REVIEW_T4,
+    f"T7 P7 X+0 Z+0 D0 I0 J0 Q9 ;{_LEGACY_META}",                 # another number
+    f"T99 P99 X+0 Z+0 D0.032 I0 J0 Q9 ;{_LEGACY_META}",           # has a nose radius
+    f"T99 P99 X+0 Z+0 D0 I95 J175 Q2 ;{_LEGACY_META}",            # has edge angles
+])
+def test_legacy_looking_rows_other_than_t99_load_as_real_tools(line):
+    from models.tool import REFERENCE_TYPE
+    from tools.tool_card_data import tool_card_to_tool_def
+    from tools.tool_table_io import deserialize_tool, serialize_tool
+    card = deserialize_tool(line)
+    assert card.tool_type == "Custom" and card.tool_type != REFERENCE_TYPE
+    assert not card.legacy_reference
+    tdef = tool_card_to_tool_def(card)
+    assert not tdef.is_reference and tdef.reference_insert_on_real_tool
+    assert "type=custom|insert=QCTP Master Tool" in serialize_tool(card)   # unchanged form
+
+
+def test_review_t4_probe_rapid_through_stock_fails_closed():
+    """The reviewer's replay: loaded from its row, T4 is a real tool. With D0 I0
+    J0 it sweeps a hairline that can never 'collide', so the replay refuses to
+    pass it (it gave zero reports, i.e. a pass, before the fix)."""
+    from tools.tool_card_data import tool_card_to_tool_def
+    from tools.tool_table_io import deserialize_tool
+    from validation.cut_regions import CanonMove, CutRegionsUnavailable
+    from validation.rapid_collision import _replay
+    t4 = tool_card_to_tool_def(deserialize_tool(REVIEW_T4))
+    with pytest.raises(CutRegionsUnavailable, match="T4 has no nose radius or edge angles"):
+        _replay([CanonMove("rough", 4, True, [(0.6, -0.5), (0.0, -0.5)])],
+                {4: t4}, box(0.0, -1.0, 0.5, 0.0), lambda mv: False)
+
+
+def test_review_t4_with_geometry_rapid_through_stock_collides():
+    """Same row with the fixture T4's real geometry (and still the QCTP insert
+    name): checked as a real tool, its rapid through the bar collides."""
+    import dataclasses as dc
+    from tools.tool_card_data import tool_card_to_tool_def
+    from tools.tool_table_io import deserialize_tool
+    from validation.cut_regions import CanonMove
+    from validation.rapid_collision import HIT_ERROR, _replay
+    real = _cards()[4]
+    card = dc.replace(deserialize_tool(REVIEW_T4), nose_radius=real.nose_radius,
+                      front_angle=real.front_angle, back_angle=real.back_angle,
+                      orientation=real.orientation)
+    t4 = tool_card_to_tool_def(card)
+    assert not t4.is_reference
+    reports = _replay([CanonMove("rough", 4, True, [(0.6, -0.5), (0.0, -0.5)])],
+                      {4: t4}, box(0.0, -1.0, 0.5, 0.0), lambda mv: False)
+    assert len(reports) == 1 and reports[0].collides and reports[0].hit_depth > HIT_ERROR
+
+
+def test_review_t4_probe_is_refused_by_generate_with_the_hint():
+    from tools.tool_card_data import tool_card_to_tool_def
+    from tools.tool_table_io import deserialize_tool
+    t4 = tool_card_to_tool_def(deserialize_tool(REVIEW_T4))
+    base = _resolver()
+    code, _errors, _notes, raised = _generate([_profile(1, OD_SEGS, tool=4)],
+                                              lambda n: t4 if n == 4 else base(n))
+    assert code == ""
+    assert any("no edge angles" in r and "checked as a real cutting tool" in r
+               for r in raised), raised
+
+
+def test_reference_insert_on_a_real_tool_is_a_generate_note():
+    from tools.tool_card_data import tool_card_to_tool_def
+    from tools.tool_table_io import deserialize_tool
+    from validation.rapid_collision import reference_tool_findings
+    t4 = tool_card_to_tool_def(deserialize_tool(REVIEW_T4))
+    errors, notes = reference_tool_findings({4: t4})
+    assert errors == [] and len(notes) == 1
+    assert "checked as a real cutting tool" in notes[0] and "set its type to Reference" in notes[0]
+
+
+def test_reference_insert_on_a_real_tool_warns_on_its_card():
+    from gui.components.tool_geometry_row import ToolGeometryRow
+    from tools.tool_table_io import deserialize_tool, serialize_tool
+    row = ToolGeometryRow(deserialize_tool(REVIEW_T4))
+    try:
+        assert row._type_combo.currentText() == "Custom"
+        assert "checked as a real cutting tool" in row._insert_note.text()
+        assert serialize_tool(row.get_data()) == serialize_tool(deserialize_tool(REVIEW_T4))
+    finally:
+        row.deleteLater()
+
+
+@pytest.mark.parametrize("type_key", ["referenc", "Reference", "REFERENCE", "reference ",
+                                      "", "bogus"])
+def test_unknown_type_value_is_never_a_reference_tool(type_key):
+    """Only the exact key 'reference' (written by this build) or the known T99
+    row makes a reference tool; anything else is a checked, cutting type."""
+    from tools.tool_card_data import tool_card_to_tool_def
+    from tools.tool_table_io import deserialize_tool
+    line = (f"T99 P99 X+0 Z+0 D0 I0 J0 Q9 ;ice=2|xwear=0|zwear=0|type={type_key}|"
+            f"insert=QCTP Master Tool|blade=0|desc=x")
+    card = deserialize_tool(line)
+    assert card.tool_type == "Turning RH"
+    assert not tool_card_to_tool_def(card).is_reference
+
+
+def test_explicit_reference_type_works_at_any_number():
+    from tools.tool_card_data import tool_card_to_tool_def
+    from tools.tool_table_io import deserialize_tool
+    card = deserialize_tool("T12 P12 X+0.1 Z-0.2 D0 I0 J0 Q9 ;ice=2|xwear=0|zwear=0|"
+                            "type=reference|insert=QCTP Master Tool|blade=0|desc=x")
+    assert card.tool_type == "Reference" and not card.legacy_reference
+    assert tool_card_to_tool_def(card).is_reference

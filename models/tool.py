@@ -101,6 +101,9 @@ class ToolDef:
     # (feature F9, 2026-12-09); every other tool in the same program is still
     # checked.
     is_reference: bool = False
+    # Insert is REFERENCE_INSERT but the type is not Reference: checked as a real
+    # tool, and Generate says how to make it a reference tool (PR #19 review).
+    reference_insert_on_real_tool: bool = False
 
 
 # The Tools-tab type of a REFERENCE tool (owner ruling on PR #19, 2026-12-09).
@@ -113,6 +116,14 @@ REFERENCE_TYPE = "Reference"
 # "type=custom|insert=QCTP Master Tool" (today's T99) loads as REFERENCE_TYPE
 # (tools.tool_table_io.deserialize_tool), with no table edit.
 REFERENCE_INSERT = "QCTP Master Tool"
+
+
+def reference_insert_warning(tool_number: int) -> str:
+    """Operator text for a tool whose insert is REFERENCE_INSERT but whose type is
+    not REFERENCE_TYPE (ToolDef.reference_insert_on_real_tool): card and Generate."""
+    return (f"T{tool_number}'s insert is '{REFERENCE_INSERT}', which suggests a reference "
+            f"tool, but its type is not {REFERENCE_TYPE}, so it is checked as a real cutting "
+            f"tool. If it is a reference tool, set its type to {REFERENCE_TYPE} in the Tools tab.")
 
 
 # Insert body shapes the screen graphic can draw (geometry/tool_outline.py).

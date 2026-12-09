@@ -234,12 +234,12 @@ def deserialize_tool(line: str, *, unversioned_x_units: str | None = None) -> To
             f"T{int(words['T'])} has unusable wear metadata (xwear="
             f"{metadata.get('xwear')!r}, zwear={metadata.get('zwear')!r}); both must be "
             "real numbers. Re-enter this tool's wear on the Tools tab.")
+    # An unknown or malformed type key is never Reference: it falls back to a
+    # cutting type that every check applies to (only "reference" maps to it).
     tool_type = _KEY_TO_TYPE.get(metadata.get("type", ""), "Turning RH")
     insert_code = (unquote(metadata.get("insert", "CNMG")) if version
                    else metadata.get("insert", "CNMG"))
-    # F9: before the Reference type the QCTP master was a Custom tool with this
-    # insert (today's T99). It loads as a Reference tool with no table edit.
-    legacy_reference = tool_type == "Custom" and insert_code == REFERENCE_INSERT
+    legacy_reference = is_legacy_reference_row(words, tool_type, insert_code)
     return ToolCardData(
         tool_number=int(words["T"]),
         tool_type=REFERENCE_TYPE if legacy_reference else tool_type,
@@ -255,6 +255,24 @@ def deserialize_tool(line: str, *, unversioned_x_units: str | None = None) -> To
         iso_code=unquote(metadata.get("iso", "")),
         ic=_safe_float(metadata.get("ic", ""), 0.0),
     )
+
+
+# F9 migration: the ONE pre-type row that loads as a Reference tool - the
+# shop's QCTP master as it sits in tool.tbl today (T99 P99 D0 I0 J0,
+# type=custom|insert=QCTP Master Tool). Review of PR #19: matching the insert
+# alone made any real tool given that insert skip the rapid check.
+LEGACY_REFERENCE_TOOL = 99
+
+
+def is_legacy_reference_row(words: dict, tool_type: str, insert_code: str) -> bool:
+    """True only for the known T99 QCTP master row in its pre-type form:
+    T99, P99 (when P is given), type Custom, insert REFERENCE_INSERT, and no
+    nose radius or edge angles (D, I, J zero). Any other row with that insert
+    loads as Custom and is checked as a real tool."""
+    return (words.get("T") == LEGACY_REFERENCE_TOOL
+            and words.get("P", LEGACY_REFERENCE_TOOL) == LEGACY_REFERENCE_TOOL
+            and tool_type == "Custom" and insert_code == REFERENCE_INSERT
+            and all(words.get(k, 0.0) == 0.0 for k in "DIJ"))
 
 
 def _parse_metadata(comment: str) -> dict:

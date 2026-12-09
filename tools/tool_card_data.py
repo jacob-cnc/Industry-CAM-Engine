@@ -108,6 +108,13 @@ def is_reference_card(card: "ToolCardData") -> bool:
     return card.tool_type == REFERENCE_TYPE
 
 
+def reference_insert_on_real_tool(card: "ToolCardData") -> bool:
+    """The insert name says reference tool, but the type does not: checked as real."""
+    return card.insert_code == REFERENCE_INSERT and not is_reference_card(card)
+
+
+
+
 # ---------------------------------------------------------------------------
 # Conversion: ToolCardData ↔ ToolDef
 # ---------------------------------------------------------------------------
@@ -180,6 +187,7 @@ def tool_card_to_tool_def(card: ToolCardData) -> ToolDef:
         front_angle=card.front_angle,
         back_angle=card.back_angle,
         is_reference=is_reference_card(card),
+        reference_insert_on_real_tool=reference_insert_on_real_tool(card),
     )
 
 

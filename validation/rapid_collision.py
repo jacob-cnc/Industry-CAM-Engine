@@ -177,6 +177,15 @@ def _replay(moves, tools, remaining, mode_of) -> List[RapidReport]:
             # so the other tools are checked against MORE material, never less.
             continue
         mode_id = mode_of(mv)
+        if t.nose_radius < 1e-4 and _wedge(t, mode_id) is None:
+            # A REAL tool with no nose radius and no edge angles sweeps a
+            # hairline: its rapids could never collide. Fail closed, as
+            # cut_regions.compute_sections does (PR #19 review).
+            from validation.cut_regions import CutRegionsUnavailable
+            raise CutRegionsUnavailable(
+                f"T{mv.tool} has no nose radius or edge angles in the tool table, so its "
+                f"rapids can't be checked. Enter its insert geometry in the Tools tab, or set "
+                f"its type to Reference if it is a reference tool")
         sweep = _sweep(t, mv.pts, mode_id)
         if mv.rapid and pending:       # one boolean per run of feeds (same result, faster)
             remaining = remaining.difference(unary_union(pending))
@@ -231,10 +240,12 @@ def reference_tool_findings(tools: dict):
     why. A tool marked as a reference that HAS a cutting geometry (nose radius
     or edge angles) is an error: the mark would take a cutting tool out of the
     checks."""
-    from models.tool import REFERENCE_TYPE
+    from models.tool import REFERENCE_TYPE, reference_insert_warning
     errors, notes = [], []
     for n in sorted(tools):
         t = tools[n]
+        if getattr(t, "reference_insert_on_real_tool", False):
+            notes.append(reference_insert_warning(n))
         if not t.is_reference:
             continue
         if t.nose_radius > 0.0 or t.front_angle != 0.0 or t.back_angle != 0.0:

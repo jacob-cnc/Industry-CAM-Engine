@@ -741,5 +741,9 @@ class ToolGeometryRow(QWidget):
         mismatch = iso_radius_mismatch(data)
         if mismatch:
             notes.append(mismatch)
+        from tools.tool_card_data import reference_insert_on_real_tool
+        if reference_insert_on_real_tool(data):
+            from models.tool import reference_insert_warning
+            notes.append(reference_insert_warning(data.tool_number))
         self._orientation_graphic.set_spec(insert_spec(data))
         self._insert_note.setText("; ".join(notes))

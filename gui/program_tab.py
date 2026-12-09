@@ -1764,10 +1764,14 @@ class ProgramTab(QWidget):
         # falling toward the chuck with no warning.
         if (abs(getattr(tool_def, "front_angle", 0.0)) < 1e-9
                 and abs(getattr(tool_def, "back_angle", 0.0)) < 1e-9):
+            from models.tool import reference_insert_warning
+            hint = (" " + reference_insert_warning(tool_def.tool_number)
+                    if tool_def.reference_insert_on_real_tool else "")
             raise ValueError(
                 f"{name} ({role}) has no edge angles in the tool table (I and J are 0), so "
                 f"the engine can't tell which flanks of block '{block.display_label}' it can "
-                f"reach. Enter the insert's front and back angles for {name} in the Tools tab.")
+                f"reach. Enter the insert's front and back angles for {name} in the Tools tab."
+                + hint)
         if tool_def.direction == ToolDirection.NEUTRAL and tool_def.nose_radius > 1e-4:
             raise ValueError(
                 f"{name} ({role}) has no cutting hand (its Tools-tab type is not Turning "

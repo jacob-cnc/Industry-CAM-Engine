@@ -39,8 +39,16 @@ A reference tool is marked by its **type**, `models.tool.REFERENCE_TYPE =
 `ToolDef.is_reference` from it. The card shows only number, type, description,
 offsets and wear.
 
-Migration without a table edit: a row of the old form
-`type=custom|insert=QCTP Master Tool` (today's T99) loads as a Reference tool.
+Migration without a table edit (narrowed after the PR #19 review): only the
+known T99 row loads as a Reference tool. The rule is `tools.tool_table_io.
+is_legacy_reference_row`: T99, P99 when P is given, type Custom, insert
+`QCTP Master Tool`, and D, I and J all zero. Any other row with that insert
+loads as Custom and is checked as a real tool. Its card and Generate say the
+insert name suggests a reference tool and how to set the type. A real tool with
+no nose radius and no edge angles now also fails closed in the whole-program
+rapid replay (it sweeps a hairline that could never collide). An unknown type
+key loads as Turning RH, never as Reference.
+The matching T99 row
 It carries `ToolCardData.legacy_reference` and saves back in the same form. The
 Tools tab autosaves every row whenever any card is edited, so this keeps T99's
 row byte-identical. Choosing a type on the card writes `type=reference`.
