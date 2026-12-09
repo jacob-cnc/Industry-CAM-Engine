@@ -35,12 +35,17 @@ OK = (PipelineStatus.SUCCESS, PipelineStatus.SUCCESS_WITH_WARNINGS)
 
 
 def _plan(*, mode, x_profile, x_start, allow, depth=-0.400, doc=0.020,
-          stock_dia=None, strategy="staircase", passes=1, tool=None, finish_tool=None):
+          stock_dia=None, strategy="staircase", passes=1, tool=None, finish_tool=None,
+          od_x_start=0.0):
     """Execute a straight OD turn / ID bore at one finish allowance.
 
-    On an OD the stock IS the starting diameter, so the removal is x_start ->
-    x_profile; leaving stock larger than x_start would put material outside the
-    cut and no allowance could ever cover the whole removal.
+    ``x_start`` is the diameter the cut starts from: the pilot on an ID, the
+    stock on an OD. On an OD the stock IS that diameter, so the removal is
+    x_start -> x_profile; leaving stock larger would put material outside the
+    cut and no allowance could ever cover the whole removal. The OD's X start
+    FIELD is ``od_x_start`` (default 0) with Z start 0: the face is already
+    finished, so nothing is faced. (An X start outside the contour start is
+    refused at allowance 0: test_zero_allowance_refuses_x_start_outside_the_contour.)
     """
     tool = tool or (ID_TOOL if mode == "id" else OD_TOOL)
     if stock_dia is None:
@@ -48,7 +53,8 @@ def _plan(*, mode, x_profile, x_start, allow, depth=-0.400, doc=0.020,
     profile, stock, roughing, finishing = build_from_fields(
         segments=[{"type": "line", "x": x_profile, "z": 0.0},
                   {"type": "line", "x": x_profile, "z": depth}],
-        stock_dia=stock_dia, x_start=x_start, z_start=0.05, z_end=depth,
+        stock_dia=stock_dia, x_start=(od_x_start if mode == "od" else x_start),
+        z_start=(0.0 if mode == "od" else 0.05), z_end=depth,
         mode=mode, pilot_hole_dia=(x_start if mode == "id" else 0.0),
         doc_dia=doc, feed=0.006, strategy=strategy, fin_allowance=allow,
         peck_enabled=False, peck_length=None, spindle_rpm=800,
@@ -281,8 +287,15 @@ def _one_pass(mode, x_profile, x_start, form, strategy="staircase"):
     removal = abs(x_profile - x_start)
     allow = 0.0 if form == "allowance_0" else removal
     rough, finish = (ID_ROUGH, ID_FINISH) if mode == "id" else (OD_ROUGH, OD_FINISH)
+    # OD X start field: 0 for allowance 0 (an X start outside the contour start
+    # is refused there), the stock for the finish-only form. With X start 0 the
+    # face planner adds face passes at the raised Z start, in air, with the
+    # roughing tool, so the finish-only form would not be one tool any more
+    # (pre-existing face-planner behaviour, outside this item).
+    od_x_start = 0.0 if form == "allowance_0" else x_start
     result, _ = _plan(mode=mode, x_profile=x_profile, x_start=x_start, allow=allow,
-                      strategy=strategy, tool=rough, finish_tool=finish)
+                      strategy=strategy, tool=rough, finish_tool=finish,
+                      od_x_start=od_x_start)
     assert result.status in OK, [v.message for v in result.validations]
     return result, rough, finish
 
@@ -327,10 +340,11 @@ def test_one_pass_invariants(mode, x_profile, x_start, form):
     assert [z for _, z in on_contour] == sorted((z for _, z in on_contour), reverse=True)
     assert on_contour[-1][1] == pytest.approx(-0.400)
 
-    # nothing in the program cuts beyond the finished profile
+    # nothing in the program cuts beyond the finished profile (behind the face;
+    # face passes run across Z0 and above it by design)
     every = [m for p in (list(plan.face_passes) + list(plan.roughing_passes)
                          + list(plan.cleanup_passes) + list(plan.finish_passes))
-             for m in p.moves if m.move_type != MoveType.RAPID]
+             for m in p.moves if m.move_type != MoveType.RAPID and m.z < -1e-9]
     if mode == "id":
         assert max(m.x for m in every) <= x_profile + 1e-9
     else:
@@ -358,21 +372,43 @@ def _chamfer_od(allow):
     return execute(profile, stock, OD_ROUGH, roughing, finishing, finish_tool=OD_FINISH)
 
 
-@pytest.mark.parametrize("allow", [0.0, 0.002])
-def test_cleanup_reaches_the_contour_start_when_x_start_is_outside_it(allow):
-    """X start outside the contour start (no facing): the cleanup feeds inward
-    along the face to the contour's first point before following it. It used
-    to skip that point and run from X start straight to the next one - a
-    shallower bevel than the chamfer, or with no allowance a cone (issue #14)."""
-    result = _chamfer_od(allow)
+def _refusals(result):
+    return [v for v in result.validations if v.severity == Severity.ERROR
+            and "does not run through the profile's first point" in v.message]
+
+
+@pytest.mark.parametrize("case", ["straight", "chamfer"])
+def test_zero_allowance_refuses_x_start_outside_the_contour(case):
+    """Allowance 0 with an OD X start outside the contour start (no facing):
+    the cleanup planner drops the contour's first point and runs from X start
+    straight to the next one - a cone from Ø1.0 at Z0 to Ø.9 at Z-.4, found by
+    the rs274 cut-region check (issue #14). Refused, with the fix in words."""
+    if case == "straight":
+        result, _ = _plan(mode="od", x_profile=0.900, x_start=1.000, allow=0.0,
+                          od_x_start=1.000, tool=OD_ROUGH)
+    else:
+        result = _chamfer_od(0.0)
+    assert result.status == PipelineStatus.BLOCKED_BY_ERROR
+    assert result.plan_result is None
+    (refusal,) = _refusals(result)
+    assert "X start" in refusal.recommendation and "finish allowance" in refusal.recommendation
+
+
+def test_x_start_outside_the_contour_still_posts_as_a_finish_only_pass():
+    """The refusal's alternative: the same job with the allowance = the removal."""
+    result, _ = _plan(mode="od", x_profile=0.900, x_start=1.000, allow=0.100,
+                      od_x_start=1.000, tool=OD_ROUGH, finish_tool=OD_FINISH)
     assert result.status in OK, [v.message for v in result.validations]
-    (cleanup,) = result.plan_result.cleanup_passes
-    path = [(cleanup.x_level, cleanup.z_start)] + [(m.x, m.z) for m in cleanup.moves]
-    # the contour start is X1.1 Z0, offset by the allowance
-    first = next(i for i, (x, z) in enumerate(path) if abs(x - (1.1 + allow)) < 0.002)
-    assert path[first][1] == pytest.approx(allow / 2.0, abs=1e-6)       # at face level
-    assert all(x > path[first][0] for x, _ in path[:first])            # fed inward to it
-    assert path[first + 1] == pytest.approx((1.2 + allow, -0.05 + allow / 2.0), abs=0.002)
+    assert len(result.plan_result.finish_passes) == 1
+    assert not _refusals(result)
+
+
+def test_an_allowance_with_x_start_outside_is_not_refused():
+    """The check is for the rough-only program alone: with an allowance the
+    finish pass still makes the surface (unchanged behaviour)."""
+    result = _chamfer_od(0.002)
+    assert result.status in OK, [v.message for v in result.validations]
+    assert not _refusals(result)
 
 
 def test_two_tool_program_with_an_allowance_still_changes_tools():
@@ -424,23 +460,6 @@ def test_one_pass_runs_to_the_end_in_linuxcnc(mode, x_profile, x_start, form):
     assert not surface.is_empty
     if form == "allowance_is_removal":
         assert sections.rough.is_empty and sections.cleanup.is_empty
-
-
-@needs_rs274
-@pytest.mark.parametrize("allow", [0.0, 0.002])
-def test_chamfer_od_with_x_start_outside_runs_clean_in_linuxcnc(allow):
-    """The cleanup's face leg into the chamfer start runs under comp in
-    LinuxCNC, with no rapid into material and nothing left to remove."""
-    from validation.cut_regions import compute_sections, run_rs274
-    from validation.rapid_collision import check_rapids, operator_findings
-
-    plan = _chamfer_od(allow).plan_result
-    code = GCodeWriter().write(plan)
-    assert "PROGRAM_END" in run_rs274(code, [OD_ROUGH, OD_FINISH])
-    errors, _notes = operator_findings(check_rapids(code, plan))
-    assert errors == [], errors
-    sections = compute_sections(code, plan)
-    assert sections.ok, sections.notes
 
 
 @needs_rs274

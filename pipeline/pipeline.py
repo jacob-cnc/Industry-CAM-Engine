@@ -272,6 +272,22 @@ def _execute(
         cleanup_planner = CleanupPlanner()
         cleanup_passes = cleanup_planner.plan(zone_query, tool, roughing_params, stock, profile.mode, profile)
 
+    # A rough-only program's contour pass IS the finished surface, so it has to
+    # run through the contour's start. It does not when an OD's X start is
+    # outside that point: the planner then runs from X start straight to the
+    # next point - a cone from the stock to the far end of the part (issue #14,
+    # rs274 cut-region check). Refused, not posted.
+    if schedule.rough_only:
+        refusal = _contour_start_missed(cleanup_passes, profile, stock)
+        if refusal is not None:
+            all_validations.append(refusal)
+            return PipelineResult(
+                plan_result=None,
+                validations=all_validations,
+                warnings_overridden=False,
+                status=PipelineStatus.BLOCKED_BY_ERROR,
+            )
+
     # Step 7: Plan finish pass
     # Rough-only one-pass program: with a zero allowance there is no allowance
     # band left for a finish pass to remove, and the cleanup pass kept in step 6
@@ -413,6 +429,41 @@ def _without_contour_duplicates(roughing_passes, zone_query: ZoneQueryAPI):
                for a, b in zip(path, path[1:])):
             kept.append(turning_pass)
     return kept
+
+
+def _contour_start_missed(cleanup_passes, profile: ClosedProfile, stock: StockDef):
+    """None if the rough-only contour pass runs through the contour's start
+    point, else the ERROR that refuses the program.
+
+    The start is the contour as cut (corner breaks applied), the same point the
+    cut-region check judges from. Only a tolerance comparison of a planned
+    point with that point: no geometry is made here.
+    """
+    from geometry.tool_reach import densify_coords
+    from geometry.zone_builder import profile_to_radius_coords
+    start_r, start_z = densify_coords(profile_to_radius_coords(profile))[0][0]
+    for contour_pass in cleanup_passes:
+        path = [(contour_pass.x_level, contour_pass.z_start)]
+        path += [(move.x, move.z) for move in contour_pass.moves]
+        if any(abs(x / 2.0 - start_r) < TOLERANCE and abs(z - start_z) < TOLERANCE
+               for x, z in path):
+            return None
+    return ValidationResult(
+        severity=Severity.ERROR, category="planning",
+        message=(
+            f"With a finish allowance of 0 the contour pass cuts the finished surface, "
+            f"but it does not run through the profile's first point "
+            f"(X{2.0 * start_r:.4f} Z{start_z:.4f}). X start is "
+            f"Ø{stock.x_start:.4f}, outside that point, and the engine cannot yet "
+            f"lead the contour pass in along the face from there: it would cut a "
+            f"taper instead of the profile."),
+        recommendation=(
+            f"Set X start to X{2.0 * start_r:.4f} or less (with Z start at 0 if the "
+            f"face is already finished, so nothing is faced), or set the finish "
+            f"allowance to the whole amount being removed so the finish pass makes "
+            f"the cut by itself."),
+        consequence="No program is generated.",
+    )
 
 
 @dataclass(frozen=True)
