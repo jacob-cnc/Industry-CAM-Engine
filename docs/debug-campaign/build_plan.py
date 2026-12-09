@@ -23,7 +23,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 
 TITLE = "Industry-CAM Debug Campaign - Plan & Progress"
 STARTED = "2026-12-08"
-REVISION = 2  # bump on every rebuild that changes content
+REVISION = 3  # bump on every rebuild that changes content
 
 BASELINE = [
     ("Milestone (roll back here)",
@@ -120,7 +120,7 @@ ITEMS = [
     ("B4", "P1", "Compound activation forces velocity mode", "", "review",
      "REVISED: owner accepts velocity mode. Explicit COMPOUND_JOG_MODE_INDEX = 4 (Medium) "
      "in hal/constants.py; activation always selects it; velocity pick no longer exits compound. "
-     "dd28c25 - awaiting full suite + machine check"),
+     "branch claude/remove-arrow-jog (dd28c25 + d-test fix) - suite 1553/0; awaiting owner GUI/machine check + merge"),
     ("B5", "P1", "Long MDI (>~6 s) aborted; GUI frozen meanwhile", "", "open", ""),
     ("B6", "P1", "GUI-thread blocking undermines red pause; resume halui-only", "", "open", ""),
     ("B7", "P1", "Tools tab Set X/Z ignores mm mode; raw MDI switch", "", "open", ""),
@@ -163,6 +163,8 @@ LOG = [
                    "Plan to be hosted on GitHub (branch docs/debug-campaign)."),
     ("2026-12-08", "claude/remove-arrow-jog dd28c25: arrow jog + dead Speed row removed; "
                    "COMPOUND_JOG_MODE_INDEX added. B1-B3 dropped, B4 revised -> review."),
+    ("2026-12-08", "Full suite on claude/remove-arrow-jog: 1553 passed / 0 failed (committed tool.tbl). "
+                   "Fixed a test-isolation issue in the new compound tests."),
 ]
 
 # ---------------------------------------------------------------------------
