@@ -23,7 +23,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 
 TITLE = "Industry-CAM Debug Campaign - Plan & Progress"
 STARTED = "2026-12-08"
-REVISION = 11  # bump on every rebuild that changes content
+REVISION = 12  # bump on every rebuild that changes content
 
 BASELINE = [
     ("Milestone (roll back here)",
@@ -127,16 +127,16 @@ ITEMS = [
      "REVISED: owner accepts velocity mode. Explicit COMPOUND_JOG_MODE_INDEX = 4 (Medium) "
      "in hal/constants.py; activation always selects it; velocity pick no longer exits compound. "
      "on claude/debug-campaign (dd28c25) - suite green; awaiting owner GUI/machine check"),
-    ("B5", "P1", "Long MDI (>~6 s) aborted; GUI frozen meanwhile", "", "active", ""),
-    ("B6", "P1", "GUI-thread blocking undermines red pause; resume halui-only", "", "open", ""),
-    ("B7", "P1", "Tools tab Set X/Z ignores mm mode; raw MDI switch", "", "open", ""),
-    ("B8", "P1", "Touch-off / tool change / MDI failures not shown", "", "open", ""),
-    ("B9", "P1", "LinuxCNC errors drained by other polls, never displayed", "", "open", ""),
-    ("B10", "P1", "Mesa watchdog not in E-stop chain; verify E-stop cuts drive power", "", "open", ""),
-    ("B11", "P2", "Override knobs dead near program end", "", "open", ""),
-    ("B12", "P1", "Tuning/HAL Monitor halcmd subprocess storm", "Freeze risk.", "open", ""),
-    ("B13", "P2", "HAL component creation failure is silent", "", "open", ""),
-    ("B14", "P3", "AXIS_X MAX_VELOCITY 1.8 > JOINT_0 1.7", "", "open", ""),
+    ("B5", "P1", "Long MDI (>~6 s) aborted; GUI frozen meanwhile", "", "review", "Sim-verified: old code stopped G1 Z-1 F6 at Z-.604 after 6.2 s; now returns in .3 s and finishes. Status poll returns idle MDI to MANUAL; tool change one block, no 60 s wait; touch-off must finish (d9196e1)"),
+    ("B6", "P1", "GUI-thread blocking undermines red pause; resume halui-only", "", "review", "Backend thread watches the red button and pauses on its own channel, AUTO and MDI (sim-verified). Resume stays halui-only ON PURPOSE: a doubled resume could run past the next M0 (d9196e1)"),
+    ("B7", "P1", "Tools tab Set X/Z ignores mm mode; raw MDI switch", "", "review", "Touch-off boxes show in/mm and send inches; refused while a program has work; rejection shown; MANUAL restored (d9196e1)"),
+    ("B8", "P1", "Touch-off / tool change / MDI failures not shown", "", "review", "Shown in the error area with the reason (machine off, busy, rejected, not finished) - sim-verified (d9196e1)"),
+    ("B9", "P1", "LinuxCNC errors drained by other polls, never displayed", "", "review", "Errors queued until the status poll shows them (+N earlier) (d9196e1)"),
+    ("B10", "P1", "Mesa watchdog not in E-stop chain; verify E-stop cuts drive power", "", "review", "HAL: watchdog.has_bit OR button -> estop-latch (e92b9cc); after a bite Reset refused until restart. OWNER: does the E-stop button cut drive power in the wiring?"),
+    ("B11", "P2", "Override knobs dead near program end", "", "review", "count-enable also while in AUTO (halui.mode.is-auto; names sim-checked) (e92b9cc)"),
+    ("B12", "P1", "Tuning/HAL Monitor halcmd subprocess storm", "Freeze risk.", "review", "Confirmed in sim: 2.9 returns dicts (NAME/VALUE/DIRECTION/TYPE) - every read fell back to halcmd. Now read in-process, 20 ms snapshot, no subprocess (d9196e1)"),
+    ("B13", "P2", "HAL component creation failure is silent", "", "review", "Logged + shown (restart LinuxCNC); halcmd net timeout (d9196e1)"),
+    ("B14", "P3", "AXIS_X MAX_VELOCITY 1.8 > JOINT_0 1.7", "", "review", "AXIS_X 1.7 (e92b9cc): X rapids ~6% slower"),
 
     # ---------------- Phase 5 ----------------
     ("PHASE", "5", "File and state integrity", "", "", ""),
@@ -173,6 +173,13 @@ MACHINE_TESTS = [
     "Any saved program: regenerate and compare with the old .ngc before cutting (corpus shows identical motion except tiny restored edges in offset-roughing programs).",
     "Hemisphere Test with the VNMG T4 now generates (a562ebe): air cut first - 36 rapids brush <= .0020 of material (limit .003); roughing relies on the nose clearing a sloped surface the imaginary tip dips into.",
     "Programs with GROOVE / THREAD blocks: approach and departure along the clear line (X = largest stock dia + .050, or inside the pilot) - watch the first one.",
+    "LinuxCNC starts with the Phase 4 HAL (e92b9cc). One-shot: halcmd show pin hm2_7i96s.0.watchdog.has_bit (FALSE). E-stop press/Reset still work.",
+    "E-stop wiring (owner): with the button pressed, do the drives lose power, or is the stop software-only?",
+    "Long MDI: G1 Z-.5 F3 (10 s, air) runs to the end; GUI stays live; handwheels jog again right after.",
+    "Red button: pauses an MDI move and a program, also while Generate is busy; green resumes.",
+    "Override knobs (X MPG feed, Z MPG rapid) still respond on the last moves of a short program.",
+    "Manual tab: touch-off with machine off -> error shown; tool change T n -> T and G43 applied. Tools tab Set X in MM mode: 25.4 mm = 1.000 in.",
+    "Tuning tab graph is live; one-shot pgrep -c halcmd = 0 with the tab open. X rapid now 1.7 in/s.",
 ]
 
 PARKING_LOT = [
@@ -213,6 +220,9 @@ LOG = [
     ("2026-12-08", "Note: plan revisions 5, 6 and the first r10 commit (98cc5e5) carried no content change (script edit failed, "
                    "commit ran anyway). Fixed by gating the commit on the edit."),
     ("2026-12-09", "Owner: A5b leave it. Phase 4 started (offline-first; sim/machine checks go to the machine list)."),
+    ("2026-12-09", "Phase 4 (d9196e1, e92b9cc): B5-B14 implemented. Stock lathe sim (headless, timeout-bounded) confirmed the B5 abort "
+                   "and the fix, the red-button watcher in MDI/AUTO, B8 messages, B12 dict pins, halui pin names. Suite 1624/0; "
+                   "architecture 15 (baseline). Machine checks added."),
 ]
 
 # ---------------------------------------------------------------------------
