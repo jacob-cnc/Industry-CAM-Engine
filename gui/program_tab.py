@@ -1319,7 +1319,7 @@ class ProgramTab(QWidget):
             self._section_inputs = []          # (standalone gcode, plan_result, uncut outlines) per profile block
             self._arc_split_notes = []
             self._program_tools = {}           # every tool the program loads (whole-program check)
-            self._program_ops = []             # (internal, dia, lowest Z) of thread/groove blocks
+            self._program_ops = []             # (internal, dia, lowest Z[, face Z]) of thread/groove/drill blocks
             first_plan_result = None
             writer = GCodeWriter()
             env = self._program_envelope(active_blocks)
@@ -1360,8 +1360,11 @@ class ProgramTab(QWidget):
                         gcode_lines = self._generate_threading_block(
                             block, writer, clear_x=clear_x, first=first, marker=marker, env=env)
                     elif block.is_drilling:
+                        # the hole's axis is the clear line: in front of the face
+                        # it is air, behind it the drill's own hole
+                        clear_x = 0.0
                         gcode_lines = self._generate_drilling_block(
-                            block, writer, writer.loaded_tool)
+                            block, writer, first=first, marker=marker, env=env)
                     else:
                         gcode_lines = self._generate_grooving_block(
                             block, writer, clear_x=clear_x, first=first, marker=marker, env=env)
@@ -1688,6 +1691,9 @@ class ProgramTab(QWidget):
                 sd = d.get("start_diameter")
                 if sd:
                     (ids if self._block_is_internal(b) else ods).append(float(sd))
+            elif b.is_drilling:
+                if d.get("stock_dia"):
+                    ods.append(float(d["stock_dia"]))
             elif b.is_threading:
                 for key in ("major_diameter", "pilot_dia", "minor_diameter"):
                     v = d.get(key)
@@ -1751,8 +1757,14 @@ class ProgramTab(QWidget):
         ))
         return lines
 
-    def _generate_drilling_block(self, block, writer, prev_tool_number):
-        """Generate G-code lines for an on-center axial drilling block."""
+    def _generate_drilling_block(self, block, writer, first=False, marker="", env=None):
+        """G-code lines for an on-center axial drilling block, written into the
+        program's one writer (campaign Phase 1): program start or a tool change
+        only when the loaded tool differs, approach from park along the
+        centreline, the planned pecks; the caller departs along the centreline.
+
+        Fails closed: no parameters, a tool that is not a drill, or a plan error
+        stops Generate with the cause (ValueError, raw error chained)."""
         from models.program import DrillingParams
         from models.stock import StockDef
         from models.tool import ToolType
@@ -1760,15 +1772,22 @@ class ProgramTab(QWidget):
 
         data = block.params_data
         if not data:
-            return ["; === DRILLING BLOCK (no parameters set) ==="]
+            raise ValueError(
+                f"Drilling block '{block.display_label}' has no parameters. Select the "
+                f"block, check its Drilling Parameters, then generate again.")
 
-        lines = []
-
-        # Tool change if needed
-        if prev_tool_number is not None and block.tool_number != prev_tool_number:
-            tool_def = self._resolve_tool_for_block(block)
-            rpm = data.get("spindle_rpm", 1200)
-            lines.extend(writer.write_tool_change(tool_def, rpm))
+        # the panel's Tool field is the block's tool (campaign A2b)
+        if data.get("tool_number"):
+            block.tool_number = int(data["tool_number"])
+        tool_def = self._resolve_tool_for_block(block)
+        # The planner reads the drill diameter from nose_radius (D/2) and the
+        # point from tip_angle; only a drill-type tool card means that.
+        if tool_def.tool_type != ToolType.DRILLING:
+            raise ValueError(
+                f"T{tool_def.tool_number} for drilling block '{block.display_label}' is not "
+                f"a drill (its Tools-tab type is {tool_def.tool_type.value}), so the engine "
+                f"doesn't know its drill diameter and point. Choose a drill, or set "
+                f"T{tool_def.tool_number}'s type to a drill type in the Tools tab.")
 
         z_start = data.get("z_start", 0.0)
         params = DrillingParams(
@@ -1787,23 +1806,25 @@ class ProgramTab(QWidget):
             tool_number=block.tool_number,
         )
 
-        tool_def = self._resolve_tool_for_block(block)
-        # Until the Tools tab grows drill types (next phase), warn if the resolved
-        # tool is not a drilling tool — the planner still reads its drill geometry
-        # from nose_radius (= D/2) and tip_angle (= point angle).
-        if tool_def.tool_type != ToolType.DRILLING:
-            self._generate_notes.append(
-                f"T{tool_def.tool_number} for block '{block.display_label}' is not a "
-                f"drilling tool; using its nose radius as the drill radius and tip "
-                f"angle as the drill point. Define it as a drill in the Tools tab.")
-
+        stock_dia = float(data.get("stock_dia", 1.0))
         stock = StockDef(
-            diameter=data.get("stock_dia", 1.0), x_start=0.0, z_start=z_start,
+            diameter=stock_dia, x_start=0.0, z_start=z_start,
             z_end=z_start - data.get("stock_length", 2.0),
         )
-        moves = DrillingPlanner().plan(params, tool_def, stock)
-        lines.extend(writer.write_drilling_block(
-            params, moves, tool_def, unit_mode=unit_state.mode.value))
+        try:
+            moves = DrillingPlanner().plan(params, tool_def, stock)
+        except ValueError as exc:
+            raise ValueError(f"Drilling block '{block.display_label}': {exc}") from exc
+
+        self._program_tools[tool_def.tool_number] = tool_def
+        # material for a program with no profile block (rapid_collision.program_material)
+        self._program_ops.append((False, stock_dia, min(m.z for m in moves), z_start))
+        lines = self._block_entry(writer, tool_def, params.spindle_rpm, first, marker, env)
+        try:
+            lines.extend(writer.write_drilling_block(
+                params, moves, tool_def, unit_mode=unit_state.mode.value, from_park=True))
+        except ValueError as exc:
+            raise ValueError(f"Drilling block '{block.display_label}': {exc}") from exc
         return lines
 
     # LinuxCNC Fig 2.16 (front-tool lathe): cutting corner toward -X (OD) or +X (ID)

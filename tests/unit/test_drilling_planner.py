@@ -212,7 +212,7 @@ def test_last_peck_reaches_the_bottom_exactly(full_retract):
     moves = DrillingPlanner().plan(p, tool, make_stock(diameter=2.0))
     feeds = [m.z for m in moves if m.move_type == MoveType.FEED]
     assert feeds[-1] == -0.05
-    steps = [a - b for a, b in zip([p.r_plane] + feeds, feeds)]
+    steps = [a - b for a, b in zip([p.r_plane] + feeds, feeds, strict=False)]
     assert all(0.0 < s <= p.peck_increment + 1e-9 for s in steps)
 
 
