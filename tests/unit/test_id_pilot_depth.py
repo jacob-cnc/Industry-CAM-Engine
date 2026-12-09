@@ -126,3 +126,61 @@ def test_threading_panel_pilot_depth_is_internal_only_and_never_carried_over():
     assert p.get_values()["pilot_depth"] == -0.4
     p.set_side(False)
     assert "pilot_depth" not in p.get_values()
+
+
+# --- the groove's deepest reach comes from the plunges the writer emits ---------
+
+@settings(max_examples=300, deadline=None)
+@given(z_start=st.integers(-8000, -100), width=st.integers(10, 2000),
+       blade=st.integers(200, 5000))
+def test_groove_plunges_deepest_z_is_the_blade_at_the_emitted_plunges(z_start, width, blade):
+    """For any groove and blade (1e-4 steps): deepest_z is the lowest blade
+    edge at the emitted plunge Z values, every plunge is one blade wide with
+    the planner's width, and the blade covers the groove's Z end."""
+    from models.program import GroovingParams
+    from planners.grooving_planner import GroovingPlanner
+    zs, w = z_start / 1e4, blade / 1e4
+    ze = zs - width / 1e4
+    p = GroovingParams("single", True, zs, ze, 0.04, 1.0, False, 0.03, 0.01, 0.002, 600, 5, w)
+    g = GroovingPlanner().groove_plunges(p)
+    assert g.blade_width == w
+    assert list(g.positions) == GroovingPlanner().compute_plunge_positions(zs, ze, w)
+    assert all(hi == z and abs(hi - lo - w) < 1e-12
+               for z, (lo, hi) in zip(g.positions, g.blade_spans))
+    assert g.deepest_z == min(g.positions) - w
+    # the planner cuts a groove up to blade + TOLERANCE wide in one plunge
+    from models.constants import TOLERANCE
+    assert g.deepest_z <= ze + TOLERANCE + 1e-9
+
+
+# --- an internal threading insert's reach past Z end -----------------------------
+
+@pytest.mark.parametrize("ic", [0.25, 0.375, 0.5])
+def test_threading_insert_reach_is_half_the_60_degree_triangle_side(ic):
+    """Q8 60 deg laydown insert, sharp: the kernel outline's chuck-side corner
+    is half a side of the IC triangle (IC * sqrt(3) / 2) behind the tip."""
+    import math
+    from geometry.tool_outline import insert_reach_toward_chuck
+    from models.tool import InsertSpec
+    spec = InsertSpec(orientation=8, nose_radius=0.0, front_angle=60.0, back_angle=120.0,
+                      shape="thread", ic=ic)
+    assert insert_reach_toward_chuck(spec) == pytest.approx(ic * math.sqrt(3) / 2, abs=1e-7)
+    assert insert_reach_toward_chuck(InsertSpec(8, 0.0, 60.0, 120.0, "thread", 0.0)) is None
+
+
+def test_thread_check_adds_the_insert_reach_and_refuses_unknown_size():
+    from models.tool import InsertSpec, ToolDef, ToolDirection, ToolOrientation, ToolType
+    from validation.pre_planning_validator import validate_id_thread_pilot_depth
+
+    def tool(ic):
+        return ToolDef(tool_number=6, nose_radius=0.0, tip_angle=60.0, edge_length=0.0,
+                       orientation=ToolOrientation(8), direction=ToolDirection.NEUTRAL,
+                       tool_type=ToolType.THREADING, front_angle=60.0, back_angle=120.0,
+                       insert=InsertSpec(8, 0.0, 60.0, 120.0, "thread", ic))
+    # reviewer's case: IC .375 reaches Z-0.8248 from a Z-0.5000 end
+    assert validate_id_thread_pilot_depth(tool(0.375), "T", -0.5, -0.5)
+    assert validate_id_thread_pilot_depth(tool(0.375), "T", -0.5, -0.8248) == []
+    assert validate_id_thread_pilot_depth(tool(0.375), "T", -0.5, -0.8247)
+    unknown = validate_id_thread_pilot_depth(tool(0.0), "T", -0.5, -3.0)
+    assert unknown and "insert size (IC) is not in the tool table" in unknown[0].message
+    assert validate_id_thread_pilot_depth(tool(0.0), "T", -0.5, None) == []

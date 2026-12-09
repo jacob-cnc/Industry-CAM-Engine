@@ -262,7 +262,8 @@ def _as_printed(z: float, unit_mode: str) -> float:
 
 
 def validate_id_pilot_depth(block_label: str, operation: str, deepest_z: float,
-                            pilot_depth_z, unit_mode: str = "inch") -> List[ValidationResult]:
+                            pilot_depth_z, unit_mode: str = "inch",
+                            detail: str = "") -> List[ValidationResult]:
     """Gate 1 for an ID groove or ID thread: refuse a block that reaches below
     the bottom of the pilot hole it is cut in (F6, issue #16; owner ruling
     2026-12-09: option A, a Pilot Depth set per ID block).
@@ -272,8 +273,10 @@ def validate_id_pilot_depth(block_label: str, operation: str, deepest_z: float,
     F6) means the pilot runs through the stock to its back face, so there is
     no pilot bottom to reach and no depth is refused here.
 
-    deepest_z: the deepest Z the block's tool reaches (groove: the blade's
-    chuck-side edge at the deepest plunge; thread: the Z end).
+    deepest_z: the deepest Z the block's tool body reaches (groove: the
+    blade's chuck-side edge at the deepest plunge, GroovingPlanner.
+    groove_plunges; thread: validate_id_thread_pilot_depth adds the insert's
+    reach past Z end). detail: a sentence saying how deepest_z was found.
 
     Comparison: both Z values are taken as the G-code prints them (4 decimals
     in inch, 3 in mm). The block is refused when its printed deepest Z is below
@@ -293,9 +296,55 @@ def validate_id_pilot_depth(block_label: str, operation: str, deepest_z: float,
         category="safety",
         message=(f"Block '{block_label}' is an {operation} that reaches Z{deepest:.{d}f} {unit}, "
                  f"{pilot - deepest:.{d}f} {unit} below the bottom of its pilot hole at "
-                 f"Z{pilot:.{d}f} {unit} (the block's Pilot Depth). Below the pilot there "
-                 f"is no hole for the tool: it would plunge into solid stock."),
-        recommendation=(f"Keep block '{block_label}' at or above Z{pilot:.{d}f}, or, if the "
-                        f"pilot is deeper, correct the block's Pilot Depth (leave it blank for "
-                        f"a pilot drilled through the stock)."),
+                 f"Z{pilot:.{d}f} {unit} (the block's Pilot Depth).{' ' + detail if detail else ''} "
+                 f"Below the pilot there is no hole for the tool: it would plunge into "
+                 f"solid stock."),
+        recommendation=(f"Keep the tool in block '{block_label}' at or above Z{pilot:.{d}f}, "
+                        f"or, if the pilot is deeper, correct the block's Pilot Depth (leave "
+                        f"it blank for a pilot drilled through the stock)."),
     )]
+
+
+def validate_id_thread_pilot_depth(tool, block_label: str, end_z: float, pilot_depth_z,
+                                   unit_mode: str = "inch") -> List[ValidationResult]:
+    """Gate 1 for an ID thread with a Pilot Depth: the whole insert, not
+    only its controlled tip, must stay at or above the pilot's bottom (PR #29
+    review). G76 runs each pass to Z end with no axial pull-out (E0 L0), so
+    the deepest reach is Z end minus how far the insert body extends toward
+    the chuck past its controlled point, from the insert the tool table
+    describes (geometry/tool_outline.insert_reach_toward_chuck: the kernel
+    shape at the table's IC, nose radius and I/J angles).
+
+    With Pilot Depth blank (through) nothing is checked. With no insert size
+    in the tool table the reach is unknown, so the block is refused (never a
+    guessed size).
+    """
+    if pilot_depth_z is None:
+        return []
+    from geometry.tool_outline import insert_reach_toward_chuck
+    name = f"T{tool.tool_number}"
+    spec = getattr(tool, "insert", None)
+    reason = "its insert size (IC) is not in the tool table"
+    reach = None
+    if spec is not None:
+        try:
+            reach = insert_reach_toward_chuck(spec)
+        except ValueError as exc:
+            reason = f"its insert can't be built from the tool table ({exc})"
+    if reach is None:
+        return [ValidationResult(
+            severity=Severity.ERROR,
+            category="safety",
+            message=(f"Block '{block_label}' is an ID thread with a Pilot Depth, but {name} "
+                     f"(threading) can't be checked against it: {reason}, so the engine "
+                     f"can't tell how far the insert reaches toward the chuck past the "
+                     f"thread's Z end."),
+            recommendation=(f"Enter {name}'s insert size (IC, or a full ISO code) on its tool "
+                            f"card in the Tools tab, or leave the block's Pilot Depth blank "
+                            f"for a pilot drilled through the stock."),
+        )]
+    unit, d, k = ("mm", 3, 25.4) if unit_mode == "metric" else ("in", 4, 1.0)
+    detail = (f"{name}'s insert reaches {reach * k:.{d}f} {unit} toward the chuck past the "
+              f"thread's Z end Z{end_z * k:.{d}f} {unit}.")
+    return validate_id_pilot_depth(block_label, "ID thread", end_z - reach, pilot_depth_z,
+                                   unit_mode, detail)

@@ -8,6 +8,7 @@ A 1-8 UNC thread and a groove below it, both in a blind .875 tap-drill
 pilot. Each block carries its own Pilot Depth.
 """
 import copy
+import math
 
 import pytest
 
@@ -20,19 +21,34 @@ needs_rs274 = pytest.mark.skipif(not mb.RS274, reason="rs274 (LinuxCNC) not inst
 
 GROOVE_T, THREAD_T = 5, 6
 PILOT = 0.875                     # 1-8 UNC tap drill; the groove is cut in it too
+THREAD_IC = 0.25                  # 60 deg laydown insert, 1/4" IC (tool card IC field)
+# Q8 points the 60 deg corner at the bore wall, so the insert's side runs half
+# a triangle side toward the chuck: IC * sqrt(3) / 2 past the controlled tip.
+THREAD_REACH = THREAD_IC * math.sqrt(3) / 2        # 0.21651
+THREAD_END = -0.5
+THREAD_DEEPEST = round(THREAD_END - THREAD_REACH, 4)   # Z-0.7165 as printed
 
 
-def _thread_card():
+def _thread_card(ic=THREAD_IC):
     return ToolCardData(tool_number=THREAD_T, tool_type="Threading Internal",
                         insert_code="60\u00b0 UN/Metric", orientation=8, description="",
                         nose_radius=0.0, front_angle=60.0, back_angle=120.0, x_offset=0.0,
-                        z_offset=0.0, x_wear=0.0, z_wear=0.0, blade_width=0.0)
+                        z_offset=0.0, x_wear=0.0, z_wear=0.0, blade_width=0.0, ic=ic)
 
 
 @pytest.fixture
 def id_tools(monkeypatch, tmp_path):
-    """Fixture table + an ID grooving blade (T5, Q4) + an internal threading tool (T6, Q8)."""
+    """Fixture table + an ID grooving blade (T5, Q4) + an internal threading
+    tool (T6, Q8, 1/4" IC)."""
     _with_groove_tool(monkeypatch, tmp_path, _groove_card("Grooving Internal", 4), _thread_card())
+    return monkeypatch
+
+
+@pytest.fixture
+def id_tools_no_ic(monkeypatch, tmp_path):
+    """As id_tools, but T6's tool card gives no insert size."""
+    _with_groove_tool(monkeypatch, tmp_path, _groove_card("Grooving Internal", 4),
+                      _thread_card(ic=0.0))
     return monkeypatch
 
 
@@ -44,7 +60,7 @@ def _groove(pilot_depth=None, z_start=-0.6, z_end=-0.65, block_id=1):
     return b
 
 
-def _thread(pilot_depth=None, end_z=-0.5, block_id=1):
+def _thread(pilot_depth=None, end_z=THREAD_END, block_id=1):
     """As the threading panel saves an internal 1-8 UNC-2B."""
     params = {"thread_v": 2, "thread_type": "UNC", "designation": "1-8 UNC",
               "thread_class": "2B", "form": "60", "is_internal": True,
@@ -86,10 +102,54 @@ def test_a_blade_wider_than_the_groove_is_judged_by_the_blade(id_tools):
     assert "Z-0.6400 in" in msg and "Z-0.6300 in" in msg, msg
 
 
-def test_id_thread_below_its_pilot_is_refused_before_planning(id_tools):
-    msg = _refused(id_tools, [_thread(pilot_depth=-0.4999)])
-    for part in ("'Thread'", "ID thread", "Z-0.5000 in", "Z-0.4999 in"):
+def test_id_thread_with_its_tip_at_the_pilot_is_refused_for_the_insert_behind_it(id_tools):
+    """PR #29 review: Z end = Pilot Depth puts the tip on the pilot bottom,
+    but the insert's side runs on toward the chuck into solid stock."""
+    msg = _refused(id_tools, [_thread(pilot_depth=THREAD_END)])
+    for part in ("'Thread'", "ID thread", f"Z{THREAD_DEEPEST:.4f} in", "Z-0.5000 in",
+                 f"T{THREAD_T}'s insert reaches {THREAD_REACH:.4f} in toward the chuck"):
         assert part in msg, msg
+
+
+def test_id_thread_one_digit_past_the_pilot_with_its_insert_is_refused(id_tools):
+    msg = _refused(id_tools, [_thread(pilot_depth=THREAD_DEEPEST + 0.0001)])
+    assert f"Z{THREAD_DEEPEST:.4f} in, 0.0001 in below" in msg, msg
+
+
+def test_id_thread_with_unknown_insert_size_is_refused_only_with_a_pilot_depth(
+        id_tools_no_ic):
+    msg = _refused(id_tools_no_ic, [_thread(pilot_depth=-2.0)])
+    assert f"T{THREAD_T} (threading) can't be checked" in msg, msg
+    assert "insert size (IC) is not in the tool table" in msg
+    assert "tool card" in msg and "leave the block's Pilot Depth blank" in msg
+
+
+def test_id_groove_check_follows_the_planners_blade_width(id_tools, monkeypatch):
+    """PR #29 review: Z-0.6000..Z-0.6300, panel blade .050, but the planner's
+    width source gives .125 (as F18's tool-table width does). The planner
+    centres one plunge with the .125 blade, which reaches Z-0.6775: refused
+    against a Z-0.6500 pilot, although the panel width alone (Z-0.6400) fits."""
+    from planners.grooving_planner import GroovingPlanner
+    monkeypatch.setattr(GroovingPlanner, "blade_width", lambda self, params, tool=None: 0.125)
+    msg = _refused(id_tools, [_groove(pilot_depth=-0.65, z_start=-0.6, z_end=-0.63)])
+    assert "Z-0.6775 in, 0.0275 in below" in msg and "Z-0.6500 in" in msg, msg
+
+
+def test_emitted_groove_uses_the_same_width_as_the_check(id_tools, monkeypatch):
+    """With the width source changed, the program emits that blade (header and
+    plunge Z): what is checked is what is cut. The G-code check after
+    Generate needs rs274, so only it is skipped here; motion is read from the
+    text."""
+    import re
+    from gui.program_tab import ProgramTab
+    from planners.grooving_planner import GroovingPlanner
+    monkeypatch.setattr(GroovingPlanner, "blade_width", lambda self, params, tool=None: 0.125)
+    if not mb.RS274:
+        monkeypatch.setattr(ProgramTab, "_show_cut_sections", lambda self: None)
+    code = mb.generate([_groove(pilot_depth=-0.6775, z_start=-0.6, z_end=-0.63)])
+    assert "; Blade: 0.1250" in code
+    plunges = {float(z) for z in re.findall(r"G0?1\s+X[\d.]+\s+Z(-?[\d.]+)", code)}
+    assert plunges == {-0.5525}                    # +Z edge; blade spans to -0.6775
 
 
 @pytest.mark.parametrize("bad", [0.25, "deep", True, float("nan")])
@@ -145,9 +205,19 @@ def test_id_groove_at_or_above_its_pilot_generates_and_runs(id_tools, tmp_path, 
 
 
 @needs_rs274
-@pytest.mark.parametrize("pilot_depth", [-0.5, None])
-def test_id_thread_at_its_pilot_depth_generates_and_runs(id_tools, tmp_path, pilot_depth):
+@pytest.mark.parametrize("pilot_depth", [THREAD_DEEPEST, None])
+def test_id_thread_whose_insert_fits_its_pilot_generates_and_runs(id_tools, tmp_path,
+                                                                  pilot_depth):
     code = mb.generate([_thread(pilot_depth)])
+    run_dir = tmp_path / "rs274"
+    run_dir.mkdir()
+    mb._check_all(code, run_dir, expect_tools=[THREAD_T], pilot_dia=PILOT)
+
+
+@needs_rs274
+def test_id_thread_with_unknown_insert_size_and_blank_pilot_depth_still_generates(
+        id_tools_no_ic, tmp_path):
+    code = mb.generate([_thread(None)])
     run_dir = tmp_path / "rs274"
     run_dir.mkdir()
     mb._check_all(code, run_dir, expect_tools=[THREAD_T], pilot_dia=PILOT)
@@ -160,6 +230,6 @@ def test_an_accepted_pilot_depth_never_changes_the_program(id_tools):
     def body(code):
         return [ln for ln in code.splitlines()
                 if not ln.startswith(("; Generation time:", "; Engine:"))]
-    codes = [body(mb.generate([_groove(pd), _thread(pd, block_id=2)]))
-             for pd in (None, -0.65, -2.0)]
+    codes = [body(mb.generate([_groove(g), _thread(t, block_id=2)]))
+             for g, t in ((None, None), (-0.65, THREAD_DEEPEST), (-2.0, -2.0))]
     assert codes[0] == codes[1] == codes[2]

@@ -7,12 +7,30 @@ multiple plunge positions are computed automatically.
 Imports from: models/
 """
 
-from typing import List
+from dataclasses import dataclass
+from typing import List, Tuple
 
 from models.program import GroovingParams
 from models.stock import StockDef
 from models.moves import ToolMove, MoveType, PassType
 from models.constants import TOLERANCE
+
+
+@dataclass(frozen=True)
+class GroovePlunges:
+    """What a groove block emits, and the Z the blade body reaches (F6).
+
+    positions: the plunge Z values the writer emits; blade_width: the width
+    they were computed with; blade_spans: (chuck-side Z, tailstock-side Z) of
+    the blade at each plunge. deepest_z is the lowest Z any part of the blade
+    reaches."""
+    positions: Tuple[float, ...]
+    blade_width: float
+    blade_spans: Tuple[Tuple[float, float], ...]
+
+    @property
+    def deepest_z(self) -> float:
+        return min(lo for lo, _hi in self.blade_spans)
 
 
 class GroovingPlanner:
@@ -181,6 +199,24 @@ class GroovingPlanner:
                     ))
 
         return moves
+
+    def blade_width(self, params: GroovingParams, tool=None) -> float:
+        """The blade width a groove is planned with: the ONE width source for
+        the plunges the writer emits and for the pilot-depth check (F6).
+
+        Today the groove panel's width (params.blade_width). PR #28 (F18)
+        plans with the tool table's width instead; when both are integrated,
+        this must return that width so the check keeps following emission."""
+        return float(params.blade_width)
+
+    def groove_plunges(self, params: GroovingParams, tool=None) -> GroovePlunges:
+        """Plunge Z values to emit and the blade's Z footprint at each, from
+        one blade width (blade_width()). The blade sits at [z - width, z]
+        (compute_plunge_positions), so deepest_z includes a blade wider than
+        the groove (one centred plunge)."""
+        w = self.blade_width(params, tool)
+        positions = self.compute_plunge_positions(params.z_start, params.z_end, w)
+        return GroovePlunges(tuple(positions), w, tuple((z - w, z) for z in positions))
 
     def compute_plunge_positions(
         self, z_start: float, z_end: float, blade_width: float

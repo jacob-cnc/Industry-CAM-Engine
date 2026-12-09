@@ -1,4 +1,4 @@
-# F6: ID groove or thread deeper than its pilot is refused (2026-12-09)
+﻿# F6: ID groove or thread deeper than its pilot is refused (2026-12-09)
 
 Branch `kiro/f6-pilot-depth`, stacked on PR #18 (F5) at `c4bfa15`. Issue #16.
 Author: kiro. Classification: motion-affecting (a validation gate that refuses
@@ -37,10 +37,19 @@ Program tab before the block is planned (thread) or written (groove):
 - Pilot Depth is the Z of the pilot's bottom (field range Z-12 to Z0). Blank
   means through, so nothing is refused. The key is written only when it is
   set, so a pre-F6 program saves back without a new key.
-- Deepest Z: for a groove, the blade's chuck-side edge at the deepest plunge,
-  `min(plunges) - blade width` from `GroovingPlanner.compute_plunge_positions`.
-  This is deeper than Z end when the blade is wider than the groove. For a
-  thread, the programmed Z end.
+- Deepest Z (revised after the PR #29 review):
+  - Groove: the blade's chuck-side edge at the deepest plunge, from
+    `GroovingPlanner.groove_plunges`. The same call gives the plunge Z the
+    writer emits and the width it uses (`GroovingPlanner.blade_width`, today the
+    panel width), so the check follows whatever width the planner uses. When
+    PR #28 (F18, tool-table width) is integrated, `blade_width` must return the
+    tool-table width.
+  - Thread: Z end minus how far the insert reaches toward the chuck past its
+    controlled point (`geometry/tool_outline.insert_reach_toward_chuck`: the
+    kernel shape's bounding box at the tool table's IC, nose radius and I/J).
+    G76 runs each pass to Z end with E0 L0. If the tool table gives no IC, a
+    thread with a Pilot Depth is refused and asks for the insert size on the
+    tool card; blank Pilot Depth is unaffected.
 - Comparison: both Z values are formatted as the G-code prints them (4 places
   in inch, 3 in mm). The block is refused when the printed deepest Z is less
   than the printed pilot depth. Equal passes. In inch mode, one printed digit
@@ -68,5 +77,3 @@ Program tab before the block is planned (thread) or written (groove):
   pilot is not refused.
 - The rapid check's material still treats the pilot as through. Every accepted
   groove or thread stays above its own pilot bottom, so it is unaffected.
-- A thread is judged at its programmed Z end (the insert tip). The insert's
-  half-width toward the chuck is not added.
