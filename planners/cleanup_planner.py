@@ -23,6 +23,9 @@ from models.stock import StockDef
 from models.profile import ClosedProfile, MachiningMode
 from models.constants import TOLERANCE
 
+# Shortest inward face leg the cleanup emits (diameter, inches), issue #24.
+_INWARD_LEG_MIN = 1e-6
+
 if TYPE_CHECKING:
     from geometry.zone_query import ZoneQueryAPI, EdgeData
 
@@ -131,10 +134,29 @@ class CleanupPlanner:
         # cut back along its own direction up to the face level instead: along
         # the face, then straight down the chamfer in one motion, like the finish
         # (owner 2026-11-11: no burr at the face/chamfer transition).
-        ext = self._face_level_extension(offset_edges[0], z0_fin, x_start_fin_dia) \
+        #
+        # OD X start (+fin) OUTSIDE the contour's start (no facing there, issue
+        # #24): the pass starts at X start and must still reach the contour's
+        # first point, so it feeds INWARD along the face level to it. Skipping
+        # that leg (the old outward-only test) ran the pass from X start
+        # straight to the next point: a shallower bevel than a face chamfer, or
+        # with no allowance a cone. The leg runs at Z0+fin inside X start, where
+        # no stock stands proud of Z0 (validation/rapid_collision
+        # material_at_start, owner 2026-11-12), so comp treats it as air
+        # (planners/comp_contour.py, inward_face_lead_air). A contour that
+        # starts at the centre (X0 faces, domes) is not this case: the centre
+        # entry handles it, and those programs are unchanged.
+        # Inward by any amount the program could show (1e-6, far below the
+        # writer's .0001 in / .001 mm): a shorter skipped leg leaves a taper the
+        # one-pass start check (pipeline._contour_start_missed) refuses.
+        od_inward = (mode == MachiningMode.OD and offset_x_dia > TOLERANCE
+                     and x_start_fin_dia - offset_x_dia > _INWARD_LEG_MIN)
+        ext = self._face_level_extension(offset_edges[0], z0_fin,
+                                         0.0 if od_inward else x_start_fin_dia) \
             if mode == MachiningMode.OD and offset_start_z < z0_fin - TOLERANCE else None
         if ext is not None:
-            if ext[0] - x_start_fin_dia > TOLERANCE:
+            if ext[0] - x_start_fin_dia > TOLERANCE or (
+                    od_inward and x_start_fin_dia - ext[0] > _INWARD_LEG_MIN):
                 moves.append(ToolMove(move_type=MoveType.FEED, x=ext[0], z=z0_fin,
                                       feed=params.feed, pass_type=PassType.CLEANUP, pass_index=0))
             moves.append(ToolMove(move_type=MoveType.FEED, x=offset_x_dia, z=offset_start_z,
@@ -149,7 +171,7 @@ class CleanupPlanner:
         # two-step approach (feed along face, then down to edge start Z).
         if abs(offset_start_z - z0_fin) < TOLERANCE:
             # First edge starts at face level — single feed along face to it
-            if offset_x_dia - x_start_fin_dia > TOLERANCE:
+            if offset_x_dia - x_start_fin_dia > TOLERANCE or od_inward:
                 moves.append(ToolMove(
                     move_type=MoveType.FEED,
                     x=offset_x_dia,
@@ -160,7 +182,7 @@ class CleanupPlanner:
                 ))
         else:
             # First edge starts below face level — feed along face to X, then down
-            if offset_x_dia - x_start_fin_dia > TOLERANCE:
+            if offset_x_dia - x_start_fin_dia > TOLERANCE or od_inward:
                 moves.append(ToolMove(
                     move_type=MoveType.FEED,
                     x=offset_x_dia,

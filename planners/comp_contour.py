@@ -67,12 +67,15 @@ def _turns_left(move_type) -> bool:
 def plan_comp_contour(moves, start: Point, tool, is_id: bool, z_clear_stock: float,
                       face_at_z0: bool, label: str,
                       part_contains: Optional[Callable[[Point], bool]] = None,
-                      stock_contains: Optional[Callable[[Point], bool]] = None) -> CompContour:
+                      stock_contains: Optional[Callable[[Point], bool]] = None,
+                      inward_face_lead_air: bool = False) -> CompContour:
     """The comp plan of one contour pass starting from ``start``.
 
     ``part_contains`` / ``stock_contains`` say whether a point is strictly
     inside the finished part / the stock (kernel queries in the pipeline);
-    without them no lead-out is planned. Raises ValueError for contours
+    without them no lead-out is planned. ``inward_face_lead_air``: an OD lead
+    moving inward along the face level, at or in front of Z0, is air even when
+    the face is not already at Z0 (the cleanup pass, issue #24). Raises ValueError for contours
     LinuxCNC comp cannot cut (small concave arc not between lines, a line too
     short before a concave corner).
     """
@@ -114,8 +117,15 @@ def plan_comp_contour(moves, start: Point, tool, is_id: bool, z_clear_stock: flo
         # a lead moving INWARD from X start to the contour start runs over the
         # finished face in air. Kept, comp treated it as a wall and stopped the
         # nose short of a face chamfer (the ID mouth-chamfer problem, mirrored).
+        # The same holds for a cleanup that starts OUTSIDE its contour (OD X start
+        # outside the first point, issue #24): its inward leg runs at Z0+fin,
+        # inside X start, where no stock stands proud of Z0 (owner 2026-11-12,
+        # validation/rapid_collision.material_at_start), so it is air even with
+        # stock in front of the face elsewhere. Only at or in front of Z0.
         mostly_radial = abs(mv.x - px) / 2.0 > 5.0 * abs(mv.z - pz)
-        if not is_id and mostly_radial and mv.x < px - 1e-9 and face_at_z0:
+        in_front = pz >= -1e-9 and mv.z >= -1e-9
+        if not is_id and mostly_radial and mv.x < px - 1e-9 and (
+                face_at_z0 or (inward_face_lead_air and in_front)):
             px, pz = mv.x, mv.z
             k += 1
             continue

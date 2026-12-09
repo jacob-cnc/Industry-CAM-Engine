@@ -690,8 +690,11 @@ def _plan_comp_contours(all_passes, profile, stock, tool, finish_tool, zone_quer
     for n, i in enumerate(cleanups):
         p = out[i]
         start = (out[cleanups[0]].x_level, out[cleanups[0]].z_start) if n == 0 else end
+        # The cleanup's inward face leg (OD X start outside its contour, issue
+        # #24) is air; finish passes keep their own leads unchanged.
         plan = plan_comp_contour(p.moves, start, tool, is_id, stock.z_start, face_at_z0,
-                                 "Cleanup move", part_contains, stock_contains)
+                                 "Cleanup move", part_contains, stock_contains,
+                                 inward_face_lead_air=True)
         out[i] = replace(p, comp_contour=plan)
         end = _comp_contour_end(plan)
     for n, i in enumerate(finishes):
