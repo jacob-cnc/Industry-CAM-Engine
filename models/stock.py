@@ -38,3 +38,12 @@ class StockDef:
     @property
     def physical_z_end(self) -> float:
         return self.z_end if self.back_face_z is None else self.back_face_z
+
+
+def stock_front_z(stock) -> float:
+    """Z of the bar's front face as the engine models the stock: Z0 when the
+    operator's Z start said the face is already there (face_at_z0; z_start is
+    then approach clearance only), else Z start. One definition for the face
+    planner, the cut-region and rapid checks and the program header. Read with
+    getattr so the checks' light-weight stand-ins work too."""
+    return 0.0 if getattr(stock, "face_at_z0", False) else max(stock.z_start, 0.0)

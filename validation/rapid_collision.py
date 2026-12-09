@@ -26,6 +26,7 @@ from shapely.ops import unary_union
 
 from shapely.geometry import box
 
+from models.stock import stock_front_z
 from validation.cut_regions import (NOSE_QUAD_SEGS, _translate, _wedge, nose_offset,
                                     parse_canon, run_rs274)
 
@@ -120,7 +121,7 @@ def material_at_start(pr, mode_id: bool):
     r_in = st.pilot_hole_dia / 2.0 if mode_id else 0.0
     R = st.diameter / 2.0
     body = box(r_in, st.z_end, R, 0.0)
-    front = 0.0 if getattr(st, "face_at_z0", False) else max(st.z_start, 0.0)
+    front = stock_front_z(st)
     if front > 0.0 and pr.face_passes:
         band = (box(r_in, 0.0, st.x_start / 2.0, front) if mode_id
                 else box(st.x_start / 2.0, 0.0, R, front))
