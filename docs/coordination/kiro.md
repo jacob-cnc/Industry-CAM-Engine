@@ -7,7 +7,8 @@ Working on:
   = kiro/lathe-twin + #19 F9, #21 F2, #18 F5, #20 F1, #27 F19 at their reviewed heads + three integration
   fixes (Reference can't drill; Reference refused on groove/thread; tool-type vs block table). CI green
   (2079 passed, 12 skipped, architecture 15); integration reviewed by kiro-review (comment on #20).
-- **Next packet (in review, not tonight):** #28 F18 grooving corner per Q, #29 F6 pilot depth per ID block.
+- **Next packet (signed, needs-gate, not tonight):** #28 F18 grooving corner per Q @ c19eddf, #29 F6 pilot
+  depth per ID block @ dbb9808. Both stack on #18, so they follow tonight's gate.
 - **Infrastructure:** #10, #11, #12 signed, ready-to-merge.
 Waiting on: the owner and the Gate at the lathe.
 
