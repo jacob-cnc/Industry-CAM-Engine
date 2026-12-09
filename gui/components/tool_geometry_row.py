@@ -27,7 +27,8 @@ from PyQt5.QtGui import QFont, QMouseEvent
 from gui.colors import COLORS, FONTS
 from gui.components.numeric_field import NumericField, NumericFieldConfig
 from gui.components.orientation_graphic import OrientationGraphicWidget
-from tools.tool_card_data import ToolCardData, TOOL_TYPES, TYPE_ORIENTATIONS, TYPE_INSERTS
+from tools.tool_card_data import (ToolCardData, TOOL_TYPES, TYPE_ORIENTATIONS, TYPE_INSERTS,
+                                  REFERENCE_INSERT)
 from tools.filter_cascade import get_valid_orientations, get_valid_inserts
 from tools.insert_geometry_lookup import get_angles
 
@@ -35,7 +36,7 @@ from tools.insert_geometry_lookup import get_angles
 # All possible insert codes (union of all TYPE_INSERTS values)
 _ALL_INSERTS = [
     "CNMG", "CCMT", "WNMG", "DNMG", "DCMT", "VNMG", "TNMG", "SNMG", "RCMT",
-    "60° UN/Metric", "55° Whitworth", "ACME", "Grooving", "Custom",
+    "60° UN/Metric", "55° Whitworth", "ACME", "Grooving", REFERENCE_INSERT, "Custom",
 ]
 
 # Marks a saved Q that the tool type does not recommend (kept, never auto-changed)

@@ -417,14 +417,25 @@ def compute_sections(gcode: str, plan_result, uncut_outlines=()) -> CutSections:
     if ft is not None:
         tools[ft.tool_number] = ft
     for t in tools.values():
-        if t.nose_radius < 1e-4 and _wedge(t, mode_id) is None:
+        if not t.is_reference and t.nose_radius < 1e-4 and _wedge(t, mode_id) is None:
             raise CutRegionsUnavailable(
                 f"T{t.tool_number} has no nose radius or edge angles in the tool table, so the "
                 f"graph can't tell what it removes")
     moves = parse_canon(run_rs274(gcode, tools.values()))
+    # A reference tool (F9, ToolDef.is_reference) has no edge to sweep: its moves
+    # are left out here and reported by rapid_collision.reference_tool_findings.
+    refs = sorted(n for n, t in tools.items() if t.is_reference)
+    stock = stock_polygon(pr.stock, mode_id)
+    ref_note = (f"GRAPH CHECK: T{', T'.join(map(str, refs))} is a reference tool, so what it "
+                f"removes is not shaded" if refs else "")
+    if len(refs) == len(tools):
+        empty = Polygon()
+        return CutSections(empty, empty, empty, empty, empty, empty, empty, empty, stock,
+                           [ref_note + "."])
+    moves = [mv for mv in moves if mv.tool not in refs]
+    tools = {n: t for n, t in tools.items() if n not in refs}
     nose, wedge = swept_regions(moves, tools, mode_id)
 
-    stock = stock_polygon(pr.stock, mode_id)
     part = part_polygon(pr.profile, pr.stock, mode_id)
 
     def removed(sec):
@@ -465,9 +476,11 @@ def compute_sections(gcode: str, plan_result, uncut_outlines=()) -> CutSections:
     expected = unary_union([_concave_corner_zone(pr.profile, tnr, mode_id),
                             Point(start).buffer(margin)])
     excess = _d(_i(_d(as_cut, part), judged), expected)
-    not_removed = _thick(excess)
+    # With a reference tool in the block, what it would remove is unknown, so
+    # "left uncut" can't be judged (the gouge check above still is).
+    not_removed = Polygon() if refs else _thick(excess)
 
-    notes = []
+    notes = [ref_note + ", and material left uncut is not judged."] if refs else []
     if not gouge.is_empty:
         b = gouge.bounds
         notes.append(f"GRAPH CHECK: the program cuts into the finished part near "

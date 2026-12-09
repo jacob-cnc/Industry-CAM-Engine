@@ -9,7 +9,7 @@ Zero Qt dependencies — pure data layer.
 from dataclasses import dataclass
 from typing import List, Dict
 
-from models.tool import ToolDef, ToolOrientation, ToolDirection, ToolType
+from models.tool import REFERENCE_INSERT, ToolDef, ToolOrientation, ToolDirection, ToolType
 
 
 # ---------------------------------------------------------------------------
@@ -90,8 +90,14 @@ TYPE_INSERTS: Dict[str, List[str]] = {
     "Grooving/Parting": ["Grooving", "Custom"],
     "Knurling": ["Custom"],
     "Custom": ["CNMG", "CCMT", "WNMG", "DNMG", "DCMT", "VNMG", "TNMG", "SNMG", "RCMT",
-               "60° UN/Metric", "55° Whitworth", "ACME", "Grooving", "Custom"],
+               "60° UN/Metric", "55° Whitworth", "ACME", "Grooving", REFERENCE_INSERT,
+               "Custom"],
 }
+
+
+def is_reference_card(card: "ToolCardData") -> bool:
+    """True when the card's insert marks it as a reference (non-cutting) tool."""
+    return card.insert_code == REFERENCE_INSERT
 
 
 # ---------------------------------------------------------------------------
@@ -163,6 +169,7 @@ def tool_card_to_tool_def(card: ToolCardData) -> ToolDef:
         z_wear=card.z_wear,
         front_angle=card.front_angle,
         back_angle=card.back_angle,
+        is_reference=is_reference_card(card),
     )
 
 

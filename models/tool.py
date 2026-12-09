@@ -95,6 +95,20 @@ class ToolDef:
     # unknown or round: the reach check (geometry/tool_reach.py) is skipped.
     front_angle: float = 0.0
     back_angle: float = 0.0
+    # A reference tool (the QCTP master, T99 in this shop) is a setting datum
+    # with no cutting edge: the Tools tab marks it by its insert
+    # (REFERENCE_INSERT below). Its moves can't be swept, so the
+    # Generate checks leave them out and say so (feature F9, 2026-12-09); every
+    # other tool in the same program is still checked.
+    is_reference: bool = False
+
+
+# The insert that marks a REFERENCE tool: the quick-change tool post master
+# (T99 in this shop's table, "insert=QCTP Master Tool"), used to set the Z
+# datum, with no cutting edge (D0 I0 J0). It is the only way a tool becomes a
+# reference tool (tools.tool_card_data.tool_card_to_tool_def); the tool number
+# plays no part.
+REFERENCE_INSERT = "QCTP Master Tool"
 
 
 # Insert body shapes the screen graphic can draw (geometry/tool_outline.py).

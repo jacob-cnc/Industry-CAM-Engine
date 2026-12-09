@@ -278,16 +278,16 @@ class MainWindow(QMainWindow):
         Prevents the Program tab from falling back to a hardcoded T1 default
         when the user generates without explicitly selecting a tool first.
         """
-        from tools.tool_card_data import tool_card_to_tool_def
+        from tools.tool_card_data import is_reference_card, tool_card_to_tool_def
         tools = self._tools_tab.get_tools()
         if tools:
-            # Use the first non-reference tool (skip T99 master reference)
+            # Use the first non-reference tool (skip the QCTP master, F9)
             for card in tools:
-                if card.tool_number != 99:
+                if not is_reference_card(card):
                     self._program_tab.set_active_tool(tool_card_to_tool_def(card))
                     logger.info("Initial active tool set to T%d", card.tool_number)
                     return
-            # If only T99 exists, use it anyway
+            # If only reference tools exist, use the first anyway
             self._program_tab.set_active_tool(tool_card_to_tool_def(tools[0]))
             logger.info("Initial active tool set to T%d (only tool available)", tools[0].tool_number)
 
