@@ -11,7 +11,7 @@ from typing import List
 
 from models.profile import ClosedProfile, SegmentType, MachiningMode
 from models.stock import StockDef
-from models.tool import OD_ORIENTATIONS
+from models.tool import OD_ORIENTATIONS, ToolType
 from models.validation import ValidationResult, Severity
 from models.constants import TOLERANCE
 from geometry.arc_helpers import compute_arc_x_extremum, is_arc_within_x_bounds
@@ -215,4 +215,39 @@ def validate_id_block_tool(tool, block_label: str, operation: str,
                  f"(orientation Q3, Q4 or Q8)."),
         recommendation=(f"Choose an inside tool for block '{block_label}', or, if {name} "
                         f"really is an inside tool, correct its orientation in the Tools tab."),
+    )]
+
+
+# The corner the grooving planner programs on an ID groove: plunge Z is the
+# blade's +Z (tailstock-side) edge and the blade extends toward the chuck, with
+# the tip at the bore wall (+X) - LinuxCNC Q4 (planners/grooving_planner.py).
+ID_GROOVE_PROGRAMMED_Q = 4
+
+
+def validate_id_groove_corner(tool, block_label: str) -> List[ValidationResult]:
+    """Gate 1 for an ID groove cut with a grooving tool: its orientation must
+    be the corner the planner programs (Q4).
+
+    The planner emits the same plunge Z for every orientation, so with the
+    controlled point on another corner the blade cuts beside the groove the
+    block asks for: Q3 (chuck-side corner) one blade width toward +Z, Q8
+    (centre) half a blade width (PR #18 review, 2026-12-09; R-015). A
+    non-grooving tool (e.g. a boring bar) is not judged here. OD tools are
+    refused first by validate_id_block_tool.
+    """
+    if getattr(tool, "tool_type", None) != ToolType.GROOVING:
+        return []
+    q = int(getattr(tool.orientation, "value", tool.orientation) or 0)
+    if q == ID_GROOVE_PROGRAMMED_Q or q in OD_ORIENTATIONS:
+        return []
+    name = f"T{tool.tool_number}"
+    return [ValidationResult(
+        severity=Severity.ERROR,
+        category="safety",
+        message=(f"{name} (grooving) has orientation Q{q}, but block '{block_label}' is an "
+                 f"ID groove and the grooving planner programs the blade's tailstock-side "
+                 f"corner at the bore wall, which is Q{ID_GROOVE_PROGRAMMED_Q}. With Q{q} the "
+                 f"groove would be cut beside the Z range the block asks for."),
+        recommendation=(f"Set {name}'s orientation to Q{ID_GROOVE_PROGRAMMED_Q} in the Tools "
+                        f"tab and touch off that corner (bore-wall side, toward the tailstock)."),
     )]

@@ -81,12 +81,14 @@ TYPE_ORIENTATIONS: Dict[str, List[int]] = {
     "Threading External": [6],     # symmetric insert pointing at the centreline
     "Threading Internal": [8],     # symmetric insert pointing at the bore wall
     "Grooving/Parting": [2, 1, 6], # OD blade: chuck-side, tailstock-side corner, centre
-    # ID blade (F5, owner 2026-12-09): the OD list with the corner turned to
-    # the bore wall (+X). Q4 first = tailstock-side corner, the corner the
-    # grooving planner programs (plunge Z = the blade's +Z edge, blade toward
-    # the chuck: planners/grooving_planner.compute_plunge_positions); Q3 =
-    # chuck-side corner; Q8 = blade centre.
-    "Grooving Internal": [4, 3, 8],
+    # ID blade (F5, owner 2026-12-09): only Q4, the bore-wall + tailstock-side
+    # corner. That is the corner the grooving planner programs (plunge Z = the
+    # blade's +Z edge, blade toward the chuck:
+    # planners/grooving_planner.compute_plunge_positions). shortcut: Q3 (chuck-
+    # side corner) and Q8 (centre) would put the groove one / half a blade
+    # width toward +Z, so they are not offered and an ID groove refuses them
+    # (validate_id_groove_corner) until the planner offsets Z per corner (R-015).
+    "Grooving Internal": [4],
     "Knurling": [9],
     "Custom": [1, 2, 3, 4, 5, 6, 7, 8, 9],
 }

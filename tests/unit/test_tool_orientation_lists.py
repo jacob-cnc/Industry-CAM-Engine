@@ -19,7 +19,7 @@ EXPECTED = {
     "Threading External": [6],
     "Threading Internal": [8],
     "Grooving/Parting": [2, 1, 6],
-    "Grooving Internal": [4, 3, 8],
+    "Grooving Internal": [4],          # the corner the grooving planner programs
     "Knurling": [9],
 }
 
@@ -60,6 +60,7 @@ def test_grooving_types_show_blade_width_and_their_q_list(tool_type, blade_shown
                                          (6, "Grooving/Parting"), (4, "Grooving Internal"),
                                          (3, "Grooving Internal"), (8, "Grooving Internal")])
 def test_grooving_tool_def_maps_back_to_its_side(q, card_type):
+    """Q3/Q8 are no longer offered, but a row that has them still maps to its side."""
     from tools.tool_card_data import tool_card_to_tool_def, tool_def_to_tool_card
     card = _card(tool_type=card_type, insert_code="Grooving", orientation=q)
     assert tool_def_to_tool_card(tool_card_to_tool_def(card)).tool_type == card_type
@@ -77,6 +78,9 @@ def _card(**kw):
     ("Turning RH", "CNMG", 1),               # lathe T4 today
     ("Threading External", "60° UN/Metric", 2),  # lathe T2 today
     ("Boring Bar", "CCMT", 8),               # still listed
+    ("Grooving Internal", "Grooving", 3),    # offered before PR #18 review: kept, flagged
+    ("Grooving Internal", "Grooving", 8),
+    ("Grooving/Parting", "Grooving", 2),     # OD grooving unchanged
 ])
 def test_saved_orientation_is_never_silently_changed(tool_type, insert, saved_q):
     from gui.components.tool_geometry_row import ToolGeometryRow

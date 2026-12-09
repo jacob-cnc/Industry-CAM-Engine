@@ -1693,6 +1693,10 @@ class ProgramTab(QWidget):
         tool_def = self._resolve_tool_for_block(block)
         if block.block_type == "grooving_id":
             self._refuse_od_tool_in_bore(tool_def, block, "ID groove", "grooving")
+            from validation.pre_planning_validator import validate_id_groove_corner
+            errors = validate_id_groove_corner(tool_def, block.display_label)
+            if errors:
+                raise ValueError(f"{errors[0].message} {errors[0].recommendation}")
         self._program_tools[tool_def.tool_number] = tool_def
         self._program_ops.append((block.block_type == "grooving_id",
                                   float(data.get("start_diameter", 1.0)),

@@ -108,3 +108,24 @@ def test_generate_refuses_od_tool_on_id_thread(monkeypatch):
     msg = _generate_expecting_refusal(monkeypatch, [block], (ThreadingPlanner, "plan_thread"))
     assert "T2 (threading) is an OD tool" in msg and "Q2" in msg
     assert "ID thread" in msg and "Q3, Q4 or Q8" in msg
+
+
+# --- ID groove: a grooving tool must be on the corner the planner programs ---
+
+@pytest.mark.parametrize("q", [o.value for o in ToolOrientation])
+def test_id_groove_corner_check_accepts_only_q4_grooving_tools(q):
+    """Q4 passes; any other non-OD Q on a grooving tool is refused (OD Qs are
+    refused earlier by validate_id_block_tool). Other tool types are not judged."""
+    from dataclasses import replace
+    from validation.pre_planning_validator import validate_id_groove_corner
+    groover = replace(_tool(q), tool_type=ToolType.GROOVING, direction=ToolDirection.NEUTRAL)
+    found = validate_id_groove_corner(groover, "Bore groove")
+    if q == 4 or q in OD_ORIENTATIONS:
+        assert found == []
+    else:
+        assert len(found) == 1 and found[0].severity.value == "error"
+        assert f"T7 (grooving) has orientation Q{q}" in found[0].message
+        assert "'Bore groove'" in found[0].message and "Q4" in found[0].message
+        assert "Set T7's orientation to Q4" in found[0].recommendation
+    boring = replace(_tool(q), tool_type=ToolType.BORING)
+    assert validate_id_groove_corner(boring, "Bore groove") == []
