@@ -173,16 +173,54 @@ def ci_conclusion(runs: list[dict]) -> str:
     return "success"
 
 
-def deploy_lines(ref: str, sha: str) -> list[str]:
-    """Switch the live checkout to exactly `sha`, and stop loudly if it is not there.
+BACKUPS = "~/linuxcnc/configs/backups"
+# Machine-local files the live checkout may carry modified across a deploy.
+LOCAL_MACHINE_FILES = r"tool\.tbl|industry-cam\.var"
 
-    `switch -C` resets a stale local branch of the same name (a re-gate on the
-    same day) instead of silently reusing it."""
+
+def deploy_lines(ref: str, sha: str, today: str) -> list[str]:
+    """One fail-closed subshell for the live checkout (kiro-review of 5f97d88).
+
+    * The pre-deploy branch and commit are written to files first, so the
+      rollback restores that exact commit even if `switch -C` later moves a
+      branch of the same name (a re-gate on the same day).
+    * A modified tracked file other than tool.tbl / industry-cam.var -> STOP.
+    * Any failing step, or HEAD not at `sha`, exits the subshell non-zero and
+      prints DEPLOY STOPPED; the operator's terminal stays open.
+    """
     q = shlex.quote(ref)
-    return [f"git fetch origin {q}",
-            f"git switch -C {q} {sha}",
-            f'test "$(git rev-parse HEAD)" = {sha} && echo "OK: at {sha[:7]}" '
-            f'|| echo "WRONG COMMIT - STOP, do not start LinuxCNC"']
+    return [
+        "cd ~/linuxcnc/configs/industry-cam",
+        "( set -euo pipefail",
+        f"  mkdir -p {BACKUPS}",
+        f"  B={BACKUPS}/pre-gate-{today}",
+        '  if [ -e "$B.sha" ]; then B="$B-$(date +%H%M%S)"; fi     # never overwrite an earlier record',
+        '  git rev-parse --abbrev-ref HEAD > "$B.branch"',
+        '  git rev-parse HEAD > "$B.sha"',
+        '  cp tool.tbl "$B.tool.tbl"; cp industry-cam.var "$B.industry-cam.var"',
+        f"  dirty=$(git status --porcelain --untracked-files=no | grep -vxE ' M ({LOCAL_MACHINE_FILES})' || true)",
+        '  if [ -n "$dirty" ]; then echo "DIRTY TREE - STOP:"; echo "$dirty"; exit 1; fi',
+        f"  git fetch origin {q}",
+        f"  git switch -C {q} {sha}",
+        f'  if [ "$(git rev-parse HEAD)" != {sha} ]; then echo "WRONG COMMIT - STOP"; exit 1; fi',
+        f'  echo "OK: at {sha[:7]}. Rollback record: $B.branch / $B.sha"',
+        ') || echo "DEPLOY STOPPED - do not start LinuxCNC; nothing below applies"',
+    ]
+
+
+def rollback_lines(today: str) -> list[str]:
+    """Restore the exact pre-deploy commit from the record deploy_lines wrote."""
+    return [
+        "cd ~/linuxcnc/configs/industry-cam",
+        "( set -euo pipefail",
+        f"  B={BACKUPS}/pre-gate-{today}     # or the -HHMMSS record the deploy printed",
+        '  sha=$(cat "$B.sha"); br=$(cat "$B.branch")',
+        '  if [ "$br" = HEAD ]; then git switch --detach "$sha"; else git switch -C "$br" "$sha"; fi',
+        '  if [ "$(git rev-parse HEAD)" != "$sha" ]; then echo "ROLLBACK FAILED - STOP"; exit 1; fi',
+        '  echo "ROLLED BACK to $br @ $sha"',
+        ') || echo "ROLLBACK STOPPED - ask before doing anything else"',
+        "# Then restore tool.tbl / industry-cam.var from $B.tool.tbl / $B.industry-cam.var only if they changed.",
+    ]
 
 
 def author_agent(branch: str) -> str:
@@ -327,25 +365,21 @@ def render(prs: list[dict], base: str, branch: str | None, branch_sha: str | Non
             "commit with a name other than the author's. Open each review link before deploying.",
             "", "## Rules at the machine", "", STANDING_RULES, ""]
 
-    out += ["## Deploy (the Gate, with the owner present), with LinuxCNC closed", "", "```bash",
-            "cd ~/linuxcnc/configs/industry-cam",
-            "git rev-parse --abbrev-ref HEAD; git rev-parse HEAD   # write both down: this is the rollback",
-            f"cp tool.tbl ~/linuxcnc/configs/backups/tool.tbl.pre-gate-{today}",
-            "cp industry-cam.var ~/linuxcnc/configs/backups/industry-cam.var.pre-gate-" + today,
-            "git status                # stop if anything is modified that you did not expect"]
+    out += ["## Deploy (the Gate, with the owner present), with LinuxCNC closed", ""]
     if build_failed:
-        out += ["# STOP: the combined gate branch was not built (see Notes below).",
-                "# Do not deploy any PR from this packet; fix the build and make a new packet."]
-    elif branch and branch_sha:
-        out += [f"# {branch} must be on GitHub (built with --push)", *deploy_lines(branch, branch_sha)]
-    elif len(ready) == 1:
-        p = ready[0]
-        out += deploy_lines(p["head"], p["sha"])
+        out += ["**STOP: the combined gate branch was not built** (see Notes below). "
+                "Do not deploy any PR from this packet; fix the build and make a new packet.", ""]
+    elif (branch and branch_sha) or len(ready) == 1:
+        ref, sha = (branch, branch_sha) if branch and branch_sha else (ready[0]["head"], ready[0]["sha"])
+        if branch and branch_sha:
+            out += [f"`{branch}` must be on GitHub (built with `--push`).", ""]
+        out += ["Paste the whole block. It records the rollback point, backs up the machine files, "
+                "refuses a dirty tree, and stops unless the checkout ends at exactly the commit below.", "",
+                "```bash", *deploy_lines(ref, sha, today), "```", ""]
     else:
-        out += ["# several PRs: build the combined branch first:",
-                "#   python3 scripts/gate_packet.py --build-branch --push"]
-    out += ["```", "", "**Rollback**, with LinuxCNC closed: `git switch <the branch you wrote down>`, "
-            "then restore `tool.tbl` and `industry-cam.var` from the backups if they changed.", ""]
+        out += ["Several PRs: build the combined branch first "
+                "(`python3 scripts/gate_packet.py --build-branch --push`), then make a new packet.", ""]
+    out += ["**Rollback**, with LinuxCNC closed:", "", "```bash", *rollback_lines(today), "```", ""]
     if notes:
         out += ["Notes:", *[f"- {n}" for n in notes], ""]
 

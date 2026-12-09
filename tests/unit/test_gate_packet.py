@@ -284,8 +284,93 @@ def test_deploy_resets_a_stale_local_branch_and_checks_the_commit():
     text = gp.render([_rendered_pr()], "claude/debug-campaign", "gate/2026-12-09", sha, [], "2026-12-09")
     deploy = text.split("**Rollback**")[0]
     assert f"git switch -C gate/2026-12-09 {sha}" in deploy
-    assert f'test "$(git rev-parse HEAD)" = {sha}' in deploy and "WRONG COMMIT - STOP" in deploy
+    assert f'if [ "$(git rev-parse HEAD)" != {sha} ]' in deploy and "WRONG COMMIT - STOP" in deploy
+    assert "set -euo pipefail" in deploy and "DEPLOY STOPPED" in deploy
     assert "Deploy (the Gate, with the owner present)" in text
+
+
+# --- The deploy and rollback blocks, run for real in bash (kiro-review of 5f97d88) ----
+
+import shutil as _shutil
+
+_BASH = _shutil.which("bash") or next(
+    (p for p in (r"C:\Program Files\Git\bin\bash.exe",
+                 os.path.expandvars(r"%LOCALAPPDATA%\Programs\Git\bin\bash.exe")) if os.path.exists(p)), None)
+
+
+@pytest.fixture
+def live(tmp_path):
+    """A fake lathe: $HOME/linuxcnc/configs/industry-cam cloned from a local origin."""
+    if not _BASH:
+        pytest.skip("bash not available")
+    home = tmp_path / "home"
+    origin = tmp_path / "origin.git"
+    _run(tmp_path, "init", "-q", "--bare", str(origin))
+    seed = tmp_path / "seed"
+    _run(tmp_path, "clone", "-q", str(origin), str(seed))
+    for k, v in (("user.name", "t"), ("user.email", "t@t"), ("commit.gpgsign", "false")):
+        _run(seed, "config", k, v)
+    _run(seed, "switch", "-q", "-c", "work")
+    for name, text in (("tool.tbl", "T1 P1\n"), ("industry-cam.var", "5221 0\n"), ("app.py", "v1\n")):
+        (seed / name).write_text(text)
+    _run(seed, "add", ".")
+    _run(seed, "commit", "-q", "-m", "base")
+    _run(seed, "push", "-q", "origin", "work")
+    base = _run(seed, "rev-parse", "HEAD")
+    _run(seed, "switch", "-q", "-c", "gate/t")
+    (seed / "app.py").write_text("v2\n")
+    _run(seed, "commit", "-q", "-am", "gate")
+    _run(seed, "push", "-q", "origin", "gate/t")
+    gate = _run(seed, "rev-parse", "HEAD")
+    livedir = home / "linuxcnc" / "configs" / "industry-cam"
+    livedir.parent.mkdir(parents=True)
+    _run(tmp_path, "clone", "-q", "-b", "work", str(origin), str(livedir))
+    for k, v in (("user.name", "t"), ("user.email", "t@t")):
+        _run(livedir, "config", k, v)
+    return home, livedir, base, gate
+
+
+def _bash(home, lines):
+    env = dict(os.environ, HOME=str(home))
+    r = subprocess.run([_BASH, "-c", "\n".join(lines)], capture_output=True, text=True, env=env)
+    return r.stdout + r.stderr
+
+
+def test_deploy_then_rollback_restores_the_exact_commit(live):
+    home, livedir, base, gate = live
+    (livedir / "tool.tbl").write_text("T1 P1 Z-1.2\n")          # machine-local edit carries over
+    out = _bash(home, gp.deploy_lines("gate/t", gate, "2026-12-09"))
+    assert f"OK: at {gate[:7]}" in out, out
+    assert _run(livedir, "rev-parse", "HEAD") == gate
+    assert (livedir / "tool.tbl").read_text() == "T1 P1 Z-1.2\n"
+    out = _bash(home, gp.rollback_lines("2026-12-09"))
+    assert "ROLLED BACK" in out, out
+    assert _run(livedir, "rev-parse", "HEAD") == base
+    assert _run(livedir, "rev-parse", "--abbrev-ref", "HEAD") == "work"
+
+
+def test_a_dirty_tree_stops_the_deploy(live):
+    home, livedir, base, gate = live
+    (livedir / "app.py").write_text("hand edit\n")
+    out = _bash(home, gp.deploy_lines("gate/t", gate, "2026-12-09"))
+    assert "DIRTY TREE - STOP" in out and "DEPLOY STOPPED" in out, out
+    assert _run(livedir, "rev-parse", "HEAD") == base
+
+
+def test_a_wrong_commit_stops_the_deploy(live):
+    home, livedir, base, gate = live
+    out = _bash(home, gp.deploy_lines("gate/t", "f" * 40, "2026-12-09"))
+    assert "DEPLOY STOPPED" in out and "OK: at" not in out, out
+    assert _run(livedir, "rev-parse", "HEAD") == base
+
+
+def test_a_same_day_regate_still_rolls_back_to_the_first_record(live):
+    home, livedir, base, gate = live
+    _bash(home, gp.deploy_lines("gate/t", gate, "2026-12-09"))
+    out = _bash(home, gp.deploy_lines("gate/t", gate, "2026-12-09"))      # re-gate: new record, -HHMMSS
+    assert f"OK: at {gate[:7]}" in out, out
+    out = _bash(home, gp.rollback_lines("2026-12-09"))
+    assert "ROLLED BACK" in out and _run(livedir, "rev-parse", "HEAD") == base, out
 
 
 def test_a_refused_push_gives_no_deployable_sha(repo):
