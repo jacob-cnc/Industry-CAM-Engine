@@ -244,7 +244,14 @@ class AxisTuningPanel(QGroupBox):
         lbl.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
         layout.addWidget(lbl, row, 0)
 
-        field = QLineEdit(default)
+        # Fields start EMPTY, never at a built-in default: the defaults
+        # (step scale 8000, P 1000, ...) are stale and Apply Live / Save to
+        # INI would push them to the machine. Values come only from the INI
+        # (TuningTab loads it at construction). Empty fields are skipped by
+        # both Apply and Save. `default` is kept in the tooltip for reference.
+        field = QLineEdit("")
+        field.setPlaceholderText("from INI")
+        tooltip = f"{tooltip}\n(old built-in default: {default})"
         field.setStyleSheet(val_style)
         field.setToolTip(tooltip)
         field.setFixedWidth(120)
@@ -291,6 +298,13 @@ class TuningTab(QWidget):
 
         self._build_ui()
         self._connect_signals()
+
+        # Values come from the INI only. Until a load succeeds, Save to INI and
+        # Apply Live are refused (debug campaign A6c, 2026-12-08).
+        self._ini_loaded = False
+        self._update_write_buttons()
+        if self._ini_path and os.path.isfile(self._ini_path):
+            self._load_from_ini(quiet=True)
 
         # Timers
         self._graph_timer = QTimer(self)
@@ -521,11 +535,35 @@ class TuningTab(QWidget):
     # INI Load / Save
     # =================================================================
 
-    def _load_from_ini(self):
+    def _update_write_buttons(self):
+        tip = "" if self._ini_loaded else "\nDisabled: load the INI first."
+        self._btn_save.setEnabled(self._ini_loaded)
+        self._btn_apply.setEnabled(self._ini_loaded and not self._is_offline)
+        self._btn_save.setToolTip("Write to INI (requires restart)" + tip)
+
+    def _load_from_ini(self, quiet: bool = False) -> bool:
+        """Fill both panels from the INI. Returns True on success."""
         if not self._ini_path or not os.path.isfile(self._ini_path):
-            QMessageBox.warning(self, "Load Error",
-                                f"INI file not found:\n{self._ini_path}")
-            return
+            self._ini_loaded = False
+            self._update_write_buttons()
+            if not quiet:
+                QMessageBox.warning(self, "Load Error",
+                                    f"INI file not found:\n{self._ini_path}")
+            return False
+        try:
+            self._fill_from_ini()
+        except Exception as exc:
+            logger.exception("Tuning: INI load failed")
+            self._ini_loaded = False
+            self._update_write_buttons()
+            if not quiet:
+                QMessageBox.warning(self, "Load Error", f"Could not read the INI:\n{exc}")
+            return False
+        self._ini_loaded = True
+        self._update_write_buttons()
+        return True
+
+    def _fill_from_ini(self):
 
         # X axis = JOINT_0
         j0 = load_ini_section(self._ini_path, 'JOINT_0')
@@ -562,6 +600,11 @@ class TuningTab(QWidget):
     def _save_to_ini(self):
         if not self._ini_path:
             QMessageBox.warning(self, "Save Error", "No INI path configured.")
+            return
+        if not self._ini_loaded:
+            QMessageBox.warning(self, "Save Refused",
+                                "The INI has not been loaded, so these fields are not "
+                                "the machine's values. Load from INI first.")
             return
 
         reply = QMessageBox.question(
@@ -605,6 +648,11 @@ class TuningTab(QWidget):
     def _apply_live(self):
         """Push PID gains to HAL via halcmd setp (no restart needed)."""
         if self._is_offline:
+            return
+        if not self._ini_loaded:
+            QMessageBox.warning(self, "Apply Refused",
+                                "The INI has not been loaded, so these fields are not "
+                                "the machine's values. Load from INI first.")
             return
 
         pid_field_map = {
