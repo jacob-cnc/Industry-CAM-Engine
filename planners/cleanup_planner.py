@@ -143,7 +143,7 @@ class CleanupPlanner:
         # with no allowance a cone. The leg runs at Z0+fin inside X start, where
         # no stock stands proud of Z0 (validation/rapid_collision
         # material_at_start, owner 2026-11-12), so comp treats it as air
-        # (planners/comp_contour.py, inward_face_lead_air). A contour that
+        # (planners/comp_contour.py, the inward face-lead rule). A contour that
         # starts at the centre (X0 faces, domes) is not this case: the centre
         # entry handles it, and those programs are unchanged.
         # Inward by any amount the program could show (1e-6, far below the
