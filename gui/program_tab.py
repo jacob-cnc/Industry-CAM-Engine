@@ -980,6 +980,11 @@ class ProgramTab(QWidget):
                 "segments": self.get_segments(),
                 "corner_breaks": self.get_corner_breaks(),
             }
+            # list label shows the roughing tool (tool changes follow the
+            # writer's loaded tool, not this number - campaign A2a)
+            rt = block.params_data["roughing"].get("tool_number")
+            if rt and block.tool_number != rt:
+                self._block_list.update_block_tool(block.block_id, rt)
         elif block.is_threading:
             block.params_data = self._threading_panel.get_values()
             # the panel's Tool field is the block's tool (list label, tool change)
@@ -991,6 +996,10 @@ class ProgramTab(QWidget):
                 block.params_data = self._parting_panel.get_values()
             else:
                 block.params_data = self._grooving_panel.get_values()
+            # the panel's Tool field is the block's tool (campaign A2b)
+            gt = block.params_data.get("tool_number")
+            if gt and block.tool_number != gt:
+                self._block_list.update_block_tool(block.block_id, gt)
 
     def _restore_block_data(self, block):
         """Restore field values from a block's params_data into the UI."""
@@ -1250,55 +1259,65 @@ class ProgramTab(QWidget):
                 self.set_state(ProgramState.READY)
                 return
 
-            # Generate each block — collect G-code sections and the first plan_result
+            # Generate each block into ONE program written by ONE writer
+            # (debug campaign Phase 1): unique N/O numbers; % and M2 only at the
+            # file's ends; every block but the last ends at park; tool changes
+            # follow the tool actually loaded (writer.loaded_tool).
             all_gcode_sections = []
             self._generate_notes = []
             self._thread_errors = []
             self._uncut_outlines = []
-            self._section_inputs = []          # (gcode, plan_result, uncut outlines) per profile block
+            self._section_inputs = []          # (standalone gcode, plan_result, uncut outlines) per profile block
             self._arc_split_notes = []
             first_plan_result = None
-            prev_tool_number = None
             writer = GCodeWriter()
+            env = self._program_envelope(active_blocks)
+            last_idx = len(active_blocks) - 1
 
             for block_idx, block in enumerate(active_blocks):
                 stage = f"block_{block_idx + 1}_{block.block_type}"
+                first, last = block_idx == 0, block_idx == last_idx
+                marker = (f"; === BLOCK {block_idx + 1}: {block.display_label} "
+                          f"[{block.block_type}] ===")
 
                 if block.is_profile:
                     # Profile block — run the full pipeline
                     n_outlines = len(self._uncut_outlines)
-                    gcode_text, plan_result = self._generate_profile_block(block, writer)
+                    gcode_text, plan_result, standalone = self._generate_profile_block(
+                        block, writer, first=first, last=last)
                     if gcode_text is None:
                         # Error occurred — already displayed to user
                         self.set_state(ProgramState.READY)
                         return
                     if first_plan_result is None:
                         first_plan_result = plan_result
+                    if first:
+                        gcode_text = gcode_text.replace("%\n", "%\n" + marker + "\n", 1)
+                    else:
+                        gcode_text = marker + "\n" + gcode_text
                     all_gcode_sections.append(gcode_text)
+                    # the per-block LinuxCNC checks run on the block as a complete
+                    # program of its own (validation/cut_regions.py)
                     self._section_inputs.append(
-                        (gcode_text, plan_result, list(self._uncut_outlines[n_outlines:])))
-
-                elif block.is_threading:
-                    # Threading block — emit G76 section
-                    gcode_lines = self._generate_threading_block(block, writer, prev_tool_number)
+                        (standalone, plan_result, list(self._uncut_outlines[n_outlines:])))
+                else:
+                    clear_x = env["id_clear_x"] if self._block_is_internal(block) else env["od_clear_x"]
+                    if block.is_threading:
+                        gcode_lines = self._generate_threading_block(
+                            block, writer, clear_x=clear_x, first=first, marker=marker, env=env)
+                    else:
+                        gcode_lines = self._generate_grooving_block(
+                            block, writer, clear_x=clear_x, first=first, marker=marker, env=env)
+                    if last:
+                        gcode_lines.extend(writer.write_program_end(
+                            env["park_x"], env["park_z"], clear_x))
+                    else:
+                        gcode_lines.append("; --- block end: return to park ---")
+                        gcode_lines.extend(writer.depart_via_clear_line(
+                            clear_x, env["park_x"], env["park_z"]))
                     all_gcode_sections.append("\n".join(gcode_lines) + "\n")
 
-                elif block.is_grooving:
-                    # Grooving/parting block — emit plunge section
-                    gcode_lines = self._generate_grooving_block(block, writer, prev_tool_number)
-                    all_gcode_sections.append("\n".join(gcode_lines) + "\n")
-
-                prev_tool_number = block.tool_number
-
-            # Combine all sections
-            # For multi-block: the first profile block provides the full program
-            # (with header, safety line, etc). Subsequent blocks are appended
-            # before the program end.
-            if len(all_gcode_sections) == 1:
-                combined_gcode = all_gcode_sections[0]
-            else:
-                # First block is the full program — inject subsequent blocks before END
-                combined_gcode = self._combine_gcode_sections(all_gcode_sections)
+            combined_gcode = "\n".join(sec.rstrip("\n") for sec in all_gcode_sections) + "\n"
 
             # Load into viewer using the combined G-code
             stage = "graph_convert"
@@ -1398,10 +1417,13 @@ class ProgramTab(QWidget):
         from validation.cycle_time import details
         return [details(est)]
 
-    def _generate_profile_block(self, block, writer):
+    def _generate_profile_block(self, block, writer, first=True, last=True):
         """Generate a profile block through the full pipeline.
 
-        Returns (gcode_text, plan_result) or (None, None) on error.
+        Returns (program_text, plan_result, standalone_text) or (None, None, None)
+        on error. program_text is written by the program's shared ``writer``
+        (first/last decide the % / preamble / M2 framing); standalone_text is
+        the block as a complete program of its own, for the per-block checks.
         """
         data = block.params_data
         if not data or not data.get("segments"):
@@ -1409,7 +1431,7 @@ class ProgramTab(QWidget):
             self._status_label.setStyleSheet(
                 f"color: {COLORS['status_error']}; font-size: {FONTS['small_size']}pt;"
             )
-            return None, None
+            return None, None, None
 
         stock = data.get("stock", {})
         roughing = data.get("roughing", {})
@@ -1501,7 +1523,7 @@ class ProgramTab(QWidget):
             from gui.components.error_dialog import GenerationErrorDialog
             dlg = GenerationErrorDialog(self)
             dlg.show_validation_errors(pipeline_result.validations, stage=f"pipeline ({block.display_label})")
-            return None, None
+            return None, None, None
 
         plan_result = pipeline_result.plan_result
         # Material the tool can't reach is left uncut (geometry/tool_reach.py):
@@ -1512,13 +1534,16 @@ class ProgramTab(QWidget):
                 if v.outline:
                     self._uncut_outlines.append(v.outline)
         block_writer = GCodeWriter()
-        gcode_text = block_writer.write(plan_result, unit_mode=unit_state.mode.value)
+        standalone = block_writer.write(plan_result, unit_mode=unit_state.mode.value)
         for note in block_writer.notes:
             logger.warning("Generate note (%s): %s", block.display_label, note)
             self._generate_notes.append(f"{block.display_label}: {note}")
-        return gcode_text, plan_result
+        gcode_text = writer.write(plan_result, unit_mode=unit_state.mode.value,
+                                  program_start=first, program_end=last)
+        return gcode_text, plan_result, standalone
 
-    def _generate_threading_block(self, block, writer, prev_tool_number):
+    def _generate_threading_block(self, block, writer, clear_x=None, first=False,
+                                  marker="", env=None):
         """G-code lines for a threading block (field-driven, owner plan 2026-11-12).
 
         Plan errors (Z speed, pilot, taper, ...) go to the Generate checks and
@@ -1552,19 +1577,74 @@ class ProgramTab(QWidget):
             self._thread_errors.extend(f"{block.display_label}: {e}" for e in plan.errors)
             return [f"; === THREADING ({params.designation}) NOT GENERATED - see the checks ==="]
 
-        lines = []
-        if prev_tool_number is not None and block.tool_number != prev_tool_number:
-            lines.extend(writer.write_tool_change(tool_def, params.spindle_rpm))
+        lines = self._block_entry(writer, tool_def, params.spindle_rpm, first, marker, env)
         lines.extend(writer.write_threading_block(
-            params, plan, tool_def, unit_mode=unit_state.mode.value))
+            params, plan, tool_def, unit_mode=unit_state.mode.value, clear_x=clear_x))
         return lines
+
+    def _block_entry(self, writer, tool_def, rpm, first, marker, env):
+        """Program start (first block) or tool change (only when the loaded tool
+        differs), then the block marker. The tool is already at park."""
+        env = env or {"park_x": 3.0, "park_z": 3.0}
+        lines = []
+        if first:
+            lines.extend(writer.write_program_start(
+                tool_def, rpm, env["park_x"], env["park_z"], unit_mode=unit_state.mode.value))
+        if marker:
+            lines.append(marker)
+        if not first and writer.loaded_tool != tool_def.tool_number:
+            lines.extend(writer.write_tool_change(
+                tool_def, rpm, park_x=env["park_x"], park_z=env["park_z"]))
+        return lines
+
+    @staticmethod
+    def _block_is_internal(block) -> bool:
+        if block.block_type in ("grooving_id", "threading_id", "id_profile"):
+            return True
+        return bool((block.params_data or {}).get("is_internal", False))
+
+    def _program_envelope(self, blocks) -> dict:
+        """Clear lines and park for thread/groove approaches and departures.
+
+        od_clear_x: outside the largest stock OD (and any groove/thread
+        diameter) + .050; id_clear_x: inside the smallest pilot hole / ID
+        groove or thread diameter - .050. Park from the first profile block.
+        """
+        clearance = 0.050
+        ods, ids, park = [], [], None
+        for b in blocks:
+            d = b.params_data or {}
+            if b.is_profile:
+                st = d.get("stock", {})
+                if st.get("diameter"):
+                    ods.append(float(st["diameter"]))
+                if st.get("pilot_hole_dia"):
+                    ids.append(float(st["pilot_hole_dia"]))
+                if park is None:
+                    park = (float(st.get("x_park", 3.0)), float(st.get("z_park", 3.0)))
+            elif b.is_grooving:
+                sd = d.get("start_diameter")
+                if sd:
+                    (ids if self._block_is_internal(b) else ods).append(float(sd))
+            elif b.is_threading:
+                for key in ("major_diameter", "pilot_dia", "minor_diameter"):
+                    v = d.get(key)
+                    if v:
+                        (ids if self._block_is_internal(b) else ods).append(float(v))
+        park = park or (3.0, 3.0)
+        return {
+            "od_clear_x": (max(ods) if ods else 1.0) + clearance,
+            "id_clear_x": max(0.0, (min(ids) if ids else 0.0) - clearance),
+            "park_x": park[0], "park_z": park[1],
+        }
 
     def _ini_path(self):
         import os
         return os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
                             "industry-cam.ini")
 
-    def _generate_grooving_block(self, block, writer, prev_tool_number):
+    def _generate_grooving_block(self, block, writer, clear_x=None, first=False,
+                                 marker="", env=None):
         """Generate G-code lines for a grooving/parting block."""
         from models.program import GroovingParams
 
@@ -1572,13 +1652,12 @@ class ProgramTab(QWidget):
         if not data:
             return [f"; === GROOVING BLOCK (no parameters set) ==="]
 
-        lines = []
-
-        # Tool change if needed
-        if prev_tool_number is not None and block.tool_number != prev_tool_number:
-            tool_def = self._resolve_tool_for_block(block)
-            rpm = data.get("spindle_rpm", 800)
-            lines.extend(writer.write_tool_change(tool_def, rpm))
+        # the panel's Tool field is the block's tool (campaign A2b)
+        if data.get("tool_number"):
+            block.tool_number = int(data["tool_number"])
+        tool_def = self._resolve_tool_for_block(block)
+        lines = self._block_entry(writer, tool_def, data.get("spindle_rpm", 800),
+                                  first, marker, env)
 
         params = GroovingParams(
             groove_type=data.get("groove_type", "single"),
@@ -1596,14 +1675,13 @@ class ProgramTab(QWidget):
             blade_width=data.get("blade_width", 0.125),
         )
 
-        tool_def = self._resolve_tool_for_block(block)
-        stock_dia = data.get("start_diameter", 1.0) + 0.25
+        stock_dia = data.get("start_diameter", 1.0) + 0.25   # legacy; clear_x wins
         from planners.grooving_planner import GroovingPlanner
         plunge_positions = GroovingPlanner().compute_plunge_positions(
             params.z_start, params.z_end, params.blade_width)
         lines.extend(writer.write_grooving_block(
             params, plunge_positions, tool_def, stock_dia=stock_dia,
-            unit_mode=unit_state.mode.value,
+            unit_mode=unit_state.mode.value, clear_x=clear_x,
         ))
         return lines
 
@@ -1657,41 +1735,6 @@ class ProgramTab(QWidget):
                 description=f"T{block.tool_number}",
             )
         return tool_def
-
-    def _combine_gcode_sections(self, sections):
-        """Combine multiple G-code sections into one program.
-
-        The first section is assumed to be a complete program (with header,
-        safety preamble, and M2 ending). Subsequent sections are inserted
-        before the program end (before the '=== PROGRAM END ===' marker).
-        """
-        if len(sections) <= 1:
-            return sections[0] if sections else ""
-
-        first = sections[0]
-        # Find the program end marker in the first section
-        end_marker = "; === PROGRAM END ==="
-        lines = first.split("\n")
-        insert_idx = None
-        for i, line in enumerate(lines):
-            if end_marker in line:
-                insert_idx = i
-                break
-
-        if insert_idx is None:
-            # No marker found — just concatenate
-            return "\n".join(sections)
-
-        # Insert subsequent sections before the end marker
-        before = lines[:insert_idx]
-        after = lines[insert_idx:]
-
-        # Add subsequent block sections
-        for section in sections[1:]:
-            before.append("")
-            before.extend(section.strip().split("\n"))
-
-        return "\n".join(before + [""] + after) + "\n"
 
     # ------------------------------------------------------------------
     # State Machine Logic

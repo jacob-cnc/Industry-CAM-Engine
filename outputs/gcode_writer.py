@@ -40,9 +40,23 @@ class GCodeWriter:
         self._metric: bool = False
         self._conv: float = 1.0
         self._fmt: str = "z.4f"   # z: never print -0.0000 (signed zero after rounding)
+        self._ocode: int = 9000
+        # Tool LinuxCNC has loaded at this point of the program (set by every
+        # T M6 this writer emits). Multi-block programs decide tool changes
+        # from this, never from a block's own tool number (campaign A2a).
+        self.loaded_tool: Optional[int] = None
 
-    def write(self, plan_result: PlanResult, unit_mode: str = "inch") -> str:
+    def write(self, plan_result: PlanResult, unit_mode: str = "inch", *,
+              program_start: bool = True, program_end: bool = True) -> str:
         """Generate complete G-code program from PlanResult.
+
+        Multi-block programs (debug campaign Phase 1) use ONE writer for every
+        block so N and O numbers never repeat, and call this per profile block:
+          program_start=False: no leading %, no G49, and the block's tool is
+            loaded with a mandatory stop (M5/M0/T M6) only when it differs
+            from ``loaded_tool``; N/O numbering continues.
+          program_end=False: the block ends with G40 + the material-aware
+            retract to park instead of M5/M2/%; the next block starts at park.
 
         Args:
             plan_result: Pipeline output (always in inches).
@@ -59,15 +73,17 @@ class GCodeWriter:
                 f"Invalid unit_mode '{unit_mode}'. Must be 'inch' or 'metric'."
             )
 
-        self._x = 0.0
-        self._z = 0.0
+        if program_start:
+            self._x = 0.0
+            self._z = 0.0
+            self._n = 10
+            self._ocode = 9000
+            self.loaded_tool = None
         self._feed = None
         self._last_x_move = None
         # Operator notes from this write (e.g. concave fillets the tool nose
         # cannot follow). The Program tab shows them after Generate.
         self.notes: List[str] = []
-        self._n = 10
-        self._ocode = 9000
         self._metric = unit_mode == "metric"
         self._conv = 25.4 if self._metric else 1.0
         self._fmt = "z.3f" if self._metric else "z.4f"
@@ -88,9 +104,11 @@ class GCodeWriter:
         else:
             safe_x = pr.stock.diameter + 0.010
 
-        # RS274 file delimiter — required for LinuxCNC cutter-comp look-ahead
-        lines.append("%")
-        lines.append("")
+        # RS274 file delimiter — required for LinuxCNC cutter-comp look-ahead.
+        # Only at the start of the file: a second % ends the program.
+        if program_start:
+            lines.append("%")
+            lines.append("")
 
         # Header (ASCII only — LinuxCNC's C parser does not handle UTF-8)
         fmt = self._fmt
@@ -198,7 +216,11 @@ class GCodeWriter:
         # Safety preamble
         unit_code = "G21" if self._metric else "G20"
         unit_label = "mm" if self._metric else "inch"
-        lines.append(self._line(f"{unit_code} G7 G18 G40 G49 G80", f"Safety line - {unit_label}, diameter mode, ZX plane, comp off"))
+        if program_start:
+            lines.append(self._line(f"{unit_code} G7 G18 G40 G49 G80", f"Safety line - {unit_label}, diameter mode, ZX plane, comp off"))
+        else:
+            # no G49 here: the loaded tool's length offset must stay on
+            lines.append(self._line(f"{unit_code} G7 G18 G40 G80", f"Block safety line - {unit_label}, diameter mode, ZX plane, comp off"))
         lines.append(self._line("G90 G95", "Absolute positioning, feed per revolution"))
         lines.append("")
 
@@ -214,9 +236,20 @@ class GCodeWriter:
         lines.append("")
 
         # Tool call (LinuxCNC standard: Tn M6, then G43)
-        lines.append(self._line(f"T{pr.tool.tool_number} M6", f"Load tool T{pr.tool.tool_number} - {pr.tool.description}"))
-        lines.append(self._line("G43", "Tool length comp on"))
-        lines.extend(self._tool_check_lines(pr.tool))
+        if program_start:
+            lines.append(self._line(f"T{pr.tool.tool_number} M6", f"Load tool T{pr.tool.tool_number} - {pr.tool.description}"))
+            lines.append(self._line("G43", "Tool length comp on"))
+            lines.extend(self._tool_check_lines(pr.tool))
+        elif self.loaded_tool != pr.tool.tool_number:
+            lines.append(self._line("M5", "Spindle stop for tool change"))
+            lines.append(self._line("M0", "Mandatory stop - change tool"))
+            lines.append(self._line(f"T{pr.tool.tool_number} M6", f"Load tool T{pr.tool.tool_number} - {pr.tool.description}"))
+            lines.append(self._line("G43", "Tool length comp on"))
+            lines.extend(self._tool_check_lines(pr.tool))
+            lines.append(self._line(f"S{pr.roughing_params.spindle_rpm:.0f} M3", "Spindle CW - resume"))
+        else:
+            lines.append(f"; T{pr.tool.tool_number} already loaded")
+        self.loaded_tool = pr.tool.tool_number
         lines.append("")
 
         # Roughing runs UNCOMPENSATED (G40). With the correct Q the control point
@@ -295,6 +328,7 @@ class GCodeWriter:
                 lines.append(self._line("M5", "Spindle stop for tool change"))
                 lines.append(self._line("M0", "Mandatory stop - change tool"))
                 lines.append(self._line(f"T{finish_tool.tool_number} M6", f"Load finish tool T{finish_tool.tool_number} - {finish_tool.description}"))
+                self.loaded_tool = finish_tool.tool_number
                 lines.append(self._line("G43", "Tool length comp on"))
                 lines.extend(self._tool_check_lines(finish_tool))
                 lines.append(self._line(f"S{pr.roughing_params.spindle_rpm:.0f} M3", "Spindle CW - resume"))
@@ -341,6 +375,7 @@ class GCodeWriter:
                 lines.append(self._line("M5", "Spindle stop for tool change"))
                 lines.append(self._line("M0", "Mandatory stop - change tool"))
                 lines.append(self._line(f"T{finish_tool.tool_number} M6", f"Load finish tool T{finish_tool.tool_number} - {finish_tool.description}"))
+                self.loaded_tool = finish_tool.tool_number
                 lines.append(self._line("G43", "Tool length comp on"))
                 lines.extend(self._tool_check_lines(finish_tool))
                 lines.append(self._line(f"S{pr.roughing_params.spindle_rpm:.0f} M3", "Spindle CW - resume"))
@@ -378,6 +413,15 @@ class GCodeWriter:
                 lines.append(self._emit_move(retract, "Diagonal retract after final finish/spring"))
 
         # End
+        if not program_end:
+            # Next block starts from park; this retract is computed from THIS
+            # block's last position and material (campaign A1b).
+            lines.append("; --- block end: return to park ---")
+            lines.append(self._line("G40", "Cutter comp cancel"))
+            lines.extend(self._safe_retract_to_park(
+                park_x, park_z, is_id, pr.stock_boundary, "Return to park"
+            ))
+            return "\n".join(lines) + "\n"
         lines.append("; === PROGRAM END ===")
         lines.append(self._line("G40", "Cutter comp cancel"))
         lines.extend(self._safe_retract_to_park(
@@ -713,7 +757,7 @@ class GCodeWriter:
 
     def write_threading_block(
         self, params: ThreadingParams, plan: ThreadPlan, tool: ToolDef,
-        unit_mode: str = "inch",
+        unit_mode: str = "inch", clear_x: Optional[float] = None,
     ) -> List[str]:
         """G-code for a threading operation, as planned (ThreadingPlanner.plan_thread).
 
@@ -754,6 +798,10 @@ class GCodeWriter:
                                 f"Threading speed {params.spindle_rpm:.0f} RPM"))
         rx = plan.retract_x
         many = len(plan.z_starts) > 1
+        if clear_x is not None and plan.z_starts:
+            # from park: along the clear line, never straight at the work (A1c)
+            lines.extend(self.approach_via_clear_line(
+                clear_x, rx, plan.z_starts[0], "Thread approach"))
         if plan.mode == "g76":
             g = plan.g76
             word = (f"G76 P{n(g['P'])} Z{n(g['Z'])} I{n(g['I'])} J{n(g['J'])} K{n(g['K'])} "
@@ -786,6 +834,7 @@ class GCodeWriter:
     def write_grooving_block(
         self, params: GroovingParams, plunge_positions: List[float], tool: ToolDef, stock_dia: float,
         park_x: float = 3.0, park_z: float = 3.0, unit_mode: str = "inch",
+        clear_x: Optional[float] = None,
     ) -> List[str]:
         """Generate G-code lines for a grooving/parting operation.
 
@@ -811,8 +860,11 @@ class GCodeWriter:
         lines = []
         is_id = params.is_internal
 
-        # Safe X
-        if is_id:
+        # Safe X: the program's clear line when given (outside the largest stock
+        # OD / inside the smallest pilot, campaign A1c); legacy estimate otherwise.
+        if clear_x is not None:
+            safe_x = clear_x
+        elif is_id:
             safe_x = max(0.0, params.start_diameter - 0.100)
         else:
             safe_x = stock_dia + 0.050
@@ -836,6 +888,9 @@ class GCodeWriter:
         lines.append(self._line(f"S{params.spindle_rpm:.0f} M3", f"Grooving speed {params.spindle_rpm:.0f} RPM"))
 
         positions = list(plunge_positions)
+        if clear_x is not None and positions:
+            lines.extend(self.approach_via_clear_line(
+                safe_x, safe_x, positions[0], "Groove approach"))
 
         # Clearance above start surface
         clearance = 0.010
@@ -959,6 +1014,7 @@ class GCodeWriter:
             f"T{new_tool.tool_number} M6",
             f"Load T{new_tool.tool_number} - {new_tool.description}"
         ))
+        self.loaded_tool = new_tool.tool_number
         lines.append(self._line("G43", "Tool length comp on"))
         lines.extend(self._tool_check_lines(new_tool))
         lines.append(self._line(f"S{rpm:.0f} M3", f"Spindle CW at {rpm:.0f} RPM"))
@@ -973,3 +1029,70 @@ class GCodeWriter:
 
         lines.append("")
         return lines
+
+    # ------------------------------------------------------------------
+    # Multi-block program framing (debug campaign Phase 1)
+    # ------------------------------------------------------------------
+
+    def write_program_start(self, tool: ToolDef, rpm: float, park_x: float = 3.0,
+                            park_z: float = 3.0, unit_mode: str = "inch") -> List[str]:
+        """Preamble for a program whose FIRST block is not a profile (thread,
+        groove): %, safety line, spindle, park, T M6 / G43 / tool check.
+        A profile block writes its own (``write(program_start=True)``)."""
+        if unit_mode not in ("inch", "metric"):
+            raise ValueError(f"Invalid unit_mode '{unit_mode}'.")
+        self._x, self._z = 0.0, 0.0
+        self._n, self._ocode = 10, 9000
+        self._feed, self._last_x_move = None, None
+        self.notes = []
+        self._metric = unit_mode == "metric"
+        self._conv = 25.4 if self._metric else 1.0
+        self._fmt = "z.3f" if self._metric else "z.4f"
+        unit_code = "G21" if self._metric else "G20"
+        lines = ["%", "", "; Industry CAM Engine - Generated Program",
+                 f"; Units: {'metric (mm)' if self._metric else 'inch'}", ""]
+        lines.append(self._line(f"{unit_code} G7 G18 G40 G49 G80",
+                                "Safety line - diameter mode, ZX plane, comp off"))
+        lines.append(self._line("G90 G95", "Absolute positioning, feed per revolution"))
+        lines.append(self._line(f"S{rpm:.0f} M3", "Spindle CW - enables encoder for feed/rev"))
+        lines.append(self._rapid(park_x, park_z, "Move to park position"))
+        lines.append(self._line(f"T{tool.tool_number} M6",
+                                f"Load tool T{tool.tool_number} - {tool.description}"))
+        lines.append(self._line("G43", "Tool length comp on"))
+        lines.extend(self._tool_check_lines(tool))
+        self.loaded_tool = tool.tool_number
+        lines.append("")
+        return lines
+
+    def write_program_end(self, park_x: float, park_z: float, clear_x: float) -> List[str]:
+        """End for a program whose LAST block is not a profile: comp off,
+        leave along the clear line to park, M5, M2, closing %."""
+        lines = ["; === PROGRAM END ==="]
+        lines.append(self._line("G40", "Cutter comp cancel"))
+        lines.extend(self.depart_via_clear_line(clear_x, park_x, park_z, "Return to park"))
+        lines.append(self._line("M5", "Spindle stop"))
+        lines.append(self._line("M2", "Program end"))
+        lines.append("%")
+        return lines
+
+    def approach_via_clear_line(self, clear_x: float, x: float, z: float,
+                                comment: str = "Approach") -> List[str]:
+        """Reach (x, z) from park without a diagonal through the work:
+        X to the clear line at the current (park) Z, along the clear line to
+        z, then X to x. The clear line is outside the stock OD (OD work) or
+        inside the pilot hole (ID work); park Z is in front of the face."""
+        return [
+            self._rapid(clear_x, self._z, f"{comment} (1/3): X to the clear line"),
+            self._rapid(clear_x, z, f"{comment} (2/3): along the clear line"),
+            self._rapid(x, z, f"{comment} (3/3): to the start"),
+        ]
+
+    def depart_via_clear_line(self, clear_x: float, park_x: float, park_z: float,
+                              comment: str = "Return to park") -> List[str]:
+        """Mirror of approach_via_clear_line: X to the clear line at the
+        current Z, along it to park Z, then X to park."""
+        return [
+            self._rapid(clear_x, self._z, f"{comment} (1/3): X to the clear line"),
+            self._rapid(clear_x, park_z, f"{comment} (2/3): along the clear line to park Z"),
+            self._rapid(park_x, park_z, f"{comment} (3/3): X to park"),
+        ]
