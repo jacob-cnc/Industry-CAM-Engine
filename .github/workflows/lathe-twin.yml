@@ -1,0 +1,109 @@
+# lathe-twin: the shared software verifier (team protocol r2, 2026-12-09).
+#
+# Runs the suite on the lathe's runtime, version for version, without the lathe:
+# Debian 12 bookworm, Debian's Python 3.11 and PyQt5 5.15.9, the fonts the
+# layout tests pin, the packages in requirements-lathe.txt installed with
+# `pip --user` (as on the lathe), and LinuxCNC 2.9.6's rs274 interpreter.
+# No realtime, no HAL, no machine: tests/conftest.py blocks the bindings.
+#
+# A green run means "software-verified". It never means "machine-verified";
+# only the Gate (Claude on the lathe PC, with the owner) gives that.
+name: lathe-twin
+
+on:
+  pull_request:
+  push:
+    branches: [main, claude/debug-campaign]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: lathe-twin-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Architecture-check errors on the integration branch (claude/debug-campaign b7a7a1c).
+  # A change may lower this; CI fails if a change raises it.
+  ARCH_ERROR_BASELINE: "15"
+  LINUXCNC_VERSION: "1:2.9.6"
+  # LinuxCNC archive signing key (https://www.linuxcnc.org/docs/html/getting-started/getting-linuxcnc.html)
+  LINUXCNC_KEY: "3CB9FD148F374FEF"
+
+jobs:
+  suite:
+    runs-on: ubuntu-latest
+    container: debian:bookworm
+    timeout-minutes: 60
+    steps:
+      - name: Debian packages (the lathe's set)
+        run: |
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            ca-certificates git gnupg dirmngr procps coreutils \
+            python3 python3-pip python3-pyqt5 \
+            fonts-jetbrains-mono=2.242+ds-3 fonts-inter=4.0~beta7+ds-1 fonts-dejavu-core=2.37-6 \
+            fontconfig libgl1 libegl1 libglu1-mesa libxkbcommon0 libxrender1 libxext6 libsm6 libice6 libx11-6
+          python3 --version
+
+      - name: LinuxCNC rs274 (uspace, no realtime)
+        run: |
+          install -d -m 0755 /etc/apt/keyrings
+          export GNUPGHOME="$(mktemp -d)"
+          gpg --batch --keyserver hkps://keyserver.ubuntu.com --recv-keys "$LINUXCNC_KEY"
+          gpg --batch --export "$LINUXCNC_KEY" > /etc/apt/keyrings/linuxcnc.gpg
+          echo "deb [signed-by=/etc/apt/keyrings/linuxcnc.gpg] https://www.linuxcnc.org/ bookworm base 2.9-uspace" \
+            > /etc/apt/sources.list.d/linuxcnc.list
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            "linuxcnc-uspace=$LINUXCNC_VERSION"
+          command -v rs274
+
+      - uses: actions/checkout@v4
+
+      - name: Python packages (requirements-lathe.txt, pip --user as on the lathe)
+        run: |
+          python3 -m pip install --user --break-system-packages --no-warn-script-location \
+            -r requirements-lathe.txt
+          python3 -c "import build123d, OCP, shapely; from PyQt5.QtCore import PYQT_VERSION_STR; print('PyQt5', PYQT_VERSION_STR)"
+
+      - name: Test suite (scripts/run_tests.sh)
+        run: scripts/run_tests.sh tests --junitxml=lathe-twin-junit.xml
+
+      - name: Architecture check (no worse than the baseline)
+        if: always()
+        run: |
+          set +e
+          python3 -m validation.architecture_check > arch.txt 2>&1
+          set -e
+          tail -n 4 arch.txt
+          errors=$(sed -n 's/^  Errors: *\([0-9]*\).*/\1/p' arch.txt | head -n1)
+          echo "Architecture errors: ${errors:-?} (baseline $ARCH_ERROR_BASELINE)" | tee -a "$GITHUB_STEP_SUMMARY"
+          [ -n "$errors" ] && [ "$errors" -le "$ARCH_ERROR_BASELINE" ]
+
+      - name: Summary
+        if: always()
+        run: |
+          python3 - <<'EOF' >> "$GITHUB_STEP_SUMMARY"
+          import os, xml.etree.ElementTree as ET
+          if not os.path.exists("lathe-twin-junit.xml"):
+              print("No test report (the suite did not run)."); raise SystemExit
+          r = ET.parse("lathe-twin-junit.xml").getroot()
+          s = r if r.tag == "testsuite" else r.find("testsuite")
+          t, f, e, k = (int(s.get(a, 0)) for a in ("tests", "failures", "errors", "skipped"))
+          print(f"**Suite:** {t - f - e - k} passed, {f + e} failed, {k} skipped")
+          for c in r.iter("testcase"):
+              if c.find("failure") is not None or c.find("error") is not None:
+                  print(f"- FAILED `{c.get('classname')}::{c.get('name')}`")
+          EOF
+
+      - name: Keep the reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: lathe-twin-reports
+          path: |
+            lathe-twin-junit.xml
+            arch.txt
+          if-no-files-found: ignore
