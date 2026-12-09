@@ -20,20 +20,48 @@ text is a `; NOTE:` comment after `%` when a reference tool is loaded.
 
 ## Decision
 
-A reference tool is marked by its **insert**, `models.tool.REFERENCE_INSERT =
-"QCTP Master Tool"`, never by its number. That is what T99 already has in the
-live `tool.tbl`, so the table needs no change. It is now a choice in the Tools
-tab insert list for Custom tools (angles 0/0), so it shows on the card instead
-of in the free-text box. `tool_card_to_tool_def` sets `ToolDef.is_reference`.
+Owner ruling on PR #19 (2026-12-09): a standalone **Reference tool type**,
+unless that is too complicated with how LinuxCNC manages offsets. It is not:
+
+- The GUI tool type lives only in the tool-table comment metadata
+  (`;ice=2|...|type=<key>|insert=...|desc=...`). LinuxCNC 2.9.6 reads the
+  T P X Z D I J Q words. It keeps the comment as text and rewrites it unchanged
+  on G10 L1, and `deserialize_tool` already loads that reordered form
+  (`tests/unit/test_tool_offset_persistence.py`). The serializer's 256-byte row
+  budget covers the comment.
+- `type=reference` is 4 characters longer than `type=custom`. T99's comment
+  stays far below 200 bytes.
+- X/Z, D, I/J, Q and P are written exactly as before. The type adds no word
+  and changes no number.
+
+A reference tool is marked by its **type**, `models.tool.REFERENCE_TYPE =
+"Reference"`, never by its number or insert. `tool_card_to_tool_def` sets
+`ToolDef.is_reference` from it. The card shows only number, type, description,
+offsets and wear.
+
+Migration without a table edit: a row of the old form
+`type=custom|insert=QCTP Master Tool` (today's T99) loads as a Reference tool.
+It carries `ToolCardData.legacy_reference` and saves back in the same form. The
+Tools tab autosaves every row whenever any card is edited, so this keeps T99's
+row byte-identical. Choosing a type on the card writes `type=reference`.
+
+**Inferred:** an older checkout (main, before F9) reads `type=reference` as
+Turning RH with I0 J0. Campaign D8 then refuses it for a profile. That build
+only meets the new form after a tool is set to Reference in this build.
 
 Not chosen: giving T99 a geometry. It has no cutting edge, so any geometry
 would be invented, and the live `tool.tbl` is out of bounds.
 
 ## Changes Made
 
-- `models/tool.py`: `ToolDef.is_reference`, `REFERENCE_INSERT`.
-- `tools/tool_card_data.py`, `tools/insert_geometry_lookup.py`,
-  `gui/components/tool_geometry_row.py`: the insert choice; `is_reference_card`.
+- `models/tool.py`: `ToolDef.is_reference`, `REFERENCE_TYPE`, `REFERENCE_INSERT`.
+- `tools/tool_card_data.py`: the Reference type (Q9, insert `QCTP Master Tool`,
+  angles 0/0), `legacy_reference`, `is_reference_card` by type.
+- `tools/tool_table_io.py`: `type=reference`; old-form rows migrate on load and
+  save back unchanged.
+- `tools/insert_geometry_lookup.py`: `QCTP Master Tool` angles 0/0.
+- `gui/components/tool_geometry_row.py`: a Reference card hides insert, Q, nose
+  radius, angles, ISO/IC, blade and graphic. Choosing Reference clears them.
 - `validation/rapid_collision.py`: `_replay` leaves reference-tool moves out, so
   their feeds remove nothing and every other tool is checked against more
   material, never less. `reference_tool_findings` gives the operator note, and
@@ -52,10 +80,20 @@ would be invented, and the live `tool.tbl` is out of bounds.
 ## Evidence and Measurements
 
 - **Verified (twin):** `tests/integration/test_reference_tool.py` covers these
-  cases. The mark is the insert, not the number. A T99 rapid through the bar is
-  not reported, while the same T4 rapid is. A T99 "cut" leaves material for T4.
-  The T99 entry with insert Custom is still refused by D8. A reference tool with
-  a nose radius is refused.
+  these cases:
+  - The mark is the type, not the number or the insert.
+  - T99's row from the fixture AND from the live `tool.tbl` (read only) loads
+    as Reference. Saved directly or through its card, it is byte-identical, and
+    its offsets and wear are unchanged.
+  - The whole fixture table round-trips.
+  - For any offsets and wear, in the old form, the new form and LinuxCNC's
+    rewrite order, the words LinuxCNC reads come back the same.
+  - Choosing Reference on a card hides and clears the cutting fields and keeps
+    the offsets.
+  - A T99 rapid through the bar is not reported, while the same T4 rapid is,
+    and a T99 "cut" leaves material for T4.
+  - T99 typed Custom is still refused by D8.
+  - A Reference tool with a nose radius is refused.
 - **Verified (CI, rs274):** The CI-only tests cover two more cases. Test Run
   Program is handed to Edit/Run with the note and the `; NOTE:` line. A T99
   profile plus a T3 groove whose rapid runs into the part is still refused.
@@ -65,4 +103,6 @@ would be invented, and the live `tool.tbl` is out of bounds.
 
 ## Machine checks for the Gate
 
-Regenerate Test Run Program and send it to Edit/Run. No motion is needed.
+Open the Tools tab. T99 shows as Reference with its offsets unchanged. Do not
+save the table unless Jacob chooses. Then regenerate Test Run Program and send
+it to Edit/Run. No motion is needed.
