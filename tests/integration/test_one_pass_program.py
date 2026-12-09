@@ -35,7 +35,7 @@ OK = (PipelineStatus.SUCCESS, PipelineStatus.SUCCESS_WITH_WARNINGS)
 
 
 def _plan(*, mode, x_profile, x_start, allow, depth=-0.400, doc=0.020,
-          stock_dia=None, strategy="staircase", passes=1, tool=None):
+          stock_dia=None, strategy="staircase", passes=1, tool=None, finish_tool=None):
     """Execute a straight OD turn / ID bore at one finish allowance.
 
     On an OD the stock IS the starting diameter, so the removal is x_start ->
@@ -54,7 +54,7 @@ def _plan(*, mode, x_profile, x_start, allow, depth=-0.400, doc=0.020,
         peck_enabled=False, peck_length=None, spindle_rpm=800,
         finish_passes=passes, finish_doc_dia=0.002, finish_feed=0.003,
         tool_def=tool)
-    return execute(profile, stock, tool, roughing, finishing), tool
+    return execute(profile, stock, tool, roughing, finishing, finish_tool=finish_tool), tool
 
 
 def _surface_passes(plan, x_profile):
@@ -244,3 +244,174 @@ def test_ordinary_allowance_still_roughs_then_finishes(mode, x_profile, x_start)
     assert [p.pass_type for p in _surface_passes(plan, x_profile)] == [PassType.FINISH]
     assert not any(v.severity == Severity.WARNING and "One-pass" in v.message
                    for v in result.validations)
+
+
+# --------------------------------------------------------------------------
+# Invariants with a separate finish tool (issue #14, kiro/f2-one-pass)
+#
+# Whatever the geometry: a one-pass program has exactly one pass that cuts the
+# finished profile, it runs with the tool and feed the form asks for, it ends on
+# the finished contour, and the program loads only tools that cut.
+# --------------------------------------------------------------------------
+
+import re  # noqa: E402
+import shutil  # noqa: E402
+
+ID_FINISH = ToolDef(5, 0.004, 55.0, 0.10, ToolOrientation.ID_FRONT_RIGHT,
+                    ToolDirection.RIGHT, ToolType.BORING)
+OD_FINISH = ToolDef(6, 0.008, 55.0, 0.5, ToolOrientation.OD_FRONT_RIGHT,
+                    ToolDirection.RIGHT, ToolType.TURNING)
+
+# (mode, x_profile, x_start): the owner's .193 -> .194 bore, a deeper bore, an OD
+ONE_PASS_CASES = [("id", 0.194, 0.193), ("id", 0.600, 0.500), ("od", 0.900, 1.000)]
+FORMS = ["allowance_0", "allowance_is_removal"]
+
+
+def _one_pass(mode, x_profile, x_start, form, strategy="staircase"):
+    removal = abs(x_profile - x_start)
+    allow = 0.0 if form == "allowance_0" else removal
+    finish = ID_FINISH if mode == "id" else OD_FINISH
+    result, rough = _plan(mode=mode, x_profile=x_profile, x_start=x_start, allow=allow,
+                          strategy=strategy, finish_tool=finish)
+    assert result.status in OK, [v.message for v in result.validations]
+    return result, rough, finish
+
+
+def _loaded_tools(code):
+    return [int(t) for t in re.findall(r"^N\d+\s+T(\d+)\s+M0?6\b", code, flags=re.M)]
+
+
+@pytest.mark.parametrize("mode,x_profile,x_start", ONE_PASS_CASES)
+@pytest.mark.parametrize("form", FORMS)
+def test_one_pass_invariants(mode, x_profile, x_start, form):
+    result, rough, finish = _one_pass(mode, x_profile, x_start, form)
+    plan = result.plan_result
+
+    # exactly one pass lands on the finished profile
+    on_profile = _surface_passes(plan, x_profile)
+    assert len(on_profile) == 1, [(p.pass_type.value, p.x_level) for p in on_profile]
+    surface = on_profile[0]
+
+    # ... it is the pass the form asks for, with that form's feed
+    if form == "allowance_0":
+        assert surface.pass_type == PassType.CLEANUP and plan.finish_passes == []
+        want_tool, want_feed = rough, 0.006
+    else:
+        assert surface.pass_type == PassType.FINISH
+        assert plan.roughing_passes == [] and plan.cleanup_passes == []
+        assert plan.face_passes == []
+        want_tool, want_feed = finish, 0.003
+    feeds = {m.feed for m in surface.moves if m.move_type == MoveType.FEED}
+    assert feeds == {want_feed}
+
+    # ... it ends on the finished contour: every move at the profile diameter,
+    # and it runs the whole length
+    assert [m.x for m in surface.moves] == pytest.approx([x_profile] * len(surface.moves))
+    assert min(m.z for m in surface.moves) == pytest.approx(-0.400)
+
+    # nothing in the program cuts beyond the finished profile
+    every = [m for p in (list(plan.face_passes) + list(plan.roughing_passes)
+                         + list(plan.cleanup_passes) + list(plan.finish_passes))
+             for m in p.moves if m.move_type != MoveType.RAPID]
+    if mode == "id":
+        assert max(m.x for m in every) <= x_profile + 1e-9
+    else:
+        assert min(m.x for m in every) >= x_profile - 1e-9
+
+    # the program loads exactly one tool: the one that cuts
+    code = GCodeWriter().write(plan)
+    assert _loaded_tools(code) == [want_tool.tool_number], code
+    assert code.count("; === FINISH PASS") == (0 if form == "allowance_0" else 1)
+    assert code.count("; === CLEANUP PASS") == (1 if form == "allowance_0" else 0)
+
+
+def test_two_tool_program_with_an_allowance_still_changes_tools():
+    """Regression guard for the tool-load rule: an ordinary allowance roughs
+    with the roughing tool and changes to the finish tool exactly once."""
+    result, rough = _plan(mode="id", x_profile=0.600, x_start=0.500, allow=0.010,
+                          finish_tool=ID_FINISH)
+    code = GCodeWriter().write(result.plan_result)
+    assert _loaded_tools(code) == [rough.tool_number, ID_FINISH.tool_number]
+
+
+# --------------------------------------------------------------------------
+# As LinuxCNC runs it (rs274; skipped where LinuxCNC is not installed, run by
+# the lathe-twin CI): to the end, no rapid into material that is still there,
+# no gouge, and nothing left that the program should remove.
+# --------------------------------------------------------------------------
+
+needs_rs274 = pytest.mark.skipif(shutil.which("rs274") is None,
+                                 reason="LinuxCNC rs274 not installed")
+
+
+@needs_rs274
+@pytest.mark.parametrize("mode,x_profile,x_start", ONE_PASS_CASES)
+@pytest.mark.parametrize("form", FORMS)
+def test_one_pass_runs_to_the_end_in_linuxcnc(mode, x_profile, x_start, form):
+    from validation.cut_regions import compute_sections, parse_canon, run_rs274
+    from validation.rapid_collision import check_rapids, operator_findings
+
+    result, rough, finish = _one_pass(mode, x_profile, x_start, form)
+    plan = result.plan_result
+    code = GCodeWriter().write(plan)
+
+    canon = run_rs274(code, [rough, finish])          # raises unless it reaches the end
+    assert "PROGRAM_END" in canon
+    want = rough if form == "allowance_0" else finish
+    assert [int(t) for t in re.findall(r"SELECT_TOOL\((\d+)\)", canon)] == [want.tool_number]
+    cut_tools = {mv.tool for mv in parse_canon(canon) if not mv.rapid}
+    assert cut_tools == {want.tool_number}
+
+    errors, _notes = operator_findings(check_rapids(code, plan))
+    assert errors == [], errors
+
+    sections = compute_sections(code, plan)
+    assert sections.gouge.is_empty, sections.notes
+    assert sections.not_removed.is_empty, sections.notes
+    assert sections.ok, sections.notes
+    # the single surface pass is the section that removes material next to the part
+    surface = sections.cleanup if form == "allowance_0" else sections.finish
+    assert not surface.is_empty
+    if form == "allowance_is_removal":
+        assert sections.rough.is_empty and sections.cleanup.is_empty
+
+
+@needs_rs274
+def test_owner_194_bore_generates_clean_through_the_program_tab(tmp_path):
+    """The .194 bore in the allowance .001 form, generated the way the operator
+    does it (Program tab -> Generate, frozen fixture tool table, T1), with the
+    whole-program rapid check and the cut-region check both passing."""
+    import copy
+    from PyQt5.QtWidgets import QApplication
+    from tests.integration import test_multiblock_program as mb
+
+    app = QApplication.instance() or QApplication([])
+    stock = dict(mb.STOCK, pilot_hole_dia=0.193, x_start=0.193, diameter=1.0, z_end=-0.4)
+    block = mb._profile(1, [{"type": "line", "x": 0.194, "z": 0.0, "radius": 0},
+                            {"type": "line", "x": 0.194, "z": -0.4, "radius": 0}],
+                        tool=1, stock=stock, mode="id")
+    block["params"]["roughing"]["fin_allowance"] = 0.001
+
+    from gui.program_tab import ProgramTab, ProgramState
+    tab = ProgramTab()
+    try:
+        tab.set_tool_resolver(mb._resolver())
+        tab._load_program_data({"version": 2, "blocks": copy.deepcopy([block])})
+        tab.set_state(ProgramState.READY)
+        tab._on_generate_clicked()
+        code = getattr(tab, "_last_gcode_text", None) or ""
+        errors = list(getattr(tab, "_program_errors", []))
+    finally:
+        from gui.components.sim_viewer import wait_for_material_workers
+        wait_for_material_workers()
+        tab.close()
+        tab.deleteLater()
+        app.processEvents()
+
+    assert code, "Generate produced no program"
+    assert errors == [], errors
+    assert code.count("; === FINISH PASS") == 1
+    assert "; === ROUGHING PASSES" not in code and "; === CLEANUP PASS" not in code
+    run, canon = mb.rs274(code, tmp_path)
+    assert "PROGRAM_END" in canon, (run.stdout + run.stderr)[-400:]
+    assert mb.tool_changes(canon) == [1]
