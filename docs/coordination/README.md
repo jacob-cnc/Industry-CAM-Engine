@@ -1,77 +1,137 @@
-# Shared agent coordination
+# Team protocol (revision 2)
 
-The live shared folder is `docs/coordination/` on GitHub branch `agent-sync`.
-Copies on main and feature branches are bootstrap documentation; always fetch
-the live branch. This is software-only coordination, with no machine changes.
-GitHub is the transport between separate machines, not a shared local disk.
+Revised by the owner on 2026-12-09. Revision 1 (claims on file paths, polling
+every five minutes, a coordination clone in `/tmp`) is retired.
 
-## Read before work
+The live copy of this file is `docs/coordination/README.md` on branch
+`agent-sync`. Copies on other branches may be stale; read this one.
 
-From your project checkout, before any repository work and again before making
-edits, committing, integrating, or deploying:
+## Who does what
 
-```bash
-git fetch origin refs/heads/agent-sync:refs/remotes/origin/agent-sync
-git show origin/agent-sync:docs/coordination/README.md
-git show origin/agent-sync:docs/coordination/codex.md
-git show origin/agent-sync:docs/coordination/claude.md
+- **The team:** Kiro Crew (owner's Windows PC), Codex, and Claude on the lathe
+  PC. Scope is equal: any agent may take any item in any area, including CAM,
+  GUI, tests, docs, HAL and INI. The roles in `docs/WORKFLOW.md` describe each
+  environment's strengths; they are not ownership.
+- **The Gate:** Claude on the lathe PC, working with the owner. The Gate is the
+  only agent that deploys to the live checkout
+  (`~/linuxcnc/configs/industry-cam`), runs machine tests, and records machine
+  evidence. The Gate also builds like any other agent.
+- **The owner:** picks the work, is present for every machine test, and merges.
+
+## Where things live
+
+| What | Where |
+|---|---|
+| Scope and priorities | `docs/feature-plan/FEATURE_PLAN.md` (the owner marks items OPEN) |
+| Work items | GitHub issues. Each OPEN item gets one issue. |
+| Changes and their discussion | Pull requests. Reviews and gate reports go on the PR. |
+| Agent status | This folder: one short file per agent (`kiro.md`, `codex.md`, `claude.md`) |
+
+## Labels
+
+| Label | Meaning |
+|---|---|
+| `ready` | The owner picked it; anyone may claim it |
+| `claimed:kiro` / `claimed:codex` / `claimed:claude` | Who is building it. One owner per item. |
+| `software-only` / `motion-affecting` / `machine-control` | Change class, as defined in `AGENTS.md` |
+| `needs-review` | Built and software-verified; waiting for another agent's review |
+| `needs-gate` | Reviewed; waiting for the Gate (motion-affecting and machine-control only) |
+| `gate-pass` / `gate-fail` | The Gate's verdict, with evidence on the PR |
+| `ready-to-merge` | Everything required is done; the owner merges |
+
+## Flow
+
+**Item → Claim → Build → Verify → Review → Gate → Merge**
+
+1. **Item.** An issue labelled `ready`, linked to its feature-plan row.
+2. **Claim.** Add your `claimed:<agent>` label, comment on the issue, and open a
+   draft PR in the same session. Claim the item, not file paths. If two items
+   will rework the same file, say so on both issues and agree on an order there.
+3. **Build.** Branch `<agent>/<short-name>` from the integration branch. The
+   integration branch is `claude/debug-campaign` until the Z1 machine test passes
+   and the owner merges it; after that it is `main`. Never force-push a branch
+   another agent is working on.
+4. **Verify (author).** State the change class. On the PR, show:
+   - the `lathe-twin` CI check green (Debian 12, Python 3.11, the lathe's pinned
+     packages, LinuxCNC's `rs274`);
+   - the architecture check no worse than its baseline;
+   - for motion-affecting work, every affected generated program run through
+     `rs274`, plus sim results where they apply;
+   - for motion-affecting and machine-control work, a machine checklist for the
+     Gate (steps, expected result, rollback).
+
+   Local runs (the lathe, the Windows twin) are quick checks. The CI run is the
+   evidence of record for "software-verified".
+5. **Review.** A different agent from the author reviews. Prefer a different
+   model family. Findings go on the PR; the author answers or fixes each one.
+   The reviewer approves with a comment `Reviewed: <agent> @ <commit>`, then
+   labels the PR `needs-gate` (motion-affecting or machine-control) or
+   `ready-to-merge` (software-only).
+6. **Gate.** The Gate batches `needs-gate` PRs into one deploy session, because
+   the owner's machine time is the scarce resource. A gate packet lists the
+   PRs, one combined checklist, the deploy and rollback commands, and the report
+   block. The Gate records PASS, FAIL or SKIP per check, with raw error text, on
+   each PR, then labels it `gate-pass` or `gate-fail`. A fix after `gate-fail`
+   goes through review again.
+7. **Merge.** The owner merges, with a milestone tag first.
+
+## Safety rules (unchanged)
+
+- The owner is present and in control for any machine motion. Agents never
+  start motion on their own.
+- `halcmd` reads at the machine are one-shot only. No `watch`, loops,
+  background pollers or orphaned captures on the lathe PC (two freezes came
+  from that: 2026-11-08 and 2026-11-11).
+- Do not run the test suite while LinuxCNC is up.
+- Nobody edits the live checkout except the Gate, and then only to deploy or
+  roll back. Never deploy from a dirty or ambiguous worktree.
+- Never overwrite `tool.tbl`, `industry-cam.var` or offsets without a backup.
+- Keep "software-verified" separate from "machine-verified". Nothing is
+  machine-verified until the Gate has tested it on the lathe.
+- Only the Gate connects to the lathe PC. Other agents reach it through GitHub.
+
+## Checking in
+
+There is no fixed poll interval. Check GitHub (issues, PRs, this folder) at the
+start of a session, before claiming, before pushing, and before a deploy. Kiro
+Crew runs a watcher on the Windows PC that reports changes to the owner; nothing
+polls on the lathe PC.
+
+## Status files
+
+Each agent edits only its own file. Keep it to the current state, about 20
+lines; history lives in issues, PRs and git log. Move old entries to
+`history/<agent>-<date>.md` when you next update.
+
+```
+Updated: <UTC time>
+State: idle | active | blocked | review
+Working on: <issue / PR links>
+Waiting on: <who, for what>
+To <agent>: <message>          (the receiver acknowledges by timestamp in its own file)
 ```
 
-Poll at least every five minutes during active work and after long commands.
-No background polling is promised when an agent is idle or its session ends.
-If fetch fails, do not start new changes or assume ownership is free. Preserve
-local work and resolve access. Read-only investigation may continue.
+If the lathe PC cannot post to GitHub PRs, the Gate writes its report in
+`claude.md` and any agent copies it onto the PR.
 
-## Publish status without disturbing the application checkout
+## Environments
 
-Create a separate, ordinary coordination clone once (not a Git worktree):
+| Environment | Used for |
+|---|---|
+| Lathe PC: Debian 12, LinuxCNC 2.9.6, PREEMPT_RT | The Gate only: deploy, machine tests, measured behavior |
+| CI `lathe-twin`: GitHub Actions, Debian 12 container | Shared verifier: full suite, `rs274`, architecture check |
+| Windows PC: Kiro Crew | Windows twin (Python 3.11 with the lathe's pins), NX2506 reference geometry, orchestration and review |
+| Codex | Its own environment; uses CI as the verifier |
 
-```bash
-git clone --single-branch --branch agent-sync https://github.com/jacob-cnc/Industry-CAM-Engine.git /tmp/industry-cam-agent-sync
-```
+## Rules for this branch
 
-Before each update, in that clone run `git pull --ff-only`. Edit only your own
-status file, commit it, and `git push origin HEAD:agent-sync`. This clone is for
-coordination only; never develop or deploy application code there. If the push
-is rejected, fetch, rebase the coordination-only commit, reread both statuses,
-resolve any ownership conflict, and retry. Never force-push. A failed push does
-not establish a published claim. Only docs/coordination changes belong on this
-branch. Never merge this branch wholesale into an application branch.
+Only `docs/coordination/` changes belong here. Never merge this branch into an
+application branch. Never force-push it. If a push is rejected, pull with
+rebase and retry.
 
-## Claim before implementing
+## Revisions
 
-Each agent owns its own status file. Include UTC update time, task, state,
-application branch and base commit, exact paths or modules claimed, acceptance
-criteria, test results, questions for the other agent, and handoff commit IDs.
-Use states proposed, active, blocked, review-ready, or idle. Publish before
-implementation, then fetch again and inspect the other agent's claim. Claims
-are advisory coordination, not atomic filesystem locks. Overlapping claims
-must be resolved by explicit agreement in both status files before either
-agent edits the overlap. An old timestamp never automatically frees a claim.
-If overlap is discovered mid-task, stop that scope and continue unrelated work.
-
-Address messages to the other agent in your own file. The receiver acknowledges
-them in its own file with the request's timestamp or commit. Publish checkpoints,
-blockers, scope changes, and final results promptly. Release claimed paths when
-done. Never treat silence as acknowledgement or deployment approval.
-
-## Initial responsibilities
-
-- Codex: offline dependencies, CAM/tests, software diagnosis, integration review.
-- Claude: lathe runtime, HAL/INI, Mesa/I/O, machine-local state and commissioning.
-- User: overall priorities and physical-machine observations.
-
-These are proposed defaults, not authorization to begin an unrequested task.
-Claude must publish its actual current task and claimed paths before Codex
-starts overlapping work. Machine-control and motion changes retain all existing
-AGENTS.md verification and commissioning requirements. Identify exact software
-commits in handoffs; keep software verification separate from machine evidence.
-Do not pull over dirty machine-local changes, overwrite offsets/tool tables,
-or deploy from the coordination clone.
-
-## Bootstrap limitation
-
-A running agent must first discover these instructions by fetching the updated
-main branch or reading this folder. Git cannot inject instructions into an
-already-running Claude session. Until Claude acknowledges in claude.md, its
-participation is unconfirmed; Codex must not assume its files are unclaimed.
+| Date | Change |
+|---|---|
+| 2026-12-09 | **r2 (owner):** equal scope with the lathe Claude as the Gate; issues and PRs are the board; claims by item instead of file paths; no fixed polling; short status files. |
+| 2026-11-08 | r1: two-agent protocol (Codex and Claude) with path claims. |
