@@ -1319,7 +1319,7 @@ class ProgramTab(QWidget):
             self._section_inputs = []          # (standalone gcode, plan_result, uncut outlines) per profile block
             self._arc_split_notes = []
             self._program_tools = {}           # every tool the program loads (whole-program check)
-            self._program_ops = []             # (internal, dia, lowest Z[, face Z]) of thread/groove/drill blocks
+            self._program_ops = []             # (internal, dia, lowest Z) of thread/groove blocks
             first_plan_result = None
             writer = GCodeWriter()
             env = self._program_envelope(active_blocks)
@@ -1691,9 +1691,6 @@ class ProgramTab(QWidget):
                 sd = d.get("start_diameter")
                 if sd:
                     (ids if self._block_is_internal(b) else ods).append(float(sd))
-            elif b.is_drilling:
-                if d.get("stock_dia"):
-                    ods.append(float(d["stock_dia"]))
             elif b.is_threading:
                 for key in ("major_diameter", "pilot_dia", "minor_diameter"):
                     v = d.get(key)
@@ -1760,14 +1757,14 @@ class ProgramTab(QWidget):
     def _generate_drilling_block(self, block, writer, first=False, marker="", env=None):
         """G-code lines for an on-center axial drilling block, written into the
         program's one writer (campaign Phase 1): program start or a tool change
-        only when the loaded tool differs, approach from park along the
-        centreline, the planned pecks; the caller departs along the centreline.
+        only when the loaded tool differs, then the canned-cycle motion (rapid
+        to X0 at park Z, along the centreline to Z start, the pecks, back to
+        Z start); the caller departs along the centreline to park.
 
-        Fails closed: no parameters, a tool that is not a drill, or a plan error
-        stops Generate with the cause (ValueError, raw error chained)."""
+        No stock: the path needs none. Fails closed on a missing tool, a tool
+        that can't drill on center, or nonsense input (planners/drilling_planner),
+        with the raw error chained."""
         from models.program import DrillingParams
-        from models.stock import StockDef
-        from models.tool import ToolType
         from planners.drilling_planner import DrillingPlanner
 
         data = block.params_data
@@ -1775,56 +1772,19 @@ class ProgramTab(QWidget):
             raise ValueError(
                 f"Drilling block '{block.display_label}' has no parameters. Select the "
                 f"block, check its Drilling Parameters, then generate again.")
-
         # the panel's Tool field is the block's tool (campaign A2b)
         if data.get("tool_number"):
             block.tool_number = int(data["tool_number"])
-        tool_def = self._resolve_tool_for_block(block)
-        # The planner reads the drill diameter from nose_radius (D/2) and the
-        # point from tip_angle; only a drill-type tool card means that.
-        if tool_def.tool_type != ToolType.DRILLING:
-            raise ValueError(
-                f"T{tool_def.tool_number} for drilling block '{block.display_label}' is not "
-                f"a drill (its Tools-tab type is {tool_def.tool_type.value}), so the engine "
-                f"doesn't know its drill diameter and point. Choose a drill, or set "
-                f"T{tool_def.tool_number}'s type to a drill type in the Tools tab.")
-
-        z_start = data.get("z_start", 0.0)
-        params = DrillingParams(
-            operation=data.get("operation", "drill"),
-            z_start=z_start,
-            depth=data.get("depth", 0.5),
-            depth_to_tip=data.get("depth_to_tip", True),
-            through_hole=data.get("through_hole", False),
-            r_plane=data.get("r_plane", z_start + data.get("clearance", 0.1)),
-            peck_enabled=data.get("peck_enabled", True),
-            peck_increment=data.get("peck_increment", 0.1),
-            full_retract=data.get("full_retract", True),
-            dwell=data.get("dwell", 0.0),
-            feed=data.get("feed", 0.004),
-            spindle_rpm=data.get("spindle_rpm", 1200),
-            tool_number=block.tool_number,
-        )
-
-        stock_dia = float(data.get("stock_dia", 1.0))
-        stock = StockDef(
-            diameter=stock_dia, x_start=0.0, z_start=z_start,
-            z_end=z_start - data.get("stock_length", 2.0),
-        )
+        tool_def = self._resolve_tool_for_block(block)        # refuses a missing tool
+        params = DrillingParams.from_saved(data, block.tool_number)
         try:
-            moves = DrillingPlanner().plan(params, tool_def, stock)
+            moves = DrillingPlanner().plan(params, tool_def)
         except ValueError as exc:
             raise ValueError(f"Drilling block '{block.display_label}': {exc}") from exc
-
         self._program_tools[tool_def.tool_number] = tool_def
-        # material for a program with no profile block (rapid_collision.program_material)
-        self._program_ops.append((False, stock_dia, min(m.z for m in moves), z_start))
         lines = self._block_entry(writer, tool_def, params.spindle_rpm, first, marker, env)
-        try:
-            lines.extend(writer.write_drilling_block(
-                params, moves, tool_def, unit_mode=unit_state.mode.value, from_park=True))
-        except ValueError as exc:
-            raise ValueError(f"Drilling block '{block.display_label}': {exc}") from exc
+        lines.extend(writer.write_drilling_block(
+            params, moves, tool_def, unit_mode=unit_state.mode.value))
         return lines
 
     # LinuxCNC Fig 2.16 (front-tool lathe): cutting corner toward -X (OD) or +X (ID)

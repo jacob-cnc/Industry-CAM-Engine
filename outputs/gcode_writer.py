@@ -978,97 +978,75 @@ class GCodeWriter:
 
     def write_drilling_block(
         self, params: DrillingParams, moves: List[ToolMove], tool: ToolDef,
-        unit_mode: str = "inch", *, from_park: bool = False,
+        unit_mode: str = "inch",
     ) -> List[str]:
-        """Generate G-code lines for an on-center axial drilling operation.
+        """G-code for an on-center axial drilling operation (canned-cycle motion).
 
-        ``moves`` is the peck schedule from DrillingPlanner.plan(...) (the writer
-        only emits). Drilling is a hole on the spindle centreline (X0) fed along Z,
-        emitted as explicit G0 / G1 / G4 — never a G8x canned cycle, which in the
-        G18 (XZ) plane would drill along Y. Feed is per-rev under the inherited G95.
+        ``moves`` is the cycle from DrillingPlanner.plan(...) (the writer only
+        emits): the rapid along the centreline to Z start, the pecks, the
+        return to Z start. Before it, from wherever the tool is (park in a
+        program), one rapid to X0 at the current Z. Explicit G0 / G1 / G4 -
+        never a G8x canned cycle, which in G18 would drill along Y.
 
-        Args:
-            params: Drilling parameters.
-            moves: Ordered ToolMove list (RAPID / FEED / DWELL) at X0.
-            tool: Drilling tool (drill_diameter = 2*nose_radius, point = tip_angle).
-            unit_mode: "inch" or "metric".
-            from_park: the tool is at park (multi-block program, campaign A1c):
-                approach along a clear line - X to the centreline at park Z,
-                then along the centreline to the clearance plane. The block
-                ends at the clearance plane on center; the caller departs to
-                park along the centreline (depart_via_clear_line(0.0, ...)).
-
-        Returns:
-            List of G-code lines (strings).
-
-        Raises:
-            ValueError: from_park and park Z is not above the clearance plane
-                (the move to the centreline would be at or behind the face).
+        Feed is per revolution (G95): the live HAL wires the spindle encoder to
+        LinuxCNC (industry-cam.hal: encoder.04.velocity => spindle.0.speed-in).
+        S is the drill RPM: the spindle is manual, S only sets the at-speed
+        window (near-spindle) that holds the first feed move.
         """
         if unit_mode not in ("inch", "metric"):
             raise ValueError(
                 f"Invalid unit_mode '{unit_mode}'. Must be 'inch' or 'metric'."
             )
-        if from_park and self._z < params.r_plane - 1e-9:
-            raise ValueError(
-                f"Park Z{self._z:.4f} is below the drilling clearance plane "
-                f"Z{params.r_plane:.4f}, so the drill can't reach the centreline in "
-                f"front of the part. Set Z Park in front of the face (above "
-                f"Z{params.r_plane:.4f}).")
         # Match write(): the move helpers below format with self._conv / self._fmt.
         self._metric = unit_mode == "metric"
         self._conv = 25.4 if self._metric else 1.0
         self._fmt = "z.3f" if self._metric else "z.4f"
         conv, fmt = self._conv, self._fmt
+        unit = "mm" if self._metric else "in"
 
-        drill_dia = 2.0 * tool.nose_radius
-        z_final = min((m.z for m in moves), default=params.r_plane)
-        op_label = {
-            "center": "Center drill", "spot": "Spot drill",
-            "drill": "Drill", "ream": "Ream",
-        }.get(params.operation, params.operation)
-
+        style = {"none": "no peck (G81)", "full_retract": "full retract (G83)",
+                 "chip_break": "chip break (G73)"}[params.peck_style]
         lines: List[str] = []
-        lines.append(f"; === DRILLING ({op_label}, on center X0) ===")
-        lines.append(f"; Drill dia {drill_dia * conv:{fmt}}, point {tool.tip_angle:g} deg")
-        ref = "to tip" if (params.depth_to_tip and not params.through_hole) else "to full dia"
-        thru = " (through)" if params.through_hole else ""
-        lines.append(f"; Depth {params.depth * conv:{fmt}} {ref}{thru}, "
-                     f"bottom Z {z_final * conv:{fmt}}")
-        if params.peck_enabled:
-            style = "full retract" if params.full_retract else "chip break"
-            lines.append(f"; Peck {params.peck_increment * conv:{fmt}}, {style}")
+        lines.append(f"; === DRILLING (T{tool.tool_number}, on center X0) ===")
+        lines.append(f"; Z start (R plane) {params.z_start * conv:{fmt}}, "
+                     f"Z end (tip) {params.z_end * conv:{fmt}}")
+        peck = f"; Peck: {style}"
+        if params.peck_style != "none":
+            peck += f", peck {params.peck_amount * conv:{fmt}}"
+        if params.peck_style == "chip_break":
+            peck += f", retract {params.retract_amount * conv:{fmt}}"
+        lines.append(peck + (f", dwell {params.dwell:g} s" if params.dwell > 0 else ""))
+        lines.append(f"; Feed {params.feed * conv:{fmt}} {unit}/rev (G95: the spindle encoder "
+                     f"feeds spindle.0.speed-in); S{params.spindle_rpm:.0f} sets the at-speed "
+                     f"window only (manual spindle)")
         lines.append(self._optional_stop("before drilling"))
         lines.append("")
 
-        lines.append(self._line("G7", "Diameter mode"))
+        lines.append(self._line("G7 G95", "Diameter mode, feed per revolution"))
         lines.append(self._line(f"S{params.spindle_rpm:.0f} M3",
-                                f"Drill speed {params.spindle_rpm:.0f} RPM (advisory)"))
+                                f"Drill speed {params.spindle_rpm:.0f} RPM"))
+        if abs(self._x) > 1e-9:
+            lines.append(self._rapid(0.0, self._z, "Rapid X to the centreline"))
 
-        if from_park and abs(self._x) > 1e-9:
-            lines.append(self._rapid(0.0, self._z,
-                                     "Drill approach (1/2): X to the centreline at park Z"))
-        first_rapid_seen = False
-        peck = 0
-        for m in moves:
+        n_feed = 0
+        for i, m in enumerate(moves):
+            at_start = abs(m.z - params.z_start) < 1e-9
             if m.move_type == MoveType.DWELL:
-                comment = f"Dwell {m.feed:.2f}s at bottom"
+                comment = f"Dwell {m.feed:g} s at the bottom"
             elif m.move_type == MoveType.FEED:
-                peck += 1
-                comment = (f"Peck {peck}: feed to Z{m.z * conv:{fmt}}"
-                           if params.peck_enabled
-                           else f"Drill feed to depth Z{m.z * conv:{fmt}}")
-            else:  # RAPID
-                at_plane = abs(m.z - params.r_plane) < 1e-9
-                if at_plane and not first_rapid_seen:
-                    comment = ("Drill approach (2/2): along the centreline to the "
-                               "clearance plane" if from_park
-                               else "Rapid to centreline at clearance plane")
-                    first_rapid_seen = True
-                elif at_plane:
-                    comment = "Retract to clearance plane"
-                else:
-                    comment = "Rapid back into hole above last depth"
+                n_feed += 1
+                comment = ("Feed to Z end" if params.peck_style == "none"
+                           else f"Peck {n_feed}: feed to Z{m.z * conv:{fmt}}")
+            elif i == 0:
+                comment = "Rapid along the centreline to Z start (R plane)"
+            elif i == len(moves) - 1:
+                comment = "Return to Z start"
+            elif at_start:
+                comment = "Retract to Z start"
+            elif params.peck_style == "full_retract":
+                comment = "Rapid back to just above the last depth"
+            else:
+                comment = "Chip break: back off"
             line = self._emit_move(m, comment)
             if line:
                 lines.append(line)
@@ -1197,9 +1175,11 @@ class GCodeWriter:
     def depart_via_clear_line(self, clear_x: float, park_x: float, park_z: float,
                               comment: str = "Return to park") -> List[str]:
         """Mirror of approach_via_clear_line: X to the clear line at the
-        current Z, along it to park Z, then X to park."""
-        return [
-            self._rapid(clear_x, self._z, f"{comment} (1/3): X to the clear line"),
-            self._rapid(clear_x, park_z, f"{comment} (2/3): along the clear line to park Z"),
-            self._rapid(park_x, park_z, f"{comment} (3/3): X to park"),
-        ]
+        current Z (skipped when already on it - no zero-length G0), along it
+        to park Z, then X to park."""
+        lines = []
+        if abs(self._x - clear_x) > 1e-9:
+            lines.append(self._rapid(clear_x, self._z, f"{comment} (1/3): X to the clear line"))
+        lines.append(self._rapid(clear_x, park_z, f"{comment} (2/3): along the clear line to park Z"))
+        lines.append(self._rapid(park_x, park_z, f"{comment} (3/3): X to park"))
+        return lines

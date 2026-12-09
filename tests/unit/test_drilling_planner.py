@@ -1,229 +1,127 @@
-"""Unit tests for DrillingPlanner (spec: drilling-cycles, phase 1).
+"""Unit tests for DrillingPlanner and DrillingParams (owner rulings 2026-12-09).
 
-On-center axial drilling: a hole at X0 fed along Z, emitted as explicit peck
-moves. Z is negative toward the tailstock.
+The cycle's motion is covered for any input by
+tests/properties/test_drilling_properties.py; these pin one worked cycle per
+style, the refusals that remain, and loading a block saved before the rework.
 """
-
-import math
 
 import pytest
 
+from models.moves import MoveType
 from models.program import DrillingParams
-from models.stock import StockDef
-from models.tool import ToolDef, ToolOrientation, ToolDirection, ToolType
-from models.moves import MoveType, PassType
-from planners.drilling_planner import DrillingPlanner, tip_length, RAPID_CLEARANCE
+from models.tool import ToolDef, ToolDirection, ToolOrientation, ToolType
+from planners.drilling_planner import G83_RAPID_DELTA, DrillingPlanner
 
 
-def make_tool(dia=0.25, point=118.0):
-    return ToolDef(
-        tool_number=6, nose_radius=dia / 2.0, tip_angle=point, edge_length=0.0,
-        orientation=ToolOrientation.CENTER, direction=ToolDirection.NEUTRAL,
-        tool_type=ToolType.DRILLING, description="drill",
-    )
-
-
-def make_stock(diameter=1.0, z_start=0.0, z_end=-5.0):
-    return StockDef(diameter=diameter, x_start=0.0, z_start=z_start, z_end=z_end)
+def make_tool(tool_type=ToolType.DRILLING, direction=ToolDirection.NEUTRAL, dia=0.25):
+    return ToolDef(tool_number=6, nose_radius=dia / 2.0, tip_angle=118.0, edge_length=0.0,
+                   orientation=ToolOrientation.CENTER, direction=direction,
+                   tool_type=tool_type, description="drill")
 
 
 def make_params(**kw):
-    base = dict(
-        operation="drill", z_start=0.0, depth=0.5, depth_to_tip=True,
-        through_hole=False, r_plane=0.1, peck_enabled=False, peck_increment=0.1,
-        full_retract=True, dwell=0.0, feed=0.004, spindle_rpm=1200, tool_number=6,
-    )
+    base = dict(tool_number=6, spindle_rpm=1200, feed=0.004, z_start=0.1, z_end=-0.5,
+                peck_style="none", peck_amount=0.25, retract_amount=0.01, dwell=0.0)
     base.update(kw)
     return DrillingParams(**base)
 
 
-# --- tip_length -------------------------------------------------------------
-
-def test_tip_length_118_quarter_inch():
-    # 118 deg, 0.25 dia -> (0.125)/tan(59 deg) ~= 0.0751"
-    assert tip_length(0.25, 118.0) == pytest.approx(0.125 / math.tan(math.radians(59.0)))
-    assert tip_length(0.25, 118.0) == pytest.approx(0.07506, abs=1e-4)
+def path(p, tool=None):
+    return [(m.move_type.name, round(m.z, 6))
+            for m in DrillingPlanner().plan(p, tool or make_tool())]
 
 
-def test_tip_length_flat_and_unknown_are_zero():
-    assert tip_length(0.25, 180.0) == 0.0
-    assert tip_length(0.25, 0.0) == 0.0
-    assert tip_length(0.0, 118.0) == 0.0
+def test_no_peck_g81():
+    assert path(make_params()) == [("RAPID", 0.1), ("FEED", -0.5), ("RAPID", 0.1)]
 
 
-# --- single feed (no peck) --------------------------------------------------
-
-def test_single_feed_sequence():
-    p = make_params(peck_enabled=False, depth=0.5, r_plane=0.1)
-    moves = DrillingPlanner().plan(p, make_tool(), make_stock())
-    assert [m.move_type for m in moves] == [MoveType.RAPID, MoveType.FEED, MoveType.RAPID]
-    assert all(m.x == 0.0 for m in moves)             # on center
-    assert all(m.pass_type == PassType.DRILLING for m in moves)
-    assert moves[0].z == pytest.approx(0.1)           # to clearance plane
-    assert moves[1].z == pytest.approx(-0.5)          # tip depth (depth_to_tip)
-    assert moves[1].feed == pytest.approx(0.004)
-    assert moves[2].z == pytest.approx(0.1)           # retract
+def test_dwell_g82():
+    assert path(make_params(dwell=0.5)) == [
+        ("RAPID", 0.1), ("FEED", -0.5), ("DWELL", -0.5), ("RAPID", 0.1)]
 
 
-# --- peck: full retract -----------------------------------------------------
-
-def test_peck_full_retract_structure():
-    # depth 0.30 from r_plane 0.10 -> descent 0.40, peck 0.10 -> 4 feeds
-    p = make_params(peck_enabled=True, full_retract=True, depth=0.30,
-                    depth_to_tip=True, r_plane=0.10, peck_increment=0.10)
-    moves = DrillingPlanner().plan(p, make_tool(), make_stock())
-    feeds = [m for m in moves if m.move_type == MoveType.FEED]
-    # pecks count from the clearance plane (G83 semantics): 0.0, -0.10, -0.20, -0.30
-    assert len(feeds) == 4
-    assert feeds[-1].z == pytest.approx(-0.30)
-    # between pecks: a rapid to the clearance plane then a rapid back into the hole
-    plane_rapids = [m for m in moves
-                    if m.move_type == MoveType.RAPID and abs(m.z - 0.10) < 1e-9]
-    # first approach + 3 between-peck retracts + final retract = 5 rapids to plane
-    assert len(plane_rapids) == 5
-    back_rapids = [m for m in moves
-                   if m.move_type == MoveType.RAPID and m.z < 0.10 - 1e-9]
-    assert len(back_rapids) == 3
-    # each rapid back re-enters just above the matching peck depth
-    assert back_rapids[0].z == pytest.approx(feeds[0].z + RAPID_CLEARANCE)
-    assert back_rapids[1].z == pytest.approx(feeds[1].z + RAPID_CLEARANCE)
+def test_full_retract_g83():
+    d = G83_RAPID_DELTA
+    assert path(make_params(peck_style="full_retract")) == [
+        ("RAPID", 0.1), ("FEED", -0.15), ("RAPID", 0.1), ("RAPID", round(-0.15 + d, 6)),
+        ("FEED", -0.4), ("RAPID", 0.1), ("RAPID", round(-0.4 + d, 6)),
+        ("FEED", -0.5), ("RAPID", 0.1)]
 
 
-def test_peck_feeds_never_exceed_increment_and_reach_bottom():
-    p = make_params(peck_enabled=True, full_retract=True, depth=0.55,
-                    depth_to_tip=True, r_plane=0.10, peck_increment=0.125)
-    moves = DrillingPlanner().plan(p, make_tool(), make_stock())
-    feed_z = [m.z for m in moves if m.move_type == MoveType.FEED]
-    prev = p.r_plane
-    for z in feed_z:
-        assert prev - z <= p.peck_increment + 1e-9      # no peck deeper than increment
-        prev = z
-    assert feed_z[-1] == pytest.approx(-0.55)
+def test_chip_break_g73():
+    assert path(make_params(peck_style="chip_break", retract_amount=0.02)) == [
+        ("RAPID", 0.1), ("FEED", -0.15), ("RAPID", -0.13), ("FEED", -0.4),
+        ("RAPID", -0.38), ("FEED", -0.5), ("RAPID", 0.1)]
 
 
-# --- peck: chip break -------------------------------------------------------
-
-def test_peck_chip_break_stays_in_hole():
-    p = make_params(peck_enabled=True, full_retract=False, depth=0.30,
-                    depth_to_tip=True, r_plane=0.10, peck_increment=0.10)
-    moves = DrillingPlanner().plan(p, make_tool(), make_stock())
-    feeds = [m for m in moves if m.move_type == MoveType.FEED]
-    assert len(feeds) == 4                                # 0.0, -0.10, -0.20, -0.30
-    # No intermediate rapid returns to the clearance plane except the final retract
-    plane_rapids = [m for m in moves
-                    if m.move_type == MoveType.RAPID and abs(m.z - 0.10) < 1e-9]
-    assert len(plane_rapids) == 2                        # initial approach + final retract
-    chip_retracts = [m for m in moves
-                     if m.move_type == MoveType.RAPID and m.z < 0.10 - 1e-9]
-    assert len(chip_retracts) == 3                        # between 4 feeds
-    assert chip_retracts[0].z == pytest.approx(feeds[0].z + RAPID_CLEARANCE)
+def test_every_move_is_on_center():
+    moves = DrillingPlanner().plan(make_params(peck_style="full_retract"), make_tool())
+    assert {m.x for m in moves} == {0.0}
 
 
-# --- dwell ------------------------------------------------------------------
-
-def test_bottom_dwell_emitted():
-    p = make_params(peck_enabled=False, dwell=0.75, depth=0.4)
-    moves = DrillingPlanner().plan(p, make_tool(), make_stock())
-    dwells = [m for m in moves if m.move_type == MoveType.DWELL]
-    assert len(dwells) == 1
-    assert dwells[0].feed == pytest.approx(0.75)         # seconds carried in feed
-    assert dwells[0].z == pytest.approx(-0.4)
-
-
-def test_no_dwell_when_zero():
-    p = make_params(dwell=0.0)
-    moves = DrillingPlanner().plan(p, make_tool(), make_stock())
-    assert not any(m.move_type == MoveType.DWELL for m in moves)
-
-
-# --- depth reference and through-hole --------------------------------------
-
-def test_through_hole_extends_by_tip_length():
-    tl = tip_length(0.25, 118.0)
-    p = make_params(through_hole=True, depth=1.0, depth_to_tip=True)
-    moves = DrillingPlanner().plan(p, make_tool(0.25, 118.0), make_stock(z_end=-2.0))
-    z_final = min(m.z for m in moves)
-    assert z_final == pytest.approx(0.0 - 1.0 - tl)
-
-
-def test_shoulder_reference_is_tip_length_deeper_than_tip():
-    tool = make_tool(0.25, 118.0)
-    stock = make_stock()
-    tip = DrillingPlanner().plan(make_params(depth_to_tip=True, depth=0.5), tool, stock)
-    shoulder = DrillingPlanner().plan(make_params(depth_to_tip=False, depth=0.5), tool, stock)
-    z_tip = min(m.z for m in tip)
-    z_shoulder = min(m.z for m in shoulder)
-    assert (z_tip - z_shoulder) == pytest.approx(tip_length(0.25, 118.0))
-
-
-# --- validation -------------------------------------------------------------
-
-@pytest.mark.parametrize("kw", [
-    dict(feed=0.0),
-    dict(feed=-0.004),
-    dict(depth=0.0),
-    dict(depth=-0.5),
-    dict(peck_enabled=True, peck_increment=0.0),
-    dict(r_plane=-1.0, depth=0.5),              # clearance below the hole bottom
+@pytest.mark.parametrize("tool_type,direction", [
+    (ToolType.DRILLING, ToolDirection.NEUTRAL),
+    (ToolType.TURNING, ToolDirection.NEUTRAL),          # Tools-tab Custom / Knurling
 ])
-def test_validation_rejects_bad_params(kw):
-    with pytest.raises(ValueError):
-        DrillingPlanner().plan(make_params(**kw), make_tool(), make_stock())
+def test_drill_and_custom_tools_are_accepted(tool_type, direction):
+    DrillingPlanner().plan(make_params(), make_tool(tool_type, direction))
 
 
-def test_validation_zero_diameter_tool():
-    with pytest.raises(ValueError):
-        DrillingPlanner().plan(make_params(), make_tool(dia=0.0), make_stock())
+@pytest.mark.parametrize("tool_type,direction", [
+    (ToolType.THREADING, ToolDirection.NEUTRAL),
+    (ToolType.GROOVING, ToolDirection.NEUTRAL),
+    (ToolType.BORING, ToolDirection.RIGHT),
+    (ToolType.TURNING, ToolDirection.RIGHT),
+    (ToolType.TURNING, ToolDirection.LEFT),
+])
+def test_tools_that_cannot_drill_on_center_are_refused(tool_type, direction):
+    with pytest.raises(ValueError, match="can't drill on center"):
+        DrillingPlanner().plan(make_params(), make_tool(tool_type, direction))
 
 
-def test_validation_drill_bigger_than_stock():
-    with pytest.raises(ValueError):
-        DrillingPlanner().plan(make_params(), make_tool(dia=1.5), make_stock(diameter=1.0))
+@pytest.mark.parametrize("kw,match", [
+    (dict(z_end=0.1), "must be below"),
+    (dict(z_end=0.2), "must be below"),
+    (dict(feed=0.0), "Feed"),
+    (dict(spindle_rpm=0.0), "RPM"),
+    (dict(peck_style="full_retract", peck_amount=0.0), "Peck amount"),
+    (dict(peck_style="chip_break", peck_amount=-0.1), "Peck amount"),
+    (dict(peck_style="chip_break", retract_amount=0.0), "retract amount"),
+    (dict(peck_style="sideways"), "peck style"),
+])
+def test_nonsense_input_is_refused(kw, match):
+    with pytest.raises(ValueError, match=match):
+        DrillingPlanner().plan(make_params(**kw), make_tool())
 
 
-def test_validation_blind_hole_past_back_face():
-    # depth 3.0 from face 0.0 -> bottom -3.0, stock back face -2.0, not through
-    with pytest.raises(ValueError):
-        DrillingPlanner().plan(
-            make_params(depth=3.0, through_hole=False),
-            make_tool(), make_stock(z_end=-2.0),
-        )
+def test_unused_amounts_are_not_checked():
+    # no peck: peck / retract amounts don't matter; full retract: retract doesn't
+    DrillingPlanner().plan(make_params(peck_amount=0.0, retract_amount=0.0), make_tool())
+    DrillingPlanner().plan(make_params(peck_style="full_retract", retract_amount=0.0),
+                           make_tool())
 
 
-def test_through_hole_allows_depth_past_back_face():
-    # same depth, but through-hole is allowed to pass the back face
-    moves = DrillingPlanner().plan(
-        make_params(depth=3.0, through_hole=True),
-        make_tool(), make_stock(z_end=-2.0),
-    )
-    assert any(m.move_type == MoveType.FEED for m in moves)
+def test_a_drill_with_no_diameter_and_no_stock_still_plans():
+    DrillingPlanner().plan(make_params(), make_tool(dia=0.0))
 
 
-# --- integration onto the debug-campaign base (F1) ---------------------------
-
-@pytest.mark.parametrize("full_retract", [True, False])
-def test_last_peck_reaches_the_bottom_exactly(full_retract):
-    # Found by the property test on the campaign base: stepping "until within
-    # TOLERANCE of the bottom" stopped .0003 short of z_final.
-    p = make_params(peck_enabled=True, depth=0.05, depth_to_tip=False,
-                    r_plane=0.232421875, peck_increment=0.056418801228226484,
-                    full_retract=full_retract)
-    tool = make_tool(dia=1.0, point=180.0)
-    moves = DrillingPlanner().plan(p, tool, make_stock(diameter=2.0))
-    feeds = [m.z for m in moves if m.move_type == MoveType.FEED]
-    assert feeds[-1] == -0.05
-    steps = [a - b for a, b in zip([p.r_plane] + feeds, feeds, strict=False)]
-    assert all(0.0 < s <= p.peck_increment + 1e-9 for s in steps)
+def test_a_block_saved_before_the_rework_loads():
+    # PR #3-#6 format: face Z, depth, clearance plane, peck flags, stock fields
+    old = {"operation": "spot", "z_start": 0.0, "depth": 0.5, "depth_to_tip": True,
+           "through_hole": False, "clearance": 0.1, "r_plane": 0.1, "peck_enabled": True,
+           "peck_increment": 0.15, "full_retract": False, "dwell": 0.25, "feed": 0.003,
+           "spindle_rpm": 800, "tool_number": 6, "stock_dia": 1.0, "stock_length": 2.0}
+    p = DrillingParams.from_saved(old, 6)
+    assert (p.z_start, p.z_end, p.peck_style, p.peck_amount, p.dwell, p.feed,
+            p.spindle_rpm) == (0.1, -0.5, "chip_break", 0.15, 0.25, 0.003, 800)
+    assert DrillingParams.from_saved(dict(old, peck_enabled=False), 6).peck_style == "none"
+    assert DrillingParams.from_saved(dict(old, full_retract=True), 6).peck_style == \
+        "full_retract"
 
 
-def test_reentry_rapids_never_rise_above_the_clearance_plane():
-    p = make_params(peck_enabled=True, depth=0.3, peck_increment=0.01, full_retract=True)
-    moves = DrillingPlanner().plan(p, make_tool(), make_stock())
-    assert max(m.z for m in moves) == pytest.approx(p.r_plane)
-
-
-@pytest.mark.parametrize("r_plane", [0.0, -0.05])
-def test_clearance_plane_at_or_below_the_face_is_refused(r_plane):
-    p = make_params(z_start=0.0, r_plane=r_plane)
-    with pytest.raises(ValueError, match="not above the face"):
-        DrillingPlanner().plan(p, make_tool(), make_stock())
+def test_new_format_round_trips():
+    p = make_params(peck_style="chip_break", dwell=0.3)
+    data = {k: getattr(p, k) for k in ("spindle_rpm", "feed", "z_start", "z_end",
+                                       "peck_style", "peck_amount", "retract_amount",
+                                       "dwell")}
+    assert DrillingParams.from_saved(data, 6) == p

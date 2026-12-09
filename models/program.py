@@ -119,48 +119,66 @@ class GroovingParams:
 
 @dataclass(frozen=True)
 class DrillingParams:
-    """A single on-center axial drilling operation (spec: drilling-cycles).
+    """A single on-center axial drilling operation (owner rulings 2026-12-09, PR #20).
 
-    This machine has a manual quick-change toolpost with no tailstock, no live
-    tooling, and no C-axis, so drilling is a hole on the spindle centreline (X0)
-    fed along Z — a drill/reamer held in a QCTP holder. G-code is emitted as
-    explicit peck moves (G0/G1/G4), NOT a G8x canned cycle, because a canned
-    cycle in the G18 (XZ) plane drills along Y, not Z.
+    A hole on the spindle centreline (X0) fed along Z by a drill held in the
+    QCTP. The motion is a canned cycle's (G81 / G82 / G83 / G73), emitted as
+    explicit G0 / G1 / G4 because LinuxCNC's canned cycles in G18 drill along Y.
 
-    The drill geometry (diameter, point angle) is read from the tool at plan
-    time: drill_diameter = 2 * tool.nose_radius and point_angle = tool.tip_angle,
-    matching the .tbl D-column convention (D = drill diameter, nose_radius = D/2).
-
-    Coordinates (inches, Z negative toward the tailstock):
-        z_start:        part face Z (feed begins above it, at r_plane)
-        depth:          commanded hole depth, positive (toward -Z from z_start)
-        depth_to_tip:   True = depth is measured to the drill tip;
-                        False = measured to the full-diameter shoulder
-        through_hole:   True = the full diameter must break through the far face
-                        (relaxes the blind-depth check; tip goes tip_length past)
-        r_plane:        Z clearance above the face where feed begins and pecks
-                        retract to (must be above the hole bottom)
-        peck_enabled:   True = peck; False = single feed to depth
-        peck_increment: per-peck axial feed, positive
-        full_retract:   True = retract to r_plane between pecks (deep-hole/G83
-                        style); False = small chip-break retract (G73 style)
-        dwell:          bottom dwell seconds (0 = none)
-        feed:           drill feed, inch/rev (emitted under the inherited G95)
-        spindle_rpm:    advisory only (manual spindle, no VFD)
+    Inches; Z positive away from the chuck (feeds go to more-negative Z):
+        z_start:        the R plane - where feed begins and where pecks and the
+                        end of the cycle return to
+        z_end:          depth of the drill TIP (canned-cycle Z), below z_start
+        peck_style:     "none" (G81: feed to z_end, rapid out), "full_retract"
+                        (G83: peck, rapid to z_start, rapid back to just above
+                        the last depth) or "chip_break" (G73: peck, back off
+                        retract_amount)
+        peck_amount:    Q, per-peck depth (peck styles)
+        retract_amount: chip-break back-off (chip_break)
+        dwell:          seconds at the bottom (G82); 0 = none
+        feed:           inch/rev
+        spindle_rpm:    S; the spindle is manual (no VFD) - S sets the at-speed
+                        window, it does not command the spindle
     """
-    operation: str              # "center", "spot", "drill", "ream"
-    z_start: float
-    depth: float
-    depth_to_tip: bool
-    through_hole: bool
-    r_plane: float
-    peck_enabled: bool
-    peck_increment: float
-    full_retract: bool
-    dwell: float
-    feed: float
-    spindle_rpm: float
     tool_number: int
+    spindle_rpm: float
+    feed: float
+    z_start: float
+    z_end: float
+    peck_style: str = "none"
+    peck_amount: float = 0.0
+    retract_amount: float = 0.0
+    dwell: float = 0.0
+
+    PECK_STYLES = ("none", "full_retract", "chip_break")
+
+    @classmethod
+    def from_saved(cls, data: dict, tool_number: int) -> "DrillingParams":
+        """From a drilling block's saved fields. Programs saved before the
+        2026-12-09 rework (they have ``r_plane``) are converted: their R plane
+        is the new Z start, the tip goes to (face Z - depth), and the peck
+        flags become a peck style. Fields the path doesn't use (operation,
+        stock, depth reference, through hole) are ignored."""
+        d = dict(data)
+        if "r_plane" in d:                         # pre-rework format
+            style = ("none" if not d.get("peck_enabled", True)
+                     else "full_retract" if d.get("full_retract", True) else "chip_break")
+            d = {"spindle_rpm": d.get("spindle_rpm", 1200), "feed": d.get("feed", 0.004),
+                 "z_start": d["r_plane"],
+                 "z_end": d.get("z_start", 0.0) - d.get("depth", 0.5),
+                 "peck_style": style, "peck_amount": d.get("peck_increment", 0.1),
+                 "retract_amount": 0.010, "dwell": d.get("dwell", 0.0)}
+        return cls(
+            tool_number=int(tool_number),
+            spindle_rpm=float(d.get("spindle_rpm", 1200)),
+            feed=float(d.get("feed", 0.004)),
+            z_start=float(d.get("z_start", 0.1)),
+            z_end=float(d.get("z_end", -0.5)),
+            peck_style=str(d.get("peck_style", "none")),
+            peck_amount=float(d.get("peck_amount", 0.1)),
+            retract_amount=float(d.get("retract_amount", 0.010)),
+            dwell=float(d.get("dwell", 0.0)),
+        )
 
 
 @dataclass

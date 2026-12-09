@@ -150,19 +150,18 @@ def program_material(plan_results, ops=()):
     Union of every profile block's bar (material_at_start), minus the largest
     pilot hole any of them records (an OD block on a drilled bar usually leaves
     its pilot at 0). With no profile block, an approximation from the thread /
-    groove / drilling blocks: ops = [(internal, diameter, lowest_z[, face_z])]
-    -> OD: solid to that diameter; ID: a 1" wall outside it; from the face
-    (Z0 unless given: a drilling block's Z Start) to .25 past the lowest Z."""
+    groove blocks: ops = [(internal, diameter, lowest_z)] -> OD: solid to that
+    diameter; ID: a 1" wall outside it; from Z0 to .25 past the lowest Z."""
     from models.profile import MachiningMode
     parts, r_pilot = [], 0.0
     for pr in plan_results:
         parts.append(material_at_start(pr, pr.profile.mode == MachiningMode.ID))
         r_pilot = max(r_pilot, pr.stock.pilot_hole_dia / 2.0)
     if not parts:
-        for internal, dia, z_low, *face in ops:
-            r, z_top = dia / 2.0, (face[0] if face else 0.0)
-            parts.append(box(r, z_low - 0.25, r + 1.0, z_top) if internal
-                         else box(0.0, z_low - 0.25, r, z_top))
+        for internal, dia, z_low in ops:
+            r = dia / 2.0
+            parts.append(box(r, z_low - 0.25, r + 1.0, 0.0) if internal
+                         else box(0.0, z_low - 0.25, r, 0.0))
     if not parts:
         return Polygon()
     mat = unary_union(parts)
