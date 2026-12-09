@@ -42,12 +42,12 @@ def test_generate_refuses_to_hand_on_a_program_with_a_deep_rapid_hit(monkeypatch
     spec.loader.exec_module(regen)
     regen._record_dialogs()
     import validation.rapid_collision as rc
-    real = rc.check_rapids
+    real = rc.check_program_rapids        # Generate checks the whole program (A4b/A4d)
 
-    def deep(gcode, plan):
-        out = real(gcode, plan)
+    def deep(gcode, tools, material):
+        out = real(gcode, tools, material)
         return out + [_r(0.010)]
-    monkeypatch.setattr(rc, "check_rapids", deep)
+    monkeypatch.setattr(rc, "check_program_rapids", deep)
     prog = os.path.join(os.path.dirname(__file__), "..", "..", "scripts", "regression", "corpus",
                         "Test Cut (T4 derived).json")      # T4: has the geometry the checks need
     if not os.path.exists(prog):

@@ -141,6 +141,9 @@ def tag_sections(gcode: str) -> str:
     out = []
     for line in gcode.splitlines():
         out.append(line)
+        b = re.match(r"\s*;\s*=== BLOCK \d+: .*\[(\w+)\] ===", line)
+        if b:                                   # multi-block marker (program_tab)
+            out.append(f"(ICAM_BLOCK {b.group(1)})")
         m = re.match(r"\s*;\s*===\s*(.+?)\s*===", line)
         if m:
             name = m.group(1).upper()
@@ -189,6 +192,7 @@ class CanonMove:
     tool: int
     rapid: bool
     pts: List[Tuple[float, float]]     # tip path, (r, z), densified, start included
+    block: str = ""                    # block type from the multi-block marker, if any
 
 
 def _canon_arc_points(start, end, centre, rot):
@@ -214,8 +218,12 @@ def parse_canon(canon: str) -> List[CanonMove]:
     """Moves from rs274 canonical output (X is a radius there)."""
     moves: List[CanonMove] = []
     pos: Optional[Tuple[float, float]] = None
-    section, tool = "other", 0
+    section, tool, block = "other", 0, ""
     for line in canon.splitlines():
+        m = re.search(r'COMMENT\("ICAM_BLOCK (\w+)"\)', line)
+        if m:
+            block = m.group(1)
+            continue
         m = re.search(r'COMMENT\("ICAM_SECTION (\w+)"\)', line)
         if m:
             section = m.group(1)
@@ -229,14 +237,14 @@ def parse_canon(canon: str) -> List[CanonMove]:
             v = [float(x) for x in m.group(2).split(",")]
             new = (v[0], v[2])
             if pos is not None and (abs(new[0] - pos[0]) > 1e-12 or abs(new[1] - pos[1]) > 1e-12):
-                moves.append(CanonMove(section, tool, m.group(1) == "STRAIGHT_TRAVERSE", [pos, new]))
+                moves.append(CanonMove(section, tool, m.group(1) == "STRAIGHT_TRAVERSE", [pos, new], block))
             pos = new
             continue
         m = re.search(r"ARC_FEED\(([^)]*)\)", line)
         if m and pos is not None:
             v = [float(x) for x in m.group(1).split(",")]
             ze, xe, zc, xc, rot = v[:5]                  # G18: first axis Z, second X
-            moves.append(CanonMove(section, tool, False, _canon_arc_points(pos, (xe, ze), (xc, zc), rot)))
+            moves.append(CanonMove(section, tool, False, _canon_arc_points(pos, (xe, ze), (xc, zc), rot), block))
             pos = (xe, ze)
     return moves
 

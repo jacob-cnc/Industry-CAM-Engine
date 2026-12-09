@@ -80,13 +80,13 @@ ID_SEGS = [{"type": "line", "x": 0.4, "z": 0.0, "radius": 0},
            {"type": "line", "x": 0.25, "z": -0.5, "radius": 0}]
 
 
-def _thread(block_id, tool=2, block_tool=None, major=0.9, end_z=-0.5):
+def _thread(block_id, tool=2, block_tool=None, major=0.9, end_z=-0.5, start_z=0.05):
     return {
         "block_id": block_id, "block_type": "threading_od",
         "tool_number": tool if block_tool is None else block_tool,
         "label": "Thread", "enabled": True, "visible": True,
         "params": {"thread_standard": "UN", "designation": "custom", "major_diameter": major,
-                   "pitch": 0.05, "thread_depth": 0.02706, "start_z": 0.05, "end_z": end_z,
+                   "pitch": 0.05, "thread_depth": 0.02706, "start_z": start_z, "end_z": end_z,
                    "infeed_method": "modified_flank", "num_passes": 6, "spring_passes": 1,
                    "chamfer_threads": 1.0, "num_starts": 1, "spindle_rpm": 400.0,
                    "tool_number": tool, "is_internal": False, "fit": "mid",
@@ -129,11 +129,14 @@ def generate(blocks):
         tab._on_generate_clicked()
         code = getattr(tab, "_last_gcode_text", None) or ""
         status = tab._status_label.text()
+        errors = list(getattr(tab, "_program_errors", []))
     finally:
+        from gui.components.sim_viewer import wait_for_material_workers
+        wait_for_material_workers()
         tab.close()
         tab.deleteLater()
         _app.processEvents()
-    assert code, f"Generate produced no program: {status}"
+    assert code, f"Generate produced no program: {status}\n" + "\n".join(errors)
     return code
 
 
@@ -259,11 +262,14 @@ def test_od_profile_then_bore_with_tool_change(tmp_path):
 
 def test_bore_then_id_groove_leaves_through_the_bore(tmp_path):
     """A1b/A1c: ID groove after a bore: approach and the program-end retract
-    stay inside the bore (old: diagonal rapid out through the bore wall)."""
+    stay inside the bore (old: diagonal rapid out through the bore wall).
+    The groove uses the ID tool (T1): the fixture has no ID grooving blade, and
+    an OD-oriented tool's insert reaches into the bore wall (the whole-program
+    rapid check refuses that, Phase 2b)."""
     code = generate([_profile(1, ID_SEGS, tool=1, stock=ID_STOCK, mode="id"),
-                     _groove(2, tool=3, internal=True, start_dia=0.4,
+                     _groove(2, tool=1, internal=True, start_dia=0.4,
                              z_start=-0.3, z_end=-0.35, depth=0.04)])
-    _check_all(code, tmp_path, expect_tools=[1, 3], pilot_dia=0.25)
+    _check_all(code, tmp_path, expect_tools=[1], pilot_dia=0.25)
 
 
 def test_od_groove_and_thread_after_profile(tmp_path):
@@ -275,8 +281,10 @@ def test_od_groove_and_thread_after_profile(tmp_path):
 
 
 def test_thread_block_first(tmp_path):
-    """A1e: a program that starts with a thread gets the preamble and its tool."""
-    code = generate([_thread(1, tool=2), _profile(2, OD_SEGS)])
+    """A1e: a program that starts with a thread gets the preamble and its tool.
+    Threaded at the bar's own diameter, starting clear of the unfaced bar end
+    (threading .9 into unturned 1.0 stock is refused by the rapid check)."""
+    code = generate([_thread(1, tool=2, major=1.0, start_z=0.15), _profile(2, OD_SEGS)])
     _check_all(code, tmp_path, expect_tools=[2, 4])
 
 

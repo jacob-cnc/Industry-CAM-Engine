@@ -47,6 +47,7 @@ class RapidReport:
     clearance: float                     # in, insert sweep to remaining material (0 if hit)
     hit_bounds: Optional[Tuple[float, float, float, float]] = None   # X dia min/max, Z min/max
     hit_geom: object = None              # the material hit, (r, z) (for drawing)
+    block: str = ""                      # block type (multi-block program check)
 
     @property
     def collides(self) -> bool:
@@ -107,7 +108,7 @@ def material_at_start(pr, mode_id: bool):
 
 
 def check_rapids(gcode: str, plan_result) -> List[RapidReport]:
-    """Every rapid of the program with what it hits and its clearance."""
+    """Every rapid of ONE profile block's program with what it hits and its clearance."""
     from models.profile import MachiningMode
     pr = plan_result
     mode_id = pr.profile.mode == MachiningMode.ID
@@ -116,13 +117,63 @@ def check_rapids(gcode: str, plan_result) -> List[RapidReport]:
     if ft is not None:
         tools[ft.tool_number] = ft
     moves = parse_canon(run_rs274(gcode, tools.values()))
-    remaining = material_at_start(pr, mode_id)
+    return _replay(moves, tools, material_at_start(pr, mode_id), lambda mv: mode_id)
+
+
+ID_BLOCKS = ("id_profile", "grooving_id", "threading_id")
+
+
+def program_material(plan_results, ops=()):
+    """Material before a multi-block program runs, (r, z).
+
+    Union of every profile block's bar (material_at_start), minus the largest
+    pilot hole any of them records (an OD block on a drilled bar usually leaves
+    its pilot at 0). With no profile block, an approximation from the thread /
+    groove blocks: ops = [(internal, diameter, lowest_z)] -> OD: solid to that
+    diameter; ID: a 1" wall outside it; from Z0 to .25 past the lowest Z."""
+    from models.profile import MachiningMode
+    parts, r_pilot = [], 0.0
+    for pr in plan_results:
+        parts.append(material_at_start(pr, pr.profile.mode == MachiningMode.ID))
+        r_pilot = max(r_pilot, pr.stock.pilot_hole_dia / 2.0)
+    if not parts:
+        for internal, dia, z_low in ops:
+            r = dia / 2.0
+            parts.append(box(r, z_low - 0.25, r + 1.0, 0.0) if internal
+                         else box(0.0, z_low - 0.25, r, 0.0))
+    if not parts:
+        return Polygon()
+    mat = unary_union(parts)
+    if r_pilot > 0:
+        mat = mat.difference(box(0.0, -1e3, r_pilot, 1e3))
+    return mat
+
+
+def check_program_rapids(gcode: str, tools: dict, material) -> List[RapidReport]:
+    """Every rapid of the WHOLE (multi-block) program as LinuxCNC runs it, in
+    order, against the material still there (debug campaign A4b/A4d): tool
+    changes, block-to-block moves and thread / groove blocks included.
+    tools: {number: ToolDef} for every tool the program loads."""
+    moves = parse_canon(run_rs274(gcode, tools.values()))
+    unknown = sorted({mv.tool for mv in moves if mv.tool and mv.tool not in tools})
+    if unknown:
+        from validation.cut_regions import CutRegionsUnavailable
+        raise CutRegionsUnavailable(
+            f"the program loads T{', T'.join(map(str, unknown))} but the check has no "
+            f"geometry for it")
+    return _replay(moves, tools, material, lambda mv: mv.block in ID_BLOCKS)
+
+
+def _replay(moves, tools, remaining, mode_of) -> List[RapidReport]:
+    """Replay moves in order: feeds remove what they sweep, rapids are tested
+    against what remains. mode_of(move) -> True for inside (ID) work."""
     out: List[RapidReport] = []
     pending: list = []                 # feed sweeps not yet taken off `remaining`
     for mv in moves:
         t = tools.get(mv.tool)
         if t is None:
             continue
+        mode_id = mode_of(mv)
         sweep = _sweep(t, mv.pts, mode_id)
         if mv.rapid and pending:       # one boolean per run of feeds (same result, faster)
             remaining = remaining.difference(unary_union(pending))
@@ -138,7 +189,8 @@ def check_rapids(gcode: str, plan_result) -> List[RapidReport]:
                 b = (2 * x0, 2 * x1, z0, z1)
             out.append(RapidReport(len(out), mv.section, (2 * mv.pts[0][0], mv.pts[0][1]),
                                    (2 * mv.pts[-1][0], mv.pts[-1][1]), area, depth, clear, b,
-                                   hit if depth > HIT_DEPTH else None))
+                                   hit if depth > HIT_DEPTH else None,
+                                   getattr(mv, "block", "")))
         else:
             pending.append(sweep)
     return out
@@ -154,7 +206,8 @@ def operator_findings(reports: List[RapidReport]):
         x0, x1, z0, z1 = r.hit_bounds
         where = f"X{x0:.4f}-X{x1:.4f} Z{z1:.4f} to Z{z0:.4f}"
         if r.hit_depth > HIT_ERROR:
-            errors.append(f"A rapid ({r.section}) from X{r.start[0]:.4f} Z{r.start[1]:.4f} to "
+            where_in = f"{r.block}, {r.section}" if r.block else r.section
+            errors.append(f"A rapid ({where_in}) from X{r.start[0]:.4f} Z{r.start[1]:.4f} to "
                           f"X{r.end[0]:.4f} Z{r.end[1]:.4f} runs {r.hit_depth:.4f} into material "
                           f"that is still there, near {where}.")
         else:

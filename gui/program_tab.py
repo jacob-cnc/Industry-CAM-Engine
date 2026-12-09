@@ -1157,7 +1157,8 @@ class ProgramTab(QWidget):
         shade only the uncut regions (never a guessed picture)."""
         from validation.cut_regions import compute_sections, CutRegionsUnavailable, geom_rings
         from shapely.ops import unary_union
-        from validation.rapid_collision import HIT_ERROR, check_rapids, operator_findings
+        from validation.rapid_collision import (HIT_ERROR, check_program_rapids, operator_findings,
+                                                program_material)
         parts = {k: [] for k in ("face", "rough", "cleanup", "finish", "finished", "uncut",
                                  "gouge", "not_removed")}
         self._program_errors = list(getattr(self, "_thread_errors", []))
@@ -1172,7 +1173,16 @@ class ProgramTab(QWidget):
                 for note in sec.notes:
                     (self._program_errors if "cuts into the finished part" in note
                      else self._generate_notes).append(note)
-                reports = check_rapids(gcode_text, plan_result)
+            # Rapids: the WHOLE program as LinuxCNC runs it, in order, with the
+            # material carried from block to block (campaign A4b/A4d) - tool
+            # changes, block-to-block moves, threads and grooves included.
+            combined = getattr(self, "_combined_for_check", "")
+            if combined:
+                material = program_material(
+                    [pr for _g, pr, _o in getattr(self, "_section_inputs", [])],
+                    getattr(self, "_program_ops", []))
+                reports = check_program_rapids(combined, getattr(self, "_program_tools", {}),
+                                               material)
                 errors, notes = operator_findings(reports)
                 self._program_errors.extend(errors)
                 self._generate_notes.extend(notes)
@@ -1276,6 +1286,8 @@ class ProgramTab(QWidget):
             self._uncut_outlines = []
             self._section_inputs = []          # (standalone gcode, plan_result, uncut outlines) per profile block
             self._arc_split_notes = []
+            self._program_tools = {}           # every tool the program loads (whole-program check)
+            self._program_ops = []             # (internal, dia, lowest Z) of thread/groove blocks
             first_plan_result = None
             writer = GCodeWriter()
             env = self._program_envelope(active_blocks)
@@ -1298,6 +1310,9 @@ class ProgramTab(QWidget):
                         return
                     if first_plan_result is None:
                         first_plan_result = plan_result
+                    self._program_tools[plan_result.tool.tool_number] = plan_result.tool
+                    if getattr(plan_result, "finish_tool", None) is not None:
+                        self._program_tools[plan_result.finish_tool.tool_number] = plan_result.finish_tool
                     if first:
                         gcode_text = gcode_text.replace("%\n", "%\n" + marker + "\n", 1)
                     else:
@@ -1325,6 +1340,7 @@ class ProgramTab(QWidget):
                     all_gcode_sections.append("\n".join(gcode_lines) + "\n")
 
             combined_gcode = "\n".join(sec.rstrip("\n") for sec in all_gcode_sections) + "\n"
+            self._combined_for_check = combined_gcode
 
             # Load into viewer using the combined G-code
             stage = "graph_convert"
@@ -1584,6 +1600,10 @@ class ProgramTab(QWidget):
             self._thread_errors.extend(f"{block.display_label}: {e}" for e in plan.errors)
             return [f"; === THREADING ({params.designation}) NOT GENERATED - see the checks ==="]
 
+        self._program_tools[tool_def.tool_number] = tool_def
+        self._program_ops.append((internal, params.pilot_dia if internal else
+                                  max(params.x_start, params.x_end),
+                                  min(params.start_z, params.end_z)))
         lines = self._block_entry(writer, tool_def, params.spindle_rpm, first, marker, env)
         lines.extend(writer.write_threading_block(
             params, plan, tool_def, unit_mode=unit_state.mode.value, clear_x=clear_x))
@@ -1663,6 +1683,10 @@ class ProgramTab(QWidget):
         if data.get("tool_number"):
             block.tool_number = int(data["tool_number"])
         tool_def = self._resolve_tool_for_block(block)
+        self._program_tools[tool_def.tool_number] = tool_def
+        self._program_ops.append((block.block_type == "grooving_id",
+                                  float(data.get("start_diameter", 1.0)),
+                                  min(float(data.get("z_start", -0.5)), float(data.get("z_end", -0.625)))))
         lines = self._block_entry(writer, tool_def, data.get("spindle_rpm", 800),
                                   first, marker, env)
 
