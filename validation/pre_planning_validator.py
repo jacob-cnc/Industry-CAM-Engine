@@ -251,3 +251,51 @@ def validate_id_groove_corner(tool, block_label: str) -> List[ValidationResult]:
         recommendation=(f"Set {name}'s orientation to Q{ID_GROOVE_PROGRAMMED_Q} in the Tools "
                         f"tab and touch off that corner (bore-wall side, toward the tailstock)."),
     )]
+
+
+def _as_printed(z: float, unit_mode: str) -> float:
+    """Z as the G-code writer prints it: 4 decimals in inch, 3 in mm
+    (outputs/gcode_writer.py `fmt`). Returned in the printed unit."""
+    if unit_mode == "metric":
+        return float(f"{z * 25.4:.3f}")
+    return float(f"{z:.4f}")
+
+
+def validate_id_pilot_depth(block_label: str, operation: str, deepest_z: float,
+                            pilot_depth_z, unit_mode: str = "inch") -> List[ValidationResult]:
+    """Gate 1 for an ID groove or ID thread: refuse a block that reaches below
+    the bottom of the pilot hole it is cut in (F6, issue #16; owner ruling
+    2026-12-09: option A, a Pilot Depth set per ID block).
+
+    pilot_depth_z: the Z of the pilot's bottom, as the block's Pilot Depth
+    field holds it (inches, <= 0). None (blank, and every program saved before
+    F6) means the pilot runs through the stock to its back face, so there is
+    no pilot bottom to reach and no depth is refused here.
+
+    deepest_z: the deepest Z the block's tool reaches (groove: the blade's
+    chuck-side edge at the deepest plunge; thread: the Z end).
+
+    Comparison: both Z values are taken as the G-code prints them (4 decimals
+    in inch, 3 in mm). The block is refused when its printed deepest Z is below
+    the printed pilot depth; equal passes. So in inch mode a groove one printed
+    digit (.0001) past the pilot bottom is refused, and no looser tolerance
+    lets a deeper block through.
+    """
+    if pilot_depth_z is None:
+        return []
+    deepest = _as_printed(deepest_z, unit_mode)
+    pilot = _as_printed(pilot_depth_z, unit_mode)
+    if deepest >= pilot:
+        return []
+    unit, d = ("mm", 3) if unit_mode == "metric" else ("in", 4)
+    return [ValidationResult(
+        severity=Severity.ERROR,
+        category="safety",
+        message=(f"Block '{block_label}' is an {operation} that reaches Z{deepest:.{d}f} {unit}, "
+                 f"{pilot - deepest:.{d}f} {unit} below the bottom of its pilot hole at "
+                 f"Z{pilot:.{d}f} {unit} (the block's Pilot Depth). Below the pilot there "
+                 f"is no hole for the tool: it would plunge into solid stock."),
+        recommendation=(f"Keep block '{block_label}' at or above Z{pilot:.{d}f}, or, if the "
+                        f"pilot is deeper, correct the block's Pilot Depth (leave it blank for "
+                        f"a pilot drilled through the stock)."),
+    )]
