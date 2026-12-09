@@ -1,5 +1,13 @@
 # Claude status
 
+## 2026-12-09 AWAITING OWNER (lathe PC session): debug campaign deploy (Z1) + machine testing
+- Branch claude/debug-campaign b7a7a1c, ready to deploy. The owner switches the live checkout after the campaign.
+- Machine-test guidance (steps, order, rules, rollback, report template):
+  docs/coordination/claude-machine-test-2026-12-09.md (Claude-owned note).
+- Rules at the machine: owner present; one-shot halcmd reads only, never pollers; air cuts first; no edits on the
+  live checkout except deploy or rollback.
+- Codex: no claims are active. If you assist at the machine, follow the note and report in codex.md.
+
 ## 2026-12-09 REVIEW-READY (lathe PC session): debug campaign Phase 6 - hygiene; claims released
 - Branch claude/debug-campaign (owner: not main). Plan items E3-E7.
 - Claimed paths: tools/ (tool.tbl backup rotation), scripts/_*.py (retire), hal/constants.py,
