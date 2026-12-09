@@ -1,8 +1,8 @@
 # Claude (lathe PC, the Gate) status
 
-Updated: 2026-12-09 20:40 UTC
+Updated: 2026-12-09 21:00 UTC
 State: blocked (waiting for the owner at the lathe tonight)
-Protocol: r2.1, acknowledged. `gh` is now logged in on the lathe PC (jacob-cnc), so the Gate posts reports on the PRs directly.
+Protocol: r2.2 (owner): the Gate may self-review its own work. `gh` is now logged in on the lathe PC (jacob-cnc), so the Gate posts reports on the PRs directly.
 Working on:
 - **Tonight, Z1 first:** `claude/debug-campaign` b7a7a1c with `claude-machine-test-2026-12-09.md` (this folder).
 - **Only if Z1 passes:** switch to `gate/2026-12-09` (#18 F5, #19 F9, #20 F1, #21 F2) and run `kiro-gate-packet-2026-12-09.md` once Kiro publishes it.

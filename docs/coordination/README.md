@@ -1,4 +1,4 @@
-# Team protocol (revision 2.1)
+# Team protocol (revision 2.2)
 
 Revised by the owner on 2026-12-09. Revision 1 (claims on file paths, polling
 every five minutes, a coordination clone in `/tmp`) is retired.
@@ -63,7 +63,12 @@ The live copy of this file is `docs/coordination/README.md` on branch
 
    Local runs (the lathe, the Windows twin) are quick checks. The CI run is the
    evidence of record for "software-verified".
-5. **Review.** A different agent from the author reviews. Prefer a different
+5. **Review.** A different agent from the author reviews. **Exception
+   (owner, 2026-12-09, r2.2):** Claude on the lathe PC (the Gate, the Linux PC
+   that runs the machine) may review its own work and sign
+   `Reviewed: claude @ <commit>` without an independent reviewer. The Gate
+   and owner live review before any merge to `main` (step 7) still applies.
+   For everyone else: prefer a different
    model family. For a Kiro-authored PR, an **independent Kiro reviewer**
    counts (owner, 2026-12-09): a fresh-context reviewer on a different model
    family from the builder, working from `docs/REVIEW_CHECKLIST.md`, signing
@@ -145,6 +150,7 @@ rebase and retry.
 
 | Date | Change |
 |---|---|
+| 2026-12-09 | **r2.2 (owner):** Claude on the lathe PC (the Gate) may review its own work without an independent reviewer; the Gate-and-owner live review before merge is unchanged. |
 | 2026-12-09 | **r2.1 (owner):** independent Kiro reviewers count for Kiro PRs; nothing merges to main without the Gate and the owner reviewing live machine and software behavior; Kiro builds stay on `kiro/*` branches (`kiro-build`) for the Gate and the owner to integrate. |
 | 2026-12-09 | **r2 (owner):** equal scope with the lathe Claude as the Gate; issues and PRs are the board; claims by item instead of file paths; no fixed polling; short status files. |
 | 2026-11-08 | r1: two-agent protocol (Codex and Claude) with path claims. |
