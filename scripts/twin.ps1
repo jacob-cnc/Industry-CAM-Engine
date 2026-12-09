@@ -32,7 +32,8 @@ $repo = Split-Path -Parent $PSScriptRoot
 $twin = if ($env:LATHE_TWIN_HOME) { $env:LATHE_TWIN_HOME } else { Join-Path $env:USERPROFILE 'workspace\lathe-twin' }
 $py = Join-Path $twin '.venv\Scripts\python.exe'
 $junit = Join-Path $twin 'last-run.xml'
-$baseline = Join-Path $twin 'known-failures.txt'
+# v2: test id + fingerprint of the failure message (twin_compare.py).
+$baseline = Join-Path $twin 'known-failures-v2.txt'
 
 if ($Setup) {
     if (-not (Get-Command uv -ErrorAction SilentlyContinue)) {
