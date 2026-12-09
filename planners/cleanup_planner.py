@@ -148,13 +148,8 @@ class CleanupPlanner:
         # This may be a face-level feed (if first edge starts at Z≈0) or a
         # two-step approach (feed along face, then down to edge start Z).
         if abs(offset_start_z - z0_fin) < TOLERANCE:
-            # First edge starts at face level — single feed along face to it.
-            # Either way along the face: an OD whose X start is outside the
-            # contour start (no facing) feeds inward to it. Skipping that leg
-            # dropped the contour's first point, so the pass ran from X start
-            # straight to the next point - with no finish allowance (issue
-            # #14) a cone from the stock OD down to the far end of the part.
-            if abs(offset_x_dia - x_start_fin_dia) > TOLERANCE:
+            # First edge starts at face level — single feed along face to it
+            if offset_x_dia - x_start_fin_dia > TOLERANCE:
                 moves.append(ToolMove(
                     move_type=MoveType.FEED,
                     x=offset_x_dia,
