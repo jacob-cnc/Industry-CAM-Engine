@@ -23,7 +23,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 
 TITLE = "Industry-CAM Debug Campaign - Plan & Progress"
 STARTED = "2026-12-08"
-REVISION = 4  # bump on every rebuild that changes content
+REVISION = 5  # bump on every rebuild that changes content
 
 BASELINE = [
     ("Milestone (roll back here)",
@@ -68,7 +68,7 @@ ITEMS = [
     # ---------------- Phase 1 ----------------
     ("PHASE", "1", "Multi-block program assembly", "", "", ""),
     ("A1a", "P0", "2nd profile block's % ends the program",
-     "LinuxCNC stops at the embedded %; preview still draws the rest. Confirmed with rs274.", "open", ""),
+     "LinuxCNC stops at the embedded %; preview still draws the rest. Confirmed with rs274.", "active", ""),
     ("A1b", "P0", "End retract computed from block 1's position",
      "Runs after the inserted blocks -> diagonal rapid out through the bore.", "open", ""),
     ("A1c", "P0", "Groove/thread/tool-change rapids ignore stock",
@@ -155,6 +155,13 @@ ITEMS = [
     ("E5", "P3", "hal/constants.py stale values still used", "", "open", ""),
     ("E6", "P3", "Stale docs (R-002, CLAUDE.md gpio table, CURRENT_STATE)", "", "open", ""),
     ("E7", "P3", "Misc: SUBROUTINE_PATH, atomic INI writes, encoder DPLL, G-code header version", "", "open", ""),
+
+    # ---------------- Phase 7 ----------------
+    ("PHASE", "7", "Conclusion: deploy to the live lathe (owner)", "", "", ""),
+    ("Z1", "--", "Owner checks out claude/debug-campaign on the live checkout",
+     "Claude prompts at campaign end with: pre-flight (tool.tbl + xvernier .ngc carried, commissioning "
+     "files move to archive/), restart steps, machine-check list, rollback tag lathe-milestone-2026-12-08.",
+     "open", "Owner decision 2026-12-08: live checkout moves only after the campaign"),
 ]
 
 PARKING_LOT = [
@@ -175,6 +182,7 @@ LOG = [
                    "continue Phase 0 there."),
     ("2026-12-08", "Phase 0 complete: A6a ec9e394, A6b 0ce0237, A6c 92abe91, E1 a6403a6. Suite (live VNMG table) "
                    "1564/0; architecture 15 errors (baseline)."),
+    ("2026-12-08", "Owner: live checkout moves to claude/debug-campaign only at campaign end (Z1). Phase 1 started."),
 ]
 
 # ---------------------------------------------------------------------------
