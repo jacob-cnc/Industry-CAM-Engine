@@ -492,14 +492,17 @@ class _PassSchedule:
     """Which cutting stages this input calls for (owner 2026-11-19).
 
     The engine's normal program is rough -> cleanup -> finish, with the finish
-    allowance as the band between them. A one-pass program is a valid input and
-    collapses that to a single surface-making pass:
+    allowance as the band between them. Either end of the allowance range
+    leaves a single surface-making pass, and it is always the finish planner's:
 
-    ``rough_only``  the finish allowance is zero, so there is no allowance band
-                    for a finish pass to remove. The roughing stage's contour
-                    (cleanup) pass traces the allowance boundary, which with no
-                    allowance IS the profile, so THAT pass makes the finished
-                    surface, at roughing feed and speed. No finish pass.
+    ``rough_only``  the finish allowance is zero (owner ruling 2026-12-09,
+                    issue #31). Roughing runs where it is needed, then ONE
+                    finish-planner pass cuts the final contour with the
+                    roughing tool at the roughing feed and speed. No cleanup
+                    pass and no tool change; the finish panel's tool, passes,
+                    spring pass, feed and speed are not used. When one pass
+                    removes everything, there are no roughing passes and this
+                    finish pass is the whole cut.
 
     ``finish_only`` the allowance is as large as the whole removal, so the
                     material-to-rough zone is empty. The finish pass makes the

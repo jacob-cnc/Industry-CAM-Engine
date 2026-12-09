@@ -1535,6 +1535,13 @@ class ProgramTab(QWidget):
         # Determine mode from block type
         mode = "id" if block.block_type == "id_profile" else "od"
 
+        # Finish allowance 0 (owner ruling 2026-12-09, issue #31): the final
+        # contour is cut with the ROUGHING tool at the roughing feed and speed.
+        # The finish panel's tool, feed and speed are not used, so they are not
+        # resolved, checked or required here: a stale or unsuitable finish tool
+        # saved in the block must not stop Generate (PR #32 review).
+        zero_allowance = float(roughing.get("fin_allowance", 0.010)) == 0.0
+
         profile, stock_def, roughing_params, finishing_params = build_from_fields(
             segments=segments,
             stock_dia=stock.get("diameter", 1.0),
@@ -1553,7 +1560,8 @@ class ProgramTab(QWidget):
             spindle_rpm=roughing.get("spindle_rpm", 1200.0),
             finish_passes=finishing.get("passes", 1),
             finish_doc_dia=finishing.get("doc_dia", 0.002),
-            finish_feed=finishing.get("feed", 0.003),
+            finish_feed=(roughing.get("feed", 0.005) if zero_allowance
+                         else finishing.get("feed", 0.003)),
             finish_spring_pass=bool(finishing.get("spring_pass", False)),
             tool_def=tool_def,
             x_park=stock.get("x_park", 3.0),
@@ -1564,7 +1572,9 @@ class ProgramTab(QWidget):
         # Resolve finish tool
         finish_tool_def = None
         finish_tool_num = finishing.get("tool_number", tool_num)
-        if finish_tool_num != tool_def.tool_number:
+        ignored_finish_tool = (finish_tool_num if zero_allowance
+                               and finish_tool_num != tool_def.tool_number else None)
+        if finish_tool_num != tool_def.tool_number and not zero_allowance:
             if self._tool_resolver:
                 finish_tool_def = self._require_tool(finish_tool_num, block, "finishing")
             if finish_tool_def is None:
@@ -1600,6 +1610,17 @@ class ProgramTab(QWidget):
             return None, None, None
 
         plan_result = pipeline_result.plan_result
+        # Allowance 0: one Generate note naming what of the finish panel is not
+        # used (the pipeline's note), plus a saved finish tool if there is one.
+        if zero_allowance:
+            note = next((v.message for v in pipeline_result.validations
+                         if v.severity.value == "warning"
+                         and v.message.startswith("Finish allowance 0")), None)
+            if note is not None:
+                if ignored_finish_tool is not None:
+                    note += (f" The finish tool saved in this block (T{ignored_finish_tool}) "
+                             f"is ignored; T{tool_def.tool_number} cuts the final contour.")
+                self._generate_notes.append(f"{block.display_label}: {note}")
         # Material the tool can't reach is left uncut (geometry/tool_reach.py):
         # tell the operator where, why and which insert would reach it.
         for v in pipeline_result.validations:
