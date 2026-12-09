@@ -197,3 +197,33 @@ def test_through_hole_allows_depth_past_back_face():
         make_tool(), make_stock(z_end=-2.0),
     )
     assert any(m.move_type == MoveType.FEED for m in moves)
+
+
+# --- integration onto the debug-campaign base (F1) ---------------------------
+
+@pytest.mark.parametrize("full_retract", [True, False])
+def test_last_peck_reaches_the_bottom_exactly(full_retract):
+    # Found by the property test on the campaign base: stepping "until within
+    # TOLERANCE of the bottom" stopped .0003 short of z_final.
+    p = make_params(peck_enabled=True, depth=0.05, depth_to_tip=False,
+                    r_plane=0.232421875, peck_increment=0.056418801228226484,
+                    full_retract=full_retract)
+    tool = make_tool(dia=1.0, point=180.0)
+    moves = DrillingPlanner().plan(p, tool, make_stock(diameter=2.0))
+    feeds = [m.z for m in moves if m.move_type == MoveType.FEED]
+    assert feeds[-1] == -0.05
+    steps = [a - b for a, b in zip([p.r_plane] + feeds, feeds)]
+    assert all(0.0 < s <= p.peck_increment + 1e-9 for s in steps)
+
+
+def test_reentry_rapids_never_rise_above_the_clearance_plane():
+    p = make_params(peck_enabled=True, depth=0.3, peck_increment=0.01, full_retract=True)
+    moves = DrillingPlanner().plan(p, make_tool(), make_stock())
+    assert max(m.z for m in moves) == pytest.approx(p.r_plane)
+
+
+@pytest.mark.parametrize("r_plane", [0.0, -0.05])
+def test_clearance_plane_at_or_below_the_face_is_refused(r_plane):
+    p = make_params(z_start=0.0, r_plane=r_plane)
+    with pytest.raises(ValueError, match="not above the face"):
+        DrillingPlanner().plan(p, make_tool(), make_stock())

@@ -112,22 +112,25 @@ class DrillingPlanner:
                              pass_type=PassType.DRILLING)]
 
         moves: List[ToolMove] = []
-        z_cur = params.r_plane
-        while z_cur > z_final + TOLERANCE:
-            z_next = max(z_cur - params.peck_increment, z_final)
-            moves.append(ToolMove(MoveType.FEED, x=0.0, z=z_next, feed=feed,
+        # Peck count from the whole stroke, so the last peck lands exactly on
+        # z_final and none is longer than the increment. (Stepping until within
+        # TOLERANCE of the bottom left the hole up to .0005 short.)
+        stroke = params.r_plane - z_final
+        n_pecks = max(1, math.ceil(stroke / params.peck_increment - 1e-9))
+        for k in range(1, n_pecks + 1):
+            z_cur = z_final if k == n_pecks else params.r_plane - k * params.peck_increment
+            moves.append(ToolMove(MoveType.FEED, x=0.0, z=z_cur, feed=feed,
                                   pass_type=PassType.DRILLING))
-            z_cur = z_next
-            if z_cur > z_final + TOLERANCE:          # more hole to go: retract
+            if k < n_pecks:                          # more hole to go: retract
                 if params.full_retract:
                     moves.append(ToolMove(MoveType.RAPID, x=0.0, z=params.r_plane,
                                           pass_type=PassType.DRILLING))
                     moves.append(ToolMove(MoveType.RAPID, x=0.0,
-                                          z=z_cur + RAPID_CLEARANCE,
+                                          z=min(z_cur + RAPID_CLEARANCE, params.r_plane),
                                           pass_type=PassType.DRILLING))
                 else:
                     moves.append(ToolMove(MoveType.RAPID, x=0.0,
-                                          z=z_cur + RAPID_CLEARANCE,
+                                          z=min(z_cur + RAPID_CLEARANCE, params.r_plane),
                                           pass_type=PassType.DRILLING))
         return moves
 
@@ -151,6 +154,14 @@ class DrillingPlanner:
             raise ValueError(
                 "Drill diameter is zero: set the tool's nose radius (D/2) so the "
                 "drill has a diameter."
+            )
+        if params.r_plane <= params.z_start + TOLERANCE:
+            # every rapid of the cycle ends at or above r_plane outside the hole:
+            # at or below the face, the first rapid would run into the part
+            raise ValueError(
+                f"Clearance plane Z={params.r_plane:.4f} is not above the face "
+                f"Z={params.z_start:.4f}, so the rapid to it would run into the part. "
+                f"Set a Clearance (R) greater than zero."
             )
         if params.r_plane <= z_final + TOLERANCE:
             raise ValueError(
