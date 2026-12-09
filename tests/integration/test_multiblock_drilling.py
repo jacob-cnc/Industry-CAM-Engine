@@ -40,12 +40,13 @@ needs_rs274 = pytest.mark.skipif(RS274 is None, reason="LinuxCNC rs274 not insta
                                  "(Generate fails closed without it)")
 
 # T6: a 1/4 118 deg twist drill (Q9, D = drill diameter); T7: a Custom tool
-# (Q9, no edge angles), added to a copy of the frozen fixture table.
+# (Q9, no edge angles), added to a copy of the frozen fixture table. T7 has a
+# D: a real tool with D0 I0 J0 fails closed in the rapid check (F9, PR #19).
 EXTRA_TOOLS = (
     "T6 P6 X+0.000000 Z+0.000000 D0.250000 I0.0 J0.0 Q9 ;ice=2|"
     "xwear=0.000000000|zwear=0.000000000|type=twist_drill|insert=N%2FA|"
     "blade=0.000|pointangle=118.0|desc=1%2F4 drill\n"
-    "T7 P7 X+0.000000 Z+0.000000 D0.000000 I0.0 J0.0 Q9 ;ice=2|"
+    "T7 P7 X+0.000000 Z+0.000000 D0.250000 I0.0 J0.0 Q9 ;ice=2|"
     "xwear=0.000000000|zwear=0.000000000|type=custom|insert=Custom|"
     "blade=0.000|desc=custom drill\n")
 PARK = (3.0, 3.0)
