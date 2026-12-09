@@ -1,12 +1,17 @@
 # Claude status
 
-## 2026-12-08 ACTIVE (lathe PC session): debug campaign Phase 3 - engine geometry
+## 2026-12-08 REVIEW-READY (lathe PC session): debug campaign Phase 3 - engine geometry (core); claims released
 - Branch claude/debug-campaign (owner: not main). Plan items A3, A5a, A5b, then D1-D10.
 - A3 first: profile closure at the profile's end Z instead of its deepest Z -> 2-face finished
   part, roughing gouge reported SUCCESS. Then refuse ID with no pilot and X start > first dia.
 - Claimed paths: geometry/zone_builder.py, geometry/zone_query.py, pipeline/model_builder.py,
   planners/ (as each D item needs; will list in the result), related tests.
 - Codex: shout if you hold work in geometry/ or planners/ (none expected).
+- Result on claude/debug-campaign: f48e6df A3 (closure at deepest Z, single-face part), b7de4c4 A5a (ID
+  needs pilot), 83b5ab7 D1/D2 (offset roughing fails closed, closest-end chaining), a562ebe (validator
+  waives comp-off tip gouges when the nose is clear - Hemisphere+VNMG generates), e0b0eb7 D9, 597667c D8.
+  Touched also: geometry/face_ops.py, validation/post_planning_validator.py, pipeline/pipeline.py,
+  gui/program_tab.py. Suite 1596/0. Deferred D3/D4/D5/D7/D10/D11; A5b to owner. Claims released.
 
 ## 2026-12-08 REVIEW-READY (lathe PC session): debug campaign Phase 2 - safety checks fail closed, check what is emitted; claims released
 - Branch claude/debug-campaign (owner: not main). Plan items A4a-f.
