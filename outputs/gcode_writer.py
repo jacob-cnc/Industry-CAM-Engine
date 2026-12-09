@@ -978,7 +978,7 @@ class GCodeWriter:
 
     def write_drilling_block(
         self, params: DrillingParams, moves: List[ToolMove], tool: ToolDef,
-        unit_mode: str = "inch",
+        unit_mode: str = "inch", *, from_park: bool = False,
     ) -> List[str]:
         """Generate G-code lines for an on-center axial drilling operation.
 
@@ -992,14 +992,29 @@ class GCodeWriter:
             moves: Ordered ToolMove list (RAPID / FEED / DWELL) at X0.
             tool: Drilling tool (drill_diameter = 2*nose_radius, point = tip_angle).
             unit_mode: "inch" or "metric".
+            from_park: the tool is at park (multi-block program, campaign A1c):
+                approach along a clear line - X to the centreline at park Z,
+                then along the centreline to the clearance plane. The block
+                ends at the clearance plane on center; the caller departs to
+                park along the centreline (depart_via_clear_line(0.0, ...)).
 
         Returns:
             List of G-code lines (strings).
+
+        Raises:
+            ValueError: from_park and park Z is not above the clearance plane
+                (the move to the centreline would be at or behind the face).
         """
         if unit_mode not in ("inch", "metric"):
             raise ValueError(
                 f"Invalid unit_mode '{unit_mode}'. Must be 'inch' or 'metric'."
             )
+        if from_park and self._z < params.r_plane - 1e-9:
+            raise ValueError(
+                f"Park Z{self._z:.4f} is below the drilling clearance plane "
+                f"Z{params.r_plane:.4f}, so the drill can't reach the centreline in "
+                f"front of the part. Set Z Park in front of the face (above "
+                f"Z{params.r_plane:.4f}).")
         # Match write(): the move helpers below format with self._conv / self._fmt.
         self._metric = unit_mode == "metric"
         self._conv = 25.4 if self._metric else 1.0
@@ -1030,6 +1045,9 @@ class GCodeWriter:
         lines.append(self._line(f"S{params.spindle_rpm:.0f} M3",
                                 f"Drill speed {params.spindle_rpm:.0f} RPM (advisory)"))
 
+        if from_park and abs(self._x) > 1e-9:
+            lines.append(self._rapid(0.0, self._z,
+                                     "Drill approach (1/2): X to the centreline at park Z"))
         first_rapid_seen = False
         peck = 0
         for m in moves:
@@ -1043,7 +1061,9 @@ class GCodeWriter:
             else:  # RAPID
                 at_plane = abs(m.z - params.r_plane) < 1e-9
                 if at_plane and not first_rapid_seen:
-                    comment = "Rapid to centreline at clearance plane"
+                    comment = ("Drill approach (2/2): along the centreline to the "
+                               "clearance plane" if from_park
+                               else "Rapid to centreline at clearance plane")
                     first_rapid_seen = True
                 elif at_plane:
                     comment = "Retract to clearance plane"
