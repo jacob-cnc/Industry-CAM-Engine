@@ -79,6 +79,27 @@ def test_tools_that_cannot_drill_on_center_are_refused(tool_type, direction):
         DrillingPlanner().plan(make_params(), make_tool(tool_type, direction))
 
 
+@pytest.mark.parametrize("card_type,refused", [
+    ("Twist Drill", False),
+    ("Reference", True),          # F9: no cutting edge, moves not checked
+    ("Grooving Internal", True),  # F5: an ID grooving blade
+])
+def test_gate_tool_types_drill_only_when_they_can(card_type, refused):
+    """Gate 2026-12-09 (F1 + F5 + F9 combined): the Tools-tab types decide."""
+    from tools.tool_card_data import ToolCardData, tool_card_to_tool_def
+    card = ToolCardData(tool_number=6, tool_type=card_type, insert_code="N/A",
+                        orientation=9 if card_type != "Grooving Internal" else 4,
+                        description="", nose_radius=0.125 if card_type != "Reference" else 0.0,
+                        front_angle=0.0, back_angle=0.0, x_offset=0.0, z_offset=0.0,
+                        x_wear=0.0, z_wear=0.0, point_angle=118.0)
+    tool = tool_card_to_tool_def(card)
+    if refused:
+        with pytest.raises(ValueError, match="can't drill on center"):
+            DrillingPlanner().plan(make_params(), tool)
+    else:
+        DrillingPlanner().plan(make_params(), tool)
+
+
 @pytest.mark.parametrize("kw,match", [
     (dict(z_end=0.1), "must be below"),
     (dict(z_end=0.2), "must be below"),

@@ -76,6 +76,12 @@ class DrillingPlanner:
     def _validate(params: DrillingParams, tool: ToolDef) -> None:
         """Refuse only what would damage the machine or is nonsense input."""
         t = f"T{tool.tool_number}"
+        # A Reference tool (F9, the QCTP master) has no cutting edge, and its
+        # moves are left out of the gouge / rapid checks: it can't drill.
+        if tool.is_reference:
+            raise ValueError(
+                f"{t} is a reference tool (no cutting edge) and can't drill on center. "
+                f"Choose a drill for this block.")
         # A handed turning / boring insert, a threading insert or a grooving
         # blade fed along the centreline plunges its edge into the face. Drill
         # types and Custom / Knurling (neutral, typed TURNING) are accepted.
