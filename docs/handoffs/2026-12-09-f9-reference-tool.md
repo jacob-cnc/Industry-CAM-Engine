@@ -111,6 +111,18 @@ would be invented, and the live `tool.tbl` is out of bounds.
 
 ## Machine checks for the Gate
 
+Before deploying, check every real tool in the table: a cutting tool needs a
+nose radius (D) or edge angles (I/J) for the rapid check. Blade width alone is
+not enough, so a parting or drilling tool stored as D0 I0 J0 is refused until
+it gets one of those. **Observed:** the live `tool.tbl` (T1-T4, T99) has no such
+tool. An old table such as `reference/Hardware Integration Resources/tool.tbl`
+(T1-T6 all D0 I0 J0, including T5 Parting and T6 Center drill) would be
+refused.
+
+A migrated T99 changed on its card (renumbered, offsets or description) is
+saved as `type=reference` and stays Reference. Only an untouched T99 row is
+written back in its old form.
+
 Open the Tools tab. T99 shows as Reference with its offsets unchanged. Do not
 save the table unless Jacob chooses. Then regenerate Test Run Program and send
 it to Edit/Run. No motion is needed.
