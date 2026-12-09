@@ -95,6 +95,44 @@ class ToolDef:
     # unknown or round: the reach check (geometry/tool_reach.py) is skipped.
     front_angle: float = 0.0
     back_angle: float = 0.0
+    # A reference tool (the QCTP master, T99 in this shop) is a setting datum
+    # with no cutting edge: its Tools-tab type is REFERENCE_TYPE (below). Its
+    # moves can't be swept, so the Generate checks leave them out and say so
+    # (feature F9, 2026-12-09); every other tool in the same program is still
+    # checked.
+    is_reference: bool = False
+    # Insert is REFERENCE_INSERT but the type is not Reference: checked as a real
+    # tool, and Generate says how to make it a reference tool (PR #19 review).
+    reference_insert_on_real_tool: bool = False
+
+
+# The Tools-tab type of a REFERENCE tool (owner ruling on PR #19, 2026-12-09).
+# It is the only thing that makes a tool a reference tool
+# (tools.tool_card_data.tool_card_to_tool_def); number and insert play no part.
+# Stored in the tool table's comment metadata (type=reference), which LinuxCNC
+# carries but never reads.
+REFERENCE_TYPE = "Reference"
+# The insert a reference tool carries, and the pre-type marker: a row saved as
+# "type=custom|insert=QCTP Master Tool" (today's T99) loads as REFERENCE_TYPE
+# (tools.tool_table_io.deserialize_tool), with no table edit.
+REFERENCE_INSERT = "QCTP Master Tool"
+
+
+def no_cutting_geometry_hint(tool_number: int) -> str:
+    """Why a real tool with D0 I0 J0 is refused, and the fix (card and Generate)."""
+    return (f"A cutting tool needs a nose radius (D) or edge angles (I/J) in the tool table "
+            f"for the rapid check; blade width alone is not enough. Enter T{tool_number}'s "
+            f"nose radius or edge angles in the Tools tab (for a parting blade or drill, its "
+            f"corner radius or point angles), or set its type to {REFERENCE_TYPE} if it does "
+            f"not cut.")
+
+
+def reference_insert_warning(tool_number: int) -> str:
+    """Operator text for a tool whose insert is REFERENCE_INSERT but whose type is
+    not REFERENCE_TYPE (ToolDef.reference_insert_on_real_tool): card and Generate."""
+    return (f"T{tool_number}'s insert is '{REFERENCE_INSERT}', which suggests a reference "
+            f"tool, but its type is not {REFERENCE_TYPE}, so it is checked as a real cutting "
+            f"tool. If it is a reference tool, set its type to {REFERENCE_TYPE} in the Tools tab.")
 
 
 # Insert body shapes the screen graphic can draw (geometry/tool_outline.py).

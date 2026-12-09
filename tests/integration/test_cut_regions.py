@@ -275,7 +275,7 @@ def test_owner_reference_programs_check_clean(path, block):
     """Every saved reference program, with the repo's tool table: generates,
     runs in LinuxCNC's interpreter, sections partition the stock, no gouge and
     nothing left that should go (or, for a tool with no nose radius or angles,
-    an honest 'can't tell')."""
+    an honest 'can't tell'; for a reference tool, nothing shaded and a note)."""
     from validation.cut_regions import CutRegionsUnavailable
     from pipeline.model_builder import build_from_fields
     from pipeline.pipeline import execute
@@ -306,6 +306,12 @@ def test_owner_reference_programs_check_clean(path, block):
         sec = _sections(res)
     except CutRegionsUnavailable as exc:
         assert "no nose radius or edge angles" in str(exc)
+        return
+    if tool.is_reference:
+        # F9: a reference tool (Test Run Program's T99) sweeps nothing: nothing
+        # is shaded, and the note says why (never a guessed picture).
+        assert sec.ok and sec.face.is_empty and sec.finished.is_empty, sec.notes
+        assert any("is a reference tool" in n for n in sec.notes), sec.notes
         return
     _partition_ok(sec)
     assert sec.ok, sec.notes

@@ -8,6 +8,8 @@ cutter compensation calculations and orientation graphic rendering.
 import re
 from typing import Dict, Optional, Tuple
 
+from models.tool import REFERENCE_INSERT
+
 # Mapping of insert code → (front_angle_degrees, back_angle_degrees)
 INSERT_GEOMETRY: Dict[str, Tuple[float, float]] = {
     "CNMG": (95.0, 175.0),
@@ -23,6 +25,7 @@ INSERT_GEOMETRY: Dict[str, Tuple[float, float]] = {
     "55° Whitworth": (62.5, 117.5),
     "ACME": (75.5, 104.5),
     "Grooving": (0.0, 0.0),
+    REFERENCE_INSERT: (0.0, 0.0),     # Reference-type tools (QCTP master): no cutting edge
 }
 
 

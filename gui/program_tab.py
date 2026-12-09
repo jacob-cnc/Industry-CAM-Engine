@@ -1160,10 +1160,16 @@ class ProgramTab(QWidget):
         from validation.cut_regions import compute_sections, CutRegionsUnavailable, geom_rings
         from shapely.ops import unary_union
         from validation.rapid_collision import (HIT_ERROR, check_program_rapids, operator_findings,
-                                                program_material)
+                                                program_material, reference_tool_findings)
         parts = {k: [] for k in ("face", "rough", "cleanup", "finish", "finished", "uncut",
                                  "gouge", "not_removed")}
         self._program_errors = list(getattr(self, "_thread_errors", []))
+        # F9: reference tools (QCTP master) are left out of the checks below -
+        # said in a note; one marked as reference but with a cutting geometry
+        # is refused.
+        ref_errors, ref_notes = reference_tool_findings(getattr(self, "_program_tools", {}))
+        self._program_errors.extend(ref_errors)
+        self._generate_notes.extend(ref_notes)
         try:
             for gcode_text, plan_result, outlines in getattr(self, "_section_inputs", []):
                 sec = compute_sections(gcode_text, plan_result, outlines)
@@ -1346,6 +1352,13 @@ class ProgramTab(QWidget):
                     all_gcode_sections.append("\n".join(gcode_lines) + "\n")
 
             combined_gcode = "\n".join(sec.rstrip("\n") for sec in all_gcode_sections) + "\n"
+            # F9: the program itself says which tools Generate could not check
+            # (reference tools), so the note travels with it to Edit/Run.
+            ref_lines = "".join(
+                f"; NOTE: T{n} is a reference tool - its moves were NOT gouge/rapid-checked\n"
+                for n, t in sorted(self._program_tools.items()) if t.is_reference)
+            if ref_lines and combined_gcode.startswith("%\n"):
+                combined_gcode = "%\n" + ref_lines + combined_gcode[2:]
             self._combined_for_check = combined_gcode
 
             # Load into viewer using the combined G-code
@@ -1735,6 +1748,12 @@ class ProgramTab(QWidget):
         round) are not checked.
         """
         from models.tool import ToolType, ToolDirection
+        if tool_def.is_reference:
+            # F9: a reference tool (QCTP master) has no edge, hand or side to
+            # check here. Its moves are left out of the gouge / rapid checks and
+            # Generate says so; a "reference" tool WITH a cutting geometry is
+            # refused there (validation.rapid_collision.reference_tool_findings).
+            return
         q = int(getattr(tool_def.orientation, "value", tool_def.orientation) or 0)
         name = f"T{tool_def.tool_number}"
         # campaign D9 (2026-12-08): a tool with no hand (card type Custom,
@@ -1745,10 +1764,14 @@ class ProgramTab(QWidget):
         # falling toward the chuck with no warning.
         if (abs(getattr(tool_def, "front_angle", 0.0)) < 1e-9
                 and abs(getattr(tool_def, "back_angle", 0.0)) < 1e-9):
+            from models.tool import reference_insert_warning
+            hint = (" " + reference_insert_warning(tool_def.tool_number)
+                    if tool_def.reference_insert_on_real_tool else "")
             raise ValueError(
                 f"{name} ({role}) has no edge angles in the tool table (I and J are 0), so "
                 f"the engine can't tell which flanks of block '{block.display_label}' it can "
-                f"reach. Enter the insert's front and back angles for {name} in the Tools tab.")
+                f"reach. Enter the insert's front and back angles for {name} in the Tools tab."
+                + hint)
         if tool_def.direction == ToolDirection.NEUTRAL and tool_def.nose_radius > 1e-4:
             raise ValueError(
                 f"{name} ({role}) has no cutting hand (its Tools-tab type is not Turning "
