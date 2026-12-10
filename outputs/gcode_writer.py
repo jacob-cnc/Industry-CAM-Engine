@@ -521,6 +521,14 @@ class GCodeWriter:
             out.append(self._feed_line(px, pz, feed, "Comp entry: onto face start"))
 
         conv, fmt = self._conv, self._fmt
+        if plan.edge_sliver > 0.0:
+            name = label[:-len(": move")] if label.endswith(": move") else label.replace(" move", "")
+            note = (f"{name}: a straight-down entry onto the chamfer at X{px * conv:{fmt}} "
+                    f"Z{pz * conv:{fmt}} would leave a predicted {plan.edge_sliver * conv:{fmt}} "
+                    f"sliver at the face edge (nose R{plan.nose_radius * conv:{fmt}}); "
+                    "entered in line with the chamfer instead.")
+            self.notes.append(note)
+            out.append(f"; NOTE: {note}")
         for corner in plan.sharpened:
             note = (f"{label}: concave R{corner.radius * conv:{fmt}} at "
                     f"X{corner.corner[0] * conv:{fmt}} Z{corner.corner[1] * conv:{fmt}} is not "

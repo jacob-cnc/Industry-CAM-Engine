@@ -59,6 +59,10 @@ class CompContour:
                     sharpened)
         sharpened   the sharpened arcs (reported to the operator)
         lead_out    end of the comp lead-out move, or None (no material beyond)
+        edge_sliver > 0: a straight-down entry onto this OD face chamfer would
+                    leave this predicted sliver (>= EDGE_SLIVER_LIMIT) at the
+                    face/chamfer edge, so the collinear entry was used
+                    (reported to the operator)
     """
     comp_code: str
     nose_radius: float
@@ -71,6 +75,7 @@ class CompContour:
     contour: Tuple[ToolMove, ...]
     sharpened: Tuple[SharpenedCorner, ...] = ()
     lead_out: Optional[Tuple[float, float]] = None
+    edge_sliver: float = 0.0
 
 
 @dataclass(frozen=True)
