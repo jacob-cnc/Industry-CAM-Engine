@@ -228,3 +228,18 @@ for noses of about .040 and up: R .047 (1.2 mm) gives .0020-.0023 for arc radii
 identical to it apart from the notes) and the 4 chamfer-at-the-start
 allowance-0 programs (collinear `X1.0160 Z.042 -> X1.1 Z0` becomes `G01
 X1.1 Z.05`, G42, `G01 X1.1 Z0`). Saved repo programs: 21 of 21 identical.
+
+## 2026-12-10 (review fix): steep first cuts fail closed
+
+Independent review (PR #30 comment 7590500524) found that a first cut steeper
+than 75 deg from the Z axis has no collinear entry, so a predicted sliver >=
+.002 (e.g. R .031 at 76-83 deg) posted straight down with no note. Decision:
+fail closed. `plan_comp_contour` now refuses that pass before output with a
+plain message naming the pass, the first cut's angle, the nose radius, the
+predicted sliver and the fixes: a nose radius at or below
+`.002 / entry_corner_sliver(1, angle)` (e.g. .0251 at 80 deg), or a first cut
+no steeper than 75 deg. Boundary (Verified, twin; rs274 in CI): R .031 at 75
+deg falls back to collinear with notes; 76/80/83 deg refused; 84 and 86 deg
+(prediction .0018 / .0015) straight down, no note; R .016 at 80 deg (.0013)
+straight down. Motion vs e8a33ab: 576 of 576 sampled programs identical (none
+has a first cut steeper than 75 deg with R .031).
