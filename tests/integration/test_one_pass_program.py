@@ -44,8 +44,8 @@ def _plan(*, mode, x_profile, x_start, allow, depth=-0.400, doc=0.020,
     x_start -> x_profile; leaving stock larger would put material outside the
     cut and no allowance could ever cover the whole removal. The OD's X start
     FIELD is ``od_x_start`` (default 0) with Z start 0: the face is already
-    finished, so nothing is faced. (An X start outside the contour start is
-    refused at allowance 0: test_zero_allowance_refuses_x_start_outside_the_contour.)
+    finished, so nothing is faced. (An X start outside the contour start posts
+    too since issue #24: test_zero_allowance_x_start_outside_the_contour_now_posts.)
     """
     tool = tool or (ID_TOOL if mode == "id" else OD_TOOL)
     if stock_dia is None:
@@ -378,37 +378,60 @@ def _refusals(result):
 
 
 @pytest.mark.parametrize("case", ["straight", "chamfer"])
-def test_zero_allowance_refuses_x_start_outside_the_contour(case):
-    """Allowance 0 with an OD X start outside the contour start (no facing):
-    the cleanup planner drops the contour's first point and runs from X start
-    straight to the next one - a cone from Ø1.0 at Z0 to Ø.9 at Z-.4, found by
-    the rs274 cut-region check (issue #14). Refused, with the fix in words."""
+def test_zero_allowance_x_start_outside_the_contour_now_posts(case):
+    """Allowance 0 with an OD X start outside the contour start (no facing).
+    The cleanup used to drop the contour's first point and run from X start
+    straight to the next one (a cone, issue #14), so PR #21 refused these. Since
+    issue #24 the cleanup feeds inward along the face to the first point, so
+    the safety net (pipeline._contour_start_missed) has nothing to refuse."""
     if case == "straight":
         result, _ = _plan(mode="od", x_profile=0.900, x_start=1.000, allow=0.0,
                           od_x_start=1.000, tool=OD_ROUGH)
+        start = (0.900, 0.0)
     else:
         result = _chamfer_od(0.0)
-    assert result.status == PipelineStatus.BLOCKED_BY_ERROR
-    assert result.plan_result is None
-    (refusal,) = _refusals(result)
-    assert "X start" in refusal.recommendation and "finish allowance" in refusal.recommendation
+        start = (1.100, 0.0)
+    assert result.status in OK, [v.message for v in result.validations]
+    assert not _refusals(result)
+    (cleanup,) = result.plan_result.cleanup_passes
+    path = [(cleanup.x_level, cleanup.z_start)] + [(m.x, m.z) for m in cleanup.moves]
+    assert any(abs(x - start[0]) < 1e-9 and abs(z - start[1]) < 1e-9 for x, z in path), path
 
 
-@pytest.mark.parametrize("stock_dia,od_x_start,refused", [
-    (0.90099, 0.90099, True),   # review of PR #21: posted X0.9010 Z0 -> X0.9000 Z-.4, a taper
-    (0.90004, 0.90004, True),   # inch X0.9000, but metric X22.861 vs X22.860: shows in metric
-    (0.90001, 0.90001, False),  # prints X0.9000 / X22.860 in both units: the same program
-    (1.00000, 0.90000, False),  # X start exactly on the contour start (stock 1.0 roughed)
+@pytest.mark.parametrize("od_x_start,refused", [
+    (0.90099, True),    # review of PR #21: X0.9010 Z0 -> X0.9000 Z-.4, a taper
+    (0.90004, True),    # inch X0.9000, but metric X22.861 vs X22.860: shows in metric
+    (0.90001, False),   # prints X0.9000 / X22.860 in both units: the same program
 ])
-def test_zero_allowance_contour_start_is_judged_as_printed(stock_dia, od_x_start, refused):
-    """The start check compares the way the writer prints (inch .4f and metric
-    .3f), so any X start mismatch that would show in the program is refused."""
+def test_contour_start_safety_net_judges_as_printed(od_x_start, refused):
+    """The safety net itself, on a cleanup pass with its inward face leg taken
+    out (what the planner produced before issue #24): a start mismatch that
+    would show in the program, in either unit, is refused."""
+    from dataclasses import replace
+    from pipeline.pipeline import _contour_start_missed
+    result, _ = _plan(mode="od", x_profile=0.900, x_start=od_x_start, allow=0.0,
+                      od_x_start=od_x_start, tool=OD_ROUGH)
+    pr = result.plan_result
+    (cleanup,) = pr.cleanup_passes
+    legless = replace(cleanup, moves=[m for m in cleanup.moves if m.z < -1e-9])
+    assert _contour_start_missed([cleanup], pr.profile, pr.stock) is None
+    refusal = _contour_start_missed([legless], pr.profile, pr.stock)
+    assert (refusal is not None) == refused
+    if refused:
+        assert "X start" in refusal.recommendation and "finish allowance" in refusal.recommendation
+
+
+@pytest.mark.parametrize("stock_dia,od_x_start", [
+    (0.90099, 0.90099),   # review of PR #21 (refused there; posts since issue #24)
+    (0.90004, 0.90004),   # inch X0.9000, metric X22.861 vs X22.860
+    (0.90001, 0.90001),   # prints X0.9000 / X22.860 in both units
+    (1.00000, 0.90000),   # X start exactly on the contour start (stock 1.0 roughed)
+])
+def test_zero_allowance_surface_pass_is_the_profile_as_printed(stock_dia, od_x_start):
+    """Whatever the X start near the profile, the surface pass cuts only at the
+    profile's printed diameter, in both units: no taper."""
     result, _ = _plan(mode="od", x_profile=0.900, x_start=stock_dia, allow=0.0,
                       od_x_start=od_x_start, tool=OD_ROUGH)
-    if refused:
-        assert result.status == PipelineStatus.BLOCKED_BY_ERROR
-        assert len(_refusals(result)) == 1
-        return
     assert result.status in OK, [v.message for v in result.validations]
     assert not _refusals(result)
     for unit in ("inch", "metric"):
@@ -422,7 +445,7 @@ def test_zero_allowance_contour_start_is_judged_as_printed(stock_dia, od_x_start
 
 
 def test_x_start_outside_the_contour_still_posts_as_a_finish_only_pass():
-    """The refusal's alternative: the same job with the allowance = the removal."""
+    """The same job with the allowance = the removal posts as a finish-only pass."""
     result, _ = _plan(mode="od", x_profile=0.900, x_start=1.000, allow=0.100,
                       od_x_start=1.000, tool=OD_ROUGH, finish_tool=OD_FINISH)
     assert result.status in OK, [v.message for v in result.validations]

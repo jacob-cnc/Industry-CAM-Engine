@@ -10,7 +10,9 @@ writer's, unchanged (each one's history is in its comment):
     face leads, an OD drop onto the face, a lead over an already-finished face);
   * comp entry: straight down the wall line; for an OD contour starting with
     a face (or at the centre) one nose radius before the start (+.002 past
-    centre); collinear with a sloped first cut;
+    centre); collinear with a sloped first cut, except an OD face chamfer
+    approached from an X start outside it: straight down onto its start
+    (owner 2026-12-10);
   * a sliver first move is protected by ending the entry higher, in air;
   * arc pieces are re-joined (the kernel splits arcs <= 90 deg);
   * concave arcs no larger than the nose radius are cut as sharp corners;
@@ -35,7 +37,7 @@ from geometry.kernel import line_intersection, short_sweep
 from models.constants import CONTOUR_FEED_IN_DIA  # noqa: F401  (documented: the writer's feed-in)
 from models.moves import MoveType
 from models.results import CompContour, SharpenedCorner
-from models.tool import ToolDirection
+from models.tool import ToolDirection, nose_centre_offset
 
 Point = Tuple[float, float]
 
@@ -44,6 +46,9 @@ Point = Tuple[float, float]
 CENTRE_OVERSHOOT = 0.002
 # Extra length of the comp entry / lead-out move beyond 2 x TNR (inches).
 COMP_ENTRY_MARGIN = 0.010
+# A straight-down entry onto an OD face chamfer stands while the sliver it
+# leaves at the face/chamfer edge is below this (owner 2026-12-10, inches).
+EDGE_SLIVER_LIMIT = 0.002
 # A concave arc this close to the nose radius (or smaller) has no usable
 # cutter-comp offset path (offset radius <= 0.0001").
 SMALL_CONCAVE_ARC_MARGIN = 0.0001
@@ -84,6 +89,7 @@ def plan_comp_contour(moves, start: Point, tool, is_id: bool, z_clear_stock: flo
 
     # Contour start: skip approach artefacts at the head of the pass.
     k, px, pz = 0, sx, sz
+    od_air_lead = False          # an OD inward lead from X start was skipped as air
     while k < len(moves) and moves[k].move_type in (MoveType.FEED, MoveType.RAPID):
         mv = moves[k]
         if abs(mv.x - px) < 1e-9 and abs(mv.z - pz) < 1e-9:   # zero length
@@ -114,10 +120,20 @@ def plan_comp_contour(moves, start: Point, tool, is_id: bool, z_clear_stock: flo
         # a lead moving INWARD from X start to the contour start runs over the
         # finished face in air. Kept, comp treated it as a wall and stopped the
         # nose short of a face chamfer (the ID mouth-chamfer problem, mirrored).
+        # The same holds whenever such a lead runs at or in front of Z0 (OD X
+        # start outside the first point, issue #24): it runs inside X start,
+        # where no stock stands proud of Z0 (owner 2026-11-12,
+        # validation/rapid_collision.material_at_start), and over the face band
+        # outside X start only at its faced level, Z0+fin. Kept as a cut, comp
+        # made the corner at the contour start an inside corner and the nose
+        # stopped short of a face chamfer or rounded edge (CI 2026-12-09, the
+        # finish pass left up to .03 of the chamfer's allowance).
         mostly_radial = abs(mv.x - px) / 2.0 > 5.0 * abs(mv.z - pz)
-        if not is_id and mostly_radial and mv.x < px - 1e-9 and face_at_z0:
+        in_front = pz >= -1e-9 and mv.z >= -1e-9
+        if not is_id and mostly_radial and mv.x < px - 1e-9 and (face_at_z0 or in_front):
             px, pz = mv.x, mv.z
             k += 1
+            od_air_lead = True
             continue
         tiny_axial = abs(mv.x - px) < 1e-9 and 0 < abs(mv.z - pz) < max(2.0 * r, 0.005)
         nxt_radial = (k + 1 < len(moves) and abs(moves[k + 1].z - mv.z) < 1e-9)
@@ -175,7 +191,35 @@ def plan_comp_contour(moves, start: Point, tool, is_id: bool, z_clear_stock: flo
     # lead (a face move .001 off level) would be extended almost flat and
     # far out - that sent an entry to X18.2 (caught 2026-11-11, never released).
     collinear = False
-    if (comp_code != "G40" and not od_face_entry and first is not None
+    # OD face chamfer with X start at or outside its start (the lead in from X
+    # start skipped as air above, or none): owner 2026-12-10, come down at the
+    # chamfer start's X from +Z, straight -Z onto it, then along the chamfer -
+    # any allowance, whether or not a facing pass ran before. With comp on the
+    # programmed entry X is the contour point; LinuxCNC makes the
+    # -Z-to-chamfer corner an inside corner, which needs only R*tan(angle/2) of
+    # the entry (<= R up to a 90 deg turn; the entry is >= 2R +
+    # COMP_ENTRY_MARGIN, checked below). Replaces the collinear entry there,
+    # unless that corner would leave a sliver of EDGE_SLIVER_LIMIT or more at
+    # the face/chamfer edge (owner 2026-12-10): then the collinear entry, which
+    # reaches the corner, and a note. X start inside the chamfer start (a lead
+    # outward along the face) is unchanged.
+    chamfer_drop = (not is_id and not od_face_entry and first is not None
+                    and first.move_type == MoveType.FEED
+                    and first.x > px + 1e-9 and first.z < pz - 1e-9 and pz >= -1e-9
+                    and (od_air_lead or sx >= px - 1e-9))
+    edge_sliver = 0.0
+    if chamfer_drop and comp_code != "G40":
+        turn = math.atan2((first.x - px) / 2.0, pz - first.z)     # from the -Z entry
+        sliver = entry_corner_sliver(r, turn)
+        if sliver >= EDGE_SLIVER_LIMIT:
+            chamfer_drop, edge_sliver = False, sliver
+    if chamfer_drop and comp_code == "G40" and r > 0.0:
+        # Comp off: LinuxCNC drives the imaginary tip. Put the nose's lowest X
+        # on the chamfer start's X (nose centre one R outside it); for the OD
+        # corners Q1/Q2/Q6 that tip X IS the chamfer start's X.
+        entry_x = px + 2.0 * (r - nose_centre_offset(tool)[0])
+        od_face_entry = abs(entry_x - px) > 1e-9   # then step onto the chamfer start
+    if (comp_code != "G40" and not od_face_entry and not chamfer_drop and first is not None
             and first.move_type == MoveType.FEED
             and abs(first.x - px) > 1e-9 and first.z < pz - 1e-9):
         ur, uz = (first.x - px) / 2.0, first.z - pz
@@ -187,8 +231,32 @@ def plan_comp_contour(moves, start: Point, tool, is_id: bool, z_clear_stock: flo
             collinear = is_id or entry_x >= 0.0     # never past the centreline on OD
             if not collinear:
                 entry_x, entry_z = px, pz
+    if edge_sliver > 0.0 and not collinear:
+        # Neither entry is acceptable: straight down leaves the sliver, and a
+        # first cut steeper than 75 deg from the Z axis (< 15 deg off radial)
+        # has no collinear entry. Fail closed (owner limit 2026-12-10).
+        deg = math.degrees(turn)
+        r_max = EDGE_SLIVER_LIMIT / entry_corner_sliver(1.0, turn)
+        name = label[:-len(": move")] if label.endswith(": move") else label.replace(" move", "")
+        raise ValueError(
+            f"{name}: the first cut from X{px:.4f} Z{pz:.4f} is {deg:.1f} deg from the Z "
+            f"axis. With nose R{r:.4f}, a straight-down comp entry onto it would leave a "
+            f"predicted {sliver:.5f} sliver at the face edge (the limit is "
+            f"{EDGE_SLIVER_LIMIT:.4f}), and a cut that steep has no in-line entry. Use a "
+            f"tool with a nose radius of {math.floor(r_max * 1e4) / 1e4:.4f} or less for "
+            "this angle, or make the first cut no steeper than 75 deg from the Z axis.")
 
     contour = merge_arc_pieces(moves[k:], (px, pz))
+    if chamfer_drop:
+        # The cleanup's chamfer can arrive in two collinear pieces (the
+        # face-level extension, then the offset edge). LinuxCNC ends the entry
+        # R*tan(angle/2) along the chamfer; a first piece shorter than that
+        # would be run backwards after the corner. Cut it as one line.
+        while (len(contour) > 1 and contour[0].move_type == MoveType.FEED
+               and contour[1].move_type == MoveType.FEED
+               and abs(contour[1].feed - contour[0].feed) < 1e-12
+               and _collinear_on((px, pz), contour[0], contour[1])):
+            contour = contour[1:]
     sharpened: List[SharpenedCorner] = []
     if comp_code != "G40":
         contour, sharpened = sharpen_small_concave_arcs(contour, (px, pz), r, comp_code, label)
@@ -223,7 +291,44 @@ def plan_comp_contour(moves, start: Point, tool, is_id: bool, z_clear_stock: flo
     return CompContour(comp_code=comp_code, nose_radius=tool.nose_radius, feed=feed,
                        start=(px, pz), entry=(entry_x, entry_z), z_clear=z_clear,
                        collinear=collinear, face_entry=od_face_entry,
-                       contour=tuple(contour), sharpened=tuple(sharpened), lead_out=lead)
+                       contour=tuple(contour), sharpened=tuple(sharpened), lead_out=lead,
+                       edge_sliver=edge_sliver)
+
+
+def entry_corner_sliver(r: float, turn: float) -> float:
+    """Material a straight -Z comp entry leaves at the face edge of an OD
+    chamfer (inches, normal to the chamfer); 0 for no nose radius.
+
+    ``r`` = nose radius, ``turn`` = the chamfer's angle from the Z axis
+    (radians, 0 < turn < 90 deg): the turn from the -Z entry onto the chamfer.
+    In (Z, X-radius), chamfer start at the origin, part below the chamfer and
+    behind the face Z = 0. LinuxCNC's G42 inside corner puts the nose centre
+    where it touches both lines: on the entry offset line X = r, at
+    Z = r*tan(turn/2) (in front of the face). The nose meets the face plane at
+    X = r - sqrt(r^2 - (r*tan(turn/2))^2), so the face/chamfer edge keeps a
+    sliver between the chamfer, the face plane and the nose arc. Its thickest
+    point is that face crossing:
+
+        sliver = r * (1 - sqrt(1 - tan^2(turn/2))) * cos(turn)
+
+    e.g. .0010 for R.016 at 45 deg, .0029 for R.031 at 60 deg. Owner
+    2026-12-10: below EDGE_SLIVER_LIMIT the straight-down entry stands.
+    """
+    if r <= 0.0 or not 0.0 < turn < math.pi / 2.0:
+        return 0.0
+    t = math.tan(turn / 2.0)
+    return r * (1.0 - math.sqrt(1.0 - t * t)) * math.cos(turn)
+
+
+def _collinear_on(start: Point, a, b, tol: float = 1e-6) -> bool:
+    """Do the lines start->a and a->b run on one line, the same way?"""
+    d1 = ((a.x - start[0]) / 2.0, a.z - start[1])
+    d2 = ((b.x - a.x) / 2.0, b.z - a.z)
+    l1, l2 = math.hypot(*d1), math.hypot(*d2)
+    if l1 < 1e-9 or l2 < 1e-9:
+        return False
+    cross = (d1[0] * d2[1] - d1[1] * d2[0]) / (l1 * l2)
+    return abs(cross) < tol and d1[0] * d2[0] + d1[1] * d2[1] > 0.0
 
 
 def merge_arc_pieces(moves, start: Point, tol: float = 1e-6) -> list:
