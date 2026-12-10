@@ -600,13 +600,16 @@ class Tools_Tab(QWidget):
         self.refresh_current_tool_display()
 
     def _live_table_path(self):
-        ini_name = os.environ.get("INI_FILE_NAME") or getattr(self._linuxcnc_stat, "ini_filename", None)
-        if not ini_name or not os.path.isfile(ini_name):
-            raise RuntimeError("Live tool table requires the active INI_FILE_NAME; no settings-path fallback is allowed.")
-        table_name = linuxcnc.ini(ini_name).find("EMCIO", "TOOL_TABLE")
-        if not table_name:
-            raise RuntimeError("Active INI has no [EMCIO] TOOL_TABLE.")
-        return os.path.realpath(os.path.join(os.path.dirname(os.path.abspath(ini_name)), os.path.expanduser(table_name)))
+        """The tool table the active INI names (hal/machine_config: the one
+        lookup the Program tab's checks use too). No settings-path fallback."""
+        from hal.machine_config import resolve
+        cfg = resolve(self._linuxcnc_stat)
+        if not cfg.online:
+            raise RuntimeError("Live tool table requires the active INI_FILE_NAME; "
+                               "no settings-path fallback is allowed.")
+        if not cfg.usable:
+            raise RuntimeError(f"Live tool table: {cfg.problem}. No settings-path fallback is allowed.")
+        return cfg.tool_table_path
 
     def _require_idle_table_edit(self):
         self._linuxcnc_stat.poll()

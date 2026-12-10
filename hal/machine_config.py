@@ -1,9 +1,10 @@
 """Which LinuxCNC configuration (INI + tool table) the GUI trusts (audit 1.4).
 
 Online (LinuxCNC running) the answer is the INI LinuxCNC was started with -
-INI_FILE_NAME, else linuxcnc.stat().ini_filename, the same order the Tools tab
-uses for the live tool table (gui/tools_tab.py _live_table_path) - and that
-INI's [EMCIO] TOOL_TABLE, relative to the INI's folder. If either can't be read
+INI_FILE_NAME, else linuxcnc.stat().ini_filename - and that INI's [EMCIO]
+TOOL_TABLE, relative to the INI's folder. This is the ONE copy of that lookup:
+the Tools tab's live table (gui/tools_tab.py _live_table_path), the threading
+limits, preview, cycle time and the gouge / rapid check all use it. If either can't be read
 the config carries a `problem` and the caller fails closed (threading refused)
 or says the result is unavailable (preview, cycle time). There is no fallback
 to the checkout's files while online.
@@ -47,6 +48,24 @@ class MachineConfig:
                 f"and tool table {self.tool_table_path}")
 
 
+def _tool_table_entry(ini: str) -> str:
+    """[EMCIO] TOOL_TABLE as LinuxCNC reads it: its own INI reader
+    (linuxcnc.ini) where the bindings are installed - always on the lathe -
+    else configparser (tests, a dev PC with INI_FILE_NAME set)."""
+    try:
+        import linuxcnc
+    except ImportError:
+        linuxcnc = None
+    if linuxcnc is not None:
+        return (linuxcnc.ini(ini).find("EMCIO", "TOOL_TABLE") or "").strip()
+    cp = configparser.ConfigParser(strict=False, interpolation=None,
+                                   inline_comment_prefixes=("#", ";"))
+    cp.optionxform = str
+    with open(ini) as fh:
+        cp.read_string(fh.read())
+    return cp.get("EMCIO", "TOOL_TABLE").strip()
+
+
 def _offline() -> MachineConfig:
     return MachineConfig(False, REPO_INI, REPO_TOOL_TABLE, "repo checkout (offline)")
 
@@ -71,14 +90,9 @@ def resolve(stat=None, env=None) -> MachineConfig:
         return broken("LinuxCNC did not report its INI file")
     if not os.path.isfile(ini):
         return broken(f"the active INI {ini} ({source}) is not a readable file")
-    cp = configparser.ConfigParser(strict=False, interpolation=None,
-                                   inline_comment_prefixes=("#", ";"))
-    cp.optionxform = str
     try:
-        with open(ini) as fh:
-            cp.read_string(fh.read())
-        table = cp.get("EMCIO", "TOOL_TABLE").strip()
-    except (OSError, UnicodeDecodeError, configparser.Error) as exc:
+        table = _tool_table_entry(ini)
+    except Exception as exc:                    # any reader failure: fail closed
         return broken(f"can't read [EMCIO] TOOL_TABLE from the active INI {ini}: {exc}")
     if not table:
         return broken(f"the active INI {ini} has an empty [EMCIO] TOOL_TABLE")
