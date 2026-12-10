@@ -13,8 +13,8 @@ from models.profile import (
     ClosedProfile, ProfileMove, SegmentType, MachiningMode,
     CornerBreak, CornerBreakType,
 )
-from models.stock import StockDef
-from models.params import RoughingParams, FinishingParams, RoughingStrategy
+from models.stock import StockDef, legacy_facing, on_face_side
+from models.params import RoughingParams, FinishingParams, RoughingStrategy, FacingParams
 from models.tool import ToolDef
 
 
@@ -42,6 +42,7 @@ def build_from_fields(
     corner_breaks: Optional[List[Optional[dict]]] = None,
     stock_back_z: Optional[float] = None,
     finish_spring_pass: bool = False,
+    facing: Optional[FacingParams] = None,
 ) -> Tuple[ClosedProfile, StockDef, RoughingParams, FinishingParams]:
     """Convert raw UI field values into typed dataclasses.
 
@@ -68,6 +69,9 @@ def build_from_fields(
         x_park: X park position (diameter)
         z_park: Z park position (inches)
         corner_breaks: Optional list of corner break dicts
+        facing: The block's facing settings (issue #26). None: derived from
+            x_start / z_start as a program saved before issue #26 meant them
+            (models.stock.legacy_facing); otherwise x_start / z_start are unused.
 
     Returns:
         Tuple of (ClosedProfile, StockDef, RoughingParams, FinishingParams)
@@ -124,17 +128,27 @@ def build_from_fields(
             "drill first.")
     _check_stock_size(profile, stock_dia, pilot_hole_dia, fin_allowance)
 
+    if facing is None:
+        # No facing settings (a program saved before issue #26, or a caller
+        # that only knows X Start / Z Start): what they meant then.
+        facing = legacy_facing(machining_mode, x_start, z_start, fin_allowance,
+                               stock_dia, pilot_hole_dia, profile.segments[0].x)
+    _check_facing(facing, profile, machining_mode, stock_dia, pilot_hole_dia,
+                  fin_allowance, doc_dia)
+    stock_x_start, stock_z_start, face_at_z0 = engine_start(facing, fin_allowance)
+
     stock = StockDef(
         diameter=stock_dia,
-        x_start=x_start,
-        z_start=_safe_z_start(z_start, fin_allowance),
-        face_at_z0=z_start <= fin_allowance / 2.0 + 0.001,
+        x_start=stock_x_start,
+        z_start=stock_z_start,
+        face_at_z0=face_at_z0,
         z_end=operation_z_end,
         back_face_z=stock_back_z,
         mode=machining_mode,
         x_park=x_park,
         z_park=z_park,
         pilot_hole_dia=pilot_hole_dia,
+        facing=facing,
     )
 
     roughing = RoughingParams(
@@ -155,6 +169,91 @@ def build_from_fields(
     )
 
     return profile, stock, roughing, finishing
+
+
+def stock_in_front(facing: FacingParams, fin_allowance: float) -> bool:
+    """Does stock stand in front of Z0 that this block faces? Only when a face
+    operation is on (Face roughing or Finish with Facing) and Stock face Z is
+    above the allowance (the threshold Z Start always used). With both off the
+    face is at Z0: Z is touched off on the faced end (owner 2026-12-10)."""
+    return ((facing.face_roughing or facing.finish_with_facing)
+            and facing.stock_face_z > fin_allowance / 2.0 + 0.001)
+
+
+def engine_start(facing: FacingParams, fin_allowance: float):
+    """(x_start, z_start, face_at_z0) for StockDef from the facing settings.
+
+    x_start is where the cleanup / finish contours start: Face limit X when
+    Finish with Facing is on (they run out along the face into the profile),
+    else the approach X. z_start is the approach Z, never below the stock face
+    when stock stands in front of Z0. For a program saved before issue #26
+    (legacy_facing) these are exactly its old X Start, _safe_z_start(Z Start)
+    and face_at_z0, so it generates the same G-code.
+    """
+    x_start = facing.face_limit_x if facing.finish_with_facing else facing.approach_x
+    approach = _safe_z_start(facing.approach_z, fin_allowance)
+    if stock_in_front(facing, fin_allowance):
+        return x_start, max(facing.stock_face_z, approach), False
+    return x_start, approach, True
+
+
+def _check_facing(facing: FacingParams, profile: ClosedProfile, mode: MachiningMode,
+                  stock_dia: float, pilot_hole_dia: float, fin_allowance: float,
+                  doc_dia: float) -> None:
+    """Plain refusals for facing settings that cannot be cut (issue #26), before
+    planning. Raises ValueError naming the numbers and the fix."""
+    from math import isfinite
+    from models.constants import TOLERANCE
+    for name, v in (("Stock face Z", facing.stock_face_z), ("Face limit X", facing.face_limit_x),
+                    ("Approach X", facing.approach_x), ("Approach Z", facing.approach_z)):
+        if not isfinite(v):
+            raise ValueError(f"{name} must be a real number. Got: {v!r}")
+    is_id = mode == MachiningMode.ID
+    fx = profile.segments[0].x
+    fl = facing.face_limit_x
+    # Finish with Facing starts the finishing contour on the face at Face limit
+    # X, so Face limit X must be on the face side of the first point. Face
+    # roughing alone with Face limit X at or outside it faces only the ring
+    # outside Face limit X: allowed, with a Generate note (pipeline
+    # _facing_notes) - that is what every program saved with Z Start above the
+    # allowance and X Start at or outside the first point did, including the
+    # 2026-12-10 chamfer-entry cases (X start at / outside the chamfer start).
+    if facing.finish_with_facing and not on_face_side(mode, fl, fx):
+        if is_id:
+            raise ValueError(
+                f"Face limit X (\u00d8{fl:.4f}) is at or inside the bore's first point "
+                f"(\u00d8{fx:.4f}). With Finish with Facing on, the cleanup and finish start "
+                f"on the face at Face limit X and run in along it into the bore, so Face "
+                f"limit X must be larger than \u00d8{fx:.4f}. Set it there, or turn Finish "
+                f"with Facing off.")
+        raise ValueError(
+            f"Face limit X (\u00d8{fl:.4f}) is at or outside the profile's first point "
+            f"(\u00d8{fx:.4f}). With Finish with Facing on, the cleanup and finish start on "
+            f"the face at Face limit X, the face's inner diameter (0 for the whole end), "
+            f"and run out along it into the profile, so Face limit X must be smaller than "
+            f"\u00d8{fx:.4f}. Set it there, or turn Finish with Facing off.")
+    ax = facing.approach_x
+    if not facing.finish_with_facing and (ax > fx + TOLERANCE if is_id else ax < fx - TOLERANCE):
+        side = "outside" if is_id else "inside"
+        need = "at or inside" if is_id else "at or outside"
+        raise ValueError(
+            f"Approach X (\u00d8{ax:.4f}) is {side} the profile's first point (\u00d8{fx:.4f}). "
+            f"With Finish with Facing off the cleanup and finish come in {need} the first "
+            f"point and leave the face alone. Set Approach X to \u00d8{fx:.4f}"
+            f"{' or smaller (the pilot hole)' if is_id else ' or larger (the stock diameter)'}, "
+            "or turn Finish with Facing on.")
+    fin_r = fin_allowance / 2.0
+    if facing.finish_with_facing and not facing.face_roughing and stock_in_front(facing, fin_allowance):
+        face_stock = facing.stock_face_z - fin_r
+        step = doc_dia / 2.0
+        if face_stock > step + TOLERANCE:
+            raise ValueError(
+                f"The face has {face_stock:.4f} of stock (Stock face Z "
+                f"{facing.stock_face_z:+.4f} down to Z0 + the allowance {fin_r:.4f}). With "
+                f"Face roughing off the cleanup takes it in one cut, and it can take up to "
+                f"one roughing step, {step:.4f} (half the roughing DOC {doc_dia:.4f}, the "
+                f"depth a face pass takes). Turn on Face roughing, or set Stock face Z to "
+                f"the actual bar end.")
 
 
 def _safe_z_start(z_start: float, fin_allowance: float) -> float:
