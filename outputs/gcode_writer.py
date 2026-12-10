@@ -272,7 +272,23 @@ class GCodeWriter:
         lines.append("")
 
         # === FACE PASSES ===
-        if pr.face_passes:
+        facing = getattr(pr.stock, "facing", None)
+        if pr.face_passes and facing is not None and facing.feed_direction.value == "z":
+            # Feed in Z columns (issue #26): each pass carries its whole motion
+            # (in front of the face, plunge, 45 deg pull-off, back out), as
+            # planned and validated by the pipeline.
+            lines.append(f"; === FACE PASSES ({len(pr.face_passes)} passes, feed in Z) ===")
+            for i, p in enumerate(pr.face_passes):
+                labels = (f"Face pass {i+1}: in front of the face at X{p.x_level:.4f}",
+                          f"Face pass {i+1}: feed Z to {p.z_end:.4f}",
+                          f"Face pass {i+1}: 45 deg pull-off",
+                          f"Face pass {i+1}: retract Z")
+                for k, move in enumerate(p.moves):
+                    line = self._emit_move(move, labels[min(k, len(labels) - 1)])
+                    if line:
+                        lines.append(line)
+            lines.append("")
+        elif pr.face_passes:
             lines.append(f"; === FACE PASSES ({len(pr.face_passes)} passes) ===")
             lines.append(self._rapid(safe_x, pr.stock.z_start, f"Approach: {'Pilot hole' if is_id else 'Stock OD'}, Z_start"))
             self._x = safe_x

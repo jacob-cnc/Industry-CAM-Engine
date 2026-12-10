@@ -11,9 +11,9 @@ from dataclasses import dataclass, replace
 from typing import List, Tuple
 
 from models.profile import ClosedProfile, MachiningMode
-from models.stock import StockDef
+from models.stock import StockDef, face_inner_x, on_face_side
 from models.tool import ToolDef
-from models.params import RoughingParams, FinishingParams, RoughingStrategy
+from models.params import RoughingParams, FinishingParams, RoughingStrategy, FaceFeed
 from models.moves import ToolMove, MoveType, PassType
 from models.results import PlanResult, TurningPass
 from models.validation import ValidationResult, PipelineResult, PipelineStatus, Severity
@@ -217,8 +217,9 @@ def _execute(
     skip_face = False
     if profile.mode == MachiningMode.ID and len(profile.segments) >= 1:
         first_seg_x = profile.segments[0].x
-        if abs(stock.x_start - first_seg_x) < TOLERANCE:
+        if abs(face_inner_x(stock) - first_seg_x) < TOLERANCE:
             skip_face = True
+    all_validations.extend(_facing_notes(stock, roughing_params, profile))
 
     if skip_face:
         face_passes = []
@@ -316,6 +317,7 @@ def _execute(
         all_passes, profile.mode, stock, zone_query, roughing_params.strategy
     )
     transitions = _with_rough_links(all_passes, transitions)
+    transitions = _with_face_columns(all_passes, transitions, stock)
 
     # Persist contour exits and incoming finish links so output uses validated
     # motion, including the final contour's exit before travel to park.
@@ -676,6 +678,73 @@ def _with_rough_links(all_passes, transitions):
         moves += list(b.approach_moves) if b_rough else list(t.moves)
         out[k] = replace(t, moves=moves)
     return out
+
+
+def _face_columns(stock: StockDef) -> bool:
+    """Is face roughing planned as Feed in Z columns (issue #26)?"""
+    facing = getattr(stock, "facing", None)
+    return facing is not None and facing.feed_direction == FaceFeed.Z
+
+
+def _with_face_columns(all_passes, transitions, stock: StockDef):
+    """No transition between two Feed in Z face columns: each column's moves
+    already run from in front of the face, down, and back out
+    (planners/face_planner.FacePlanner._columns), and the writer emits them as
+    they are, so the moves validated are the moves emitted."""
+    if not _face_columns(stock):
+        return transitions
+    out = list(transitions)
+    for k, t in enumerate(out):
+        if all_passes[k].pass_type == PassType.FACE and all_passes[k + 1].pass_type == PassType.FACE:
+            out[k] = replace(t, moves=[])
+    return out
+
+
+def _facing_notes(stock: StockDef, roughing_params: RoughingParams,
+                  profile: ClosedProfile) -> List[ValidationResult]:
+    """Generate notes for facing settings that cut less than they might suggest
+    (issue #26): Face roughing with nothing in front of Z0, and a face left
+    with its allowance because Finish with Facing is off."""
+    facing = getattr(stock, "facing", None)
+    if facing is None:
+        return []
+    notes = []
+    if facing.face_roughing and stock.face_at_z0:
+        notes.append(ValidationResult(
+            severity=Severity.WARNING, category="planning",
+            message=(f"Face roughing is on, but Stock face Z ({facing.stock_face_z:+.4f}) is "
+                     f"at Z0 or behind it (within the allowance), so there is nothing in "
+                     f"front of the face to rough. No face passes are planned."),
+            recommendation="Set Stock face Z to where the bar end is, or turn Face roughing off.",
+            consequence="The program has no face passes.",
+        ))
+    first_x = profile.segments[0].x if profile.segments else None
+    ring_only = (facing.face_roughing and not stock.face_at_z0 and first_x is not None
+                 and not on_face_side(profile.mode, facing.face_limit_x, first_x))
+    if ring_only:
+        inner = "inside" if profile.mode == MachiningMode.OD else "outside"
+        notes.append(ValidationResult(
+            severity=Severity.WARNING, category="planning",
+            message=(f"Face roughing stops at Face limit X \u00d8{facing.face_limit_x:.4f}, "
+                     f"{'at or outside' if inner == 'inside' else 'at or inside'} the profile's "
+                     f"first point \u00d8{first_x:.4f}: only the ring beyond it is faced. The "
+                     f"face {inner} Face limit X is taken as already at Z0."),
+            recommendation=("Nothing to change if that face was faced before. To face it here, "
+                            f"set Face limit X {inner} \u00d8{first_x:.4f}."),
+            consequence=f"The face {inner} Face limit X is not cut by this block.",
+        ))
+    elif (facing.face_roughing and not facing.finish_with_facing
+            and roughing_params.fin_allowance > 0 and not stock.face_at_z0):
+        notes.append(ValidationResult(
+            severity=Severity.WARNING, category="planning",
+            message=(f"Finish with Facing is off: face roughing leaves the face at Z0 + the "
+                     f"allowance ({roughing_params.fin_allowance / 2.0:.4f}), and the cleanup "
+                     f"and finish do not cut the face."),
+            recommendation=("Turn Finish with Facing on to finish the face and the profile "
+                            "in one contour, or face it in another block."),
+            consequence="The allowance stays on the face.",
+        ))
+    return notes
 
 
 def _plan_comp_contours(all_passes, profile, stock, tool, finish_tool, zone_query):
