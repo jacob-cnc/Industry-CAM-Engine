@@ -757,15 +757,16 @@ def _execute_facing_only(profile: ClosedProfile, stock: StockDef, tool: ToolDef,
     Every move's nose is checked against the rectangle and the clearance
     before output (fail closed); rs274 runs the program in CI.
     """
-    from dataclasses import replace as _replace
     from models.stock import facing_rect
-    from planners.face_planner import rect_nose, rect_nose_limits, rect_tip
+    from planners.face_planner import (FACE_PULL, FACE_Z_CLEAR, RECT_ENTRY, rect_nose,
+                                       rect_nose_limits, rect_tip)
     facing = stock.facing
     xs, xe, zs, ze = facing_rect(stock)
     is_id = profile.mode == MachiningMode.ID
     R = tool.nose_radius
     validations: List[ValidationResult] = []
-    z_clear = facing.approach_z if facing.approach_z >= zs + 0.010 else zs + 0.050
+    z_clear = (facing.approach_z if facing.approach_z >= zs + RECT_ENTRY
+               else zs + FACE_Z_CLEAR)
     edge = stock.pilot_hole_dia if is_id else stock.diameter
     if (xs < edge - TOLERANCE) if is_id else (xs > edge + TOLERANCE):
         validations.append(ValidationResult(
@@ -798,7 +799,7 @@ def _execute_facing_only(profile: ClosedProfile, stock: StockDef, tool: ToolDef,
         # Out at X start by a 45 deg pull-off back over the face just cut: straight
         # up, the nose would rub up the X start wall through the cusp left between
         # this pass and the roughing's last level there.
-        pull = min(0.010, abs(c_xs - c_xe))
+        pull = min(FACE_PULL, abs(c_xs - c_xe))
         back = c_xs + (pull if c_xe > c_xs else -pull)
         moves = [mv(MoveType.RAPID, c_xe, z_clear + R, k), mv(MoveType.FEED, c_xe, level + R, k),
                  mv(MoveType.FEED, c_xs, level + R, k),

@@ -26,7 +26,7 @@ def _chamfer_bore_code():
                   dict(x=3.099, z=-0.56), dict(x=2.95, z=-0.56)],
         stock_dia=4, x_start=2.95, z_start=0.1, pilot_hole_dia=2.95,
         doc_dia=0.045, feed=0.01, fin_allowance=0.003, spindle_rpm=64,
-        finish_passes=2, finish_doc_dia=0.0015, finish_feed=0.008)
+        finish_passes=2, finish_feed=0.008)
     fields["tool_def"] = BAR
     p, s, r, f = build_from_fields(**fields)
     result = execute(p, s, BAR, r, f)

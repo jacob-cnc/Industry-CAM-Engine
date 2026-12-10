@@ -656,7 +656,6 @@ class MachiningGraphWidget(pg.PlotWidget):
         """
         if not self._graph_data or not self._graph_data.material_states:
             return
-        ms = self._graph_data.material_states
 
         if progress >= 1.0:
             # Pass complete — show completed state

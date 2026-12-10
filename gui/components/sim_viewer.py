@@ -688,7 +688,6 @@ class SimViewerWidget(QWidget):
             else:
                 # Look ahead in tool_moves for a match (handles cases where
                 # tool_moves has entries that don't correspond to any SimMove)
-                found = False
                 for lookahead in range(1, min(5, n_frames - tm_idx)):
                     f = frames[tm_idx + lookahead]
                     if (abs(sm_x_r - f.x) < COORD_TOL and
@@ -697,7 +696,6 @@ class SimViewerWidget(QWidget):
                         tm_idx = tm_idx + lookahead
                         mapping[sim_idx] = tm_idx
                         tm_idx += 1
-                        found = True
                         break
                 # If no match found, this SimMove has no corresponding tool_move
                 # (e.g., it's from a G-code line that the planner didn't produce)

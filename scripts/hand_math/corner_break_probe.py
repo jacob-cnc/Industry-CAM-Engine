@@ -164,7 +164,6 @@ def part2():
             eng = f"FAILED {type(exc).__name__}: {exc}"
         log = []
         try:
-            pts = [(s_.x, s_.z) for s_ in segs]
             kf = _kernel_on_profile(segs, breaks, log)
             ker = _near(_vertex_kinks(kf), corner, reach)
         except Exception as exc:

@@ -18,10 +18,9 @@ from outputs.gcode_writer import GCodeWriter
 from pipeline.model_builder import build_from_fields
 from pipeline.pipeline import execute
 from tests.integration.test_diagonal_contour_retracts import fields_for
-from tests.fixture_paths import machine_file
+from tests.fixture_paths import machine_file, RS274
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-RS274 = shutil.which("rs274")
 _MOVE = re.compile(r"\bG0?([01])\s+X(-?[\d.]+)\s+Z(-?[\d.]+)")
 CASES = [(mode, passes, spring) for mode in ("od", "id") for passes, spring in ((1, False), (2, True))]
 
@@ -83,7 +82,7 @@ def test_feed_in_is_longer_than_the_measured_x_backlash():
     assert CONTOUR_FEED_IN_DIA > 0.0156          # bench 2026-11-11, total, diameter
 
 
-@pytest.mark.skipif(RS274 is None, reason="LinuxCNC rs274 not installed")
+@pytest.mark.needs_rs274
 @pytest.mark.parametrize("mode", ["od", "id"])
 def test_linuxcnc_interpreter_runs_the_feed_in_program(tmp_path, mode):
     code = GCodeWriter().write(_plan(mode, 2, True))

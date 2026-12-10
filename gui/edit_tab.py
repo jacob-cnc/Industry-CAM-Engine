@@ -819,7 +819,6 @@ class EditTab(QWidget):
                 peck_length=roughing.get("peck_length", None),
                 spindle_rpm=roughing.get("spindle_rpm", 1200.0),
                 finish_passes=int(finishing.get("passes", 1)),
-                finish_doc_dia=finishing.get("doc_dia", 0.002),
                 finish_feed=finishing.get("feed", 0.003),
                 tool_def=tool_def,
             )

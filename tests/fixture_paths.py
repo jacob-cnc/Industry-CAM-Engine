@@ -11,10 +11,14 @@ a groove block needs a grooving tool, F18), T99 QCTP master).
 """
 
 import os
+import shutil
 
 TESTS_DIR = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(TESTS_DIR)
 TEST_TOOL_TABLE = os.path.join(TESTS_DIR, "fixtures", "tool.tbl")
+# LinuxCNC's interpreter, or None. Tests that need it carry
+# @pytest.mark.needs_rs274 (tests/conftest.py skips them without it).
+RS274 = shutil.which("rs274")
 
 
 def machine_file(name: str, repo: str = REPO) -> str:

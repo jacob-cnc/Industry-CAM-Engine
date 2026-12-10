@@ -57,6 +57,29 @@ def pytest_configure(config):
     if running:
         pytest.exit(f"LinuxCNC is running ({running}): the test suite must not run while the "
                     f"machine is up. Shut LinuxCNC down first.", returncode=3)
+    config.addinivalue_line(
+        "markers", "needs_rs274: needs LinuxCNC's rs274 interpreter; skipped without it "
+        "(the lathe-twin CI fails if any such test is skipped there)")
+
+
+# --- rs274 dependence (audit 2.2, 2026-12-10) ------------------------------------
+# One marker for every test that needs LinuxCNC's rs274 interpreter: the GUI's
+# Generate fails closed without it (the gouge / rapid check can't run), and some
+# tests run the program through it themselves. Without rs274 these tests SKIP
+# with a reason that starts "needs_rs274"; the lathe-twin workflow fails the run
+# if any skip reason names rs274, so CI can't pass with them silently skipped.
+from tests.fixture_paths import RS274  # noqa: E402
+
+RS274_SKIP_REASON = "needs_rs274: LinuxCNC's rs274 interpreter is not installed"
+
+
+def pytest_collection_modifyitems(config, items):
+    if RS274 is not None:
+        return
+    skip = pytest.mark.skip(reason=RS274_SKIP_REASON)
+    for item in items:
+        if item.get_closest_marker("needs_rs274") is not None:
+            item.add_marker(skip)
 
 
 @pytest.fixture(autouse=True)

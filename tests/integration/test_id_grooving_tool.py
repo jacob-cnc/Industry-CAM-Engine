@@ -120,6 +120,7 @@ CASES = ([("Grooving/Parting", q, _od_program, "; === GROOVING (OD", lambda x: x
             for q in TYPE_ORIENTATIONS["Grooving Internal"]])
 
 
+@pytest.mark.needs_rs274
 @pytest.mark.parametrize("tool_type,q,program,header,toward_part", CASES)
 @pytest.mark.parametrize("z_start,z_end", GROOVES)
 def test_groove_edges_land_on_the_block_z_for_every_offered_q(
@@ -148,6 +149,7 @@ def test_groove_edges_land_on_the_block_z_for_every_offered_q(
                   pilot_dia=0.25 if header.endswith("(ID") else 0.0)
 
 
+@pytest.mark.needs_rs274
 def test_q2_od_groove_now_programs_the_chuck_side_corner(monkeypatch, tmp_path):
     """The OD motion change (R-015 closed): a Q2 groove from Z-.30 to Z-.34 with
     a .040 blade was plunged at Z-.3000 (the +Z edge); it is now Z-.3400, the

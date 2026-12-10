@@ -240,7 +240,7 @@ def _od_inputs(tool):
         x_start=1.4, z_start=0.05, z_end=-1.0, stock_back_z=None, mode="od",
         pilot_hole_dia=0.0, doc_dia=0.06, feed=0.008, strategy="staircase",
         fin_allowance=0.004, peck_enabled=False, peck_length=None, spindle_rpm=1000.0,
-        finish_passes=1, finish_doc_dia=0.002, finish_feed=0.003, finish_spring_pass=False,
+        finish_passes=1, finish_feed=0.003, finish_spring_pass=False,
         tool_def=tool, x_park=3.0, z_park=1.0, corner_breaks=[])
 
 
@@ -279,7 +279,7 @@ def test_pipeline_refuses_an_od_tool_in_an_id_profile(no_planning):
         x_start=0.4, z_start=0.05, z_end=-0.8, stock_back_z=None, mode="id",
         pilot_hole_dia=0.4, doc_dia=0.06, feed=0.008, strategy="staircase",
         fin_allowance=0.004, peck_enabled=False, peck_length=None, spindle_rpm=1000.0,
-        finish_passes=1, finish_doc_dia=0.002, finish_feed=0.003, finish_spring_pass=False,
+        finish_passes=1, finish_feed=0.003, finish_spring_pass=False,
         tool_def=BAR, x_park=3.0, z_park=1.0, corner_breaks=[])
     msg = _refusal(execute(p, s, CNMG, r, f))
     assert msg.startswith("T4 (roughing) is an OD tool: its orientation Q2")
@@ -298,7 +298,7 @@ def test_pipeline_refuses_a_facing_only_tool_before_planning(no_planning):
         segments=[], stock_dia=1.0, x_start=1.0, z_start=0.1, z_end=0.0, stock_back_z=None,
         mode="od", pilot_hole_dia=0.0, doc_dia=0.04, feed=0.006, strategy="staircase",
         fin_allowance=0.004, peck_enabled=False, peck_length=None, spindle_rpm=1000.0,
-        finish_passes=1, finish_doc_dia=0.002, finish_feed=0.003, finish_spring_pass=False,
+        finish_passes=1, finish_feed=0.003, finish_spring_pass=False,
         tool_def=good, x_park=3.0, z_park=1.0, corner_breaks=[], facing=facing)
     bad = tool_card_to_tool_def(cases.card("Turning LH", 1, "full"))
     msg = _refusal(execute(p, s, bad, r, f))

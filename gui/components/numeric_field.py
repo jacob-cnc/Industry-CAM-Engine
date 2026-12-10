@@ -193,7 +193,6 @@ class NumericField(QLineEdit):
 
     def _setup_ui(self) -> None:
         """Configure font, alignment, placeholder."""
-        font_family = f"{FONTS['mono_family']}, {FONTS['fallback_mono']}"
         self.setStyleSheet(self._build_stylesheet(valid=True))
         self.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
 

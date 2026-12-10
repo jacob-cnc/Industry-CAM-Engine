@@ -6,7 +6,6 @@ Always outputs both X and Z on motion commands for operator clarity.
 Imports from: models/ only
 """
 
-import math
 import textwrap
 from typing import List, Optional
 
@@ -17,7 +16,7 @@ from models.tool import ToolDef, ToolDirection
 from models.program import ThreadingParams, GroovingParams, GroovePlunges, DrillingParams
 from models.results import ThreadPlan
 from models.stock import stock_front_z, facing_rect
-from models.constants import TOLERANCE, CONTOUR_FEED_IN_DIA
+from models.constants import TOLERANCE, CONTOUR_FEED_IN_DIA, SAFE_X_CLEARANCE_DIA
 from models.gcode_format import coord_format
 
 
@@ -102,9 +101,9 @@ class GCodeWriter:
         # OD: stock OD + 0.010" clearance (0.005" per side above stock surface)
         # ID: pilot hole - 0.010" clearance (inside empty space, away from bore wall)
         if is_id:
-            safe_x = max(0.0, pr.stock.pilot_hole_dia - 0.010)
+            safe_x = max(0.0, pr.stock.pilot_hole_dia - SAFE_X_CLEARANCE_DIA)
         else:
-            safe_x = pr.stock.diameter + 0.010
+            safe_x = pr.stock.diameter + SAFE_X_CLEARANCE_DIA
 
         # RS274 file delimiter — required for LinuxCNC cutter-comp look-ahead.
         # Only at the start of the file: a second % ends the program.
@@ -431,7 +430,17 @@ class GCodeWriter:
                     lines.append(f"; {label}")
                     whats = ("clearance Z over X end", "feed down at X end",
                              "face cut to X start", "45 deg pull-off", "clearance Z")
-                    for move, what in zip(p.moves, whats):
+                    if len(p.moves) != len(whats):
+                        # A plain zip would silently drop or never emit a move
+                        # the pipeline validated (audit 1.5).
+                        raise ValueError(
+                            f"{label} has {len(p.moves)} moves; the writer emits a "
+                            f"facing-only finish pass as exactly {len(whats)} "
+                            f"({', '.join(whats)}). Writing it would drop or invent "
+                            "motion, so no program is written. This is an engine "
+                            "fault, not a settings problem - report it with this "
+                            "program's inputs.")
+                    for move, what in zip(p.moves, whats, strict=True):
                         line = self._emit_move(move, f"{label}: {what}")
                         if line:
                             lines.append(line)

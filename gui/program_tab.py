@@ -557,7 +557,6 @@ class ProgramTab(QWidget):
 
     def _build_block_type_content(self, section):
         """Populate the Toolpath Type section."""
-        from PyQt5.QtWidgets import QFormLayout
         form = QFormLayout()
         form.setContentsMargins(4, 2, 4, 2)
         form.setSpacing(2)
@@ -573,7 +572,6 @@ class ProgramTab(QWidget):
 
     def _build_stock_content(self, section):
         """Populate the Stock section."""
-        from PyQt5.QtWidgets import QFormLayout
         form = QFormLayout()
         form.setContentsMargins(4, 2, 4, 2)
         form.setSpacing(2)
@@ -649,7 +647,6 @@ class ProgramTab(QWidget):
     def _build_facing_content(self, section):
         """Populate the Facing section (issue #26). Feed, speed and DOC come from
         the block's Roughing / Finishing settings; the finished face is Z0."""
-        from PyQt5.QtWidgets import QFormLayout, QCheckBox
         form = QFormLayout()
         form.setContentsMargins(4, 2, 4, 2)
         form.setSpacing(2)
@@ -818,7 +815,6 @@ class ProgramTab(QWidget):
 
     def _build_roughing_content(self, section):
         """Populate the Roughing section."""
-        from PyQt5.QtWidgets import QFormLayout
         form = QFormLayout()
         form.setContentsMargins(4, 2, 4, 2)
         form.setSpacing(2)
@@ -880,7 +876,6 @@ class ProgramTab(QWidget):
 
     def _build_finishing_content(self, section):
         """Populate the Finishing section."""
-        from PyQt5.QtWidgets import QFormLayout
         form = QFormLayout()
         form.setContentsMargins(4, 2, 4, 2)
         form.setSpacing(2)
@@ -1810,7 +1805,6 @@ class ProgramTab(QWidget):
             peck_length=roughing.get("peck_length", None),
             spindle_rpm=roughing.get("spindle_rpm", 1200.0),
             finish_passes=finishing.get("passes", 1),
-            finish_doc_dia=finishing.get("doc_dia", 0.002),
             finish_feed=(roughing.get("feed", 0.005) if zero_allowance
                          else finishing.get("feed", 0.003)),
             finish_spring_pass=bool(finishing.get("spring_pass", False)),

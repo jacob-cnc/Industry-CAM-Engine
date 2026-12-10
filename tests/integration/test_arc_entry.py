@@ -30,7 +30,6 @@ from tests.fixture_paths import machine_file
 
 _app = QApplication.instance() or QApplication([])
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-RS274 = shutil.which("rs274")
 CNMG = ToolDef(tool_number=4, nose_radius=0.016, tip_angle=80.0, edge_length=0.375,
                orientation=ToolOrientation(2), direction=ToolDirection.RIGHT,
                tool_type=ToolType.TURNING, description="CNMG", front_angle=95, back_angle=175)
@@ -55,7 +54,7 @@ def _execute(rows, tool, stock_dia=2.5):
         z_end=min(x["z"] for x in rows), stock_back_z=None, mode="od", pilot_hole_dia=0.0,
         doc_dia=0.05, feed=0.008, strategy="staircase", fin_allowance=0.01,
         peck_enabled=False, peck_length=None, spindle_rpm=1000.0, finish_passes=1,
-        finish_doc_dia=0.002, finish_feed=0.003, finish_spring_pass=False, tool_def=tool,
+        finish_feed=0.003, finish_spring_pass=False, tool_def=tool,
         x_park=3.0, z_park=1.0, corner_breaks=[])
     return execute(p, s, tool, r, f)
 
@@ -149,7 +148,7 @@ def test_owner_bead_generates_and_peaks_at_x2():
     assert _finish_reach(res) == pytest.approx(2.0, abs=2e-3)
 
 
-@pytest.mark.skipif(RS274 is None, reason="LinuxCNC rs274 not installed")
+@pytest.mark.needs_rs274
 def test_owner_bead_runs_in_linuxcnc_without_long_way_arcs(tmp_path):
     sys.path.insert(0, os.path.join(REPO, "scripts", "arc_testbed"))
     from sweep_audit import audit

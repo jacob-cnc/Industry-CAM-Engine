@@ -118,7 +118,6 @@ def build_zones(
     # Step 4: Build stock face for MTR computation
     # MTR stock starts at Z=fin_allowance (not Z_start) to exclude True Face Zone
     stock_radius = stock.diameter / 2.0
-    x_start_radius = stock.x_start / 2.0
     
     # Full stock face (for reference)
     stock_face = _build_stock_face(stock_radius, stock.z_start, stock.physical_z_end, mode, stock.pilot_hole_dia / 2.0)
