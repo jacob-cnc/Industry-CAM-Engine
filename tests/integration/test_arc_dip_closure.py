@@ -23,7 +23,7 @@ def _surface_z(r):
 
 def _fields(mode="od"):
     tool = ToolDef(1, 0.015, 80, 0.4, ToolOrientation.OD_FRONT_LEFT, ToolDirection.RIGHT,
-                   ToolType.TURNING)
+                   ToolType.TURNING, front_angle=95, back_angle=175)
     return dict(segments=[dict(type="line", x=1.0, z=0), dict(type="line", x=1.0, z=-1.0),
                           dict(type="arc", x=1.6, z=-1.0, radius=-0.4)],
                 stock_dia=1.8, x_start=0.9, z_start=0.05, z_end=-99, stock_back_z=-2,
@@ -53,7 +53,8 @@ def test_roughing_never_feeds_into_the_dip():
     for p in res.plan_result.roughing_passes:
         for m in p.moves:
             r = m.x / 2.0
-            if 0.5 < r < 0.8 and m.z < _surface_z(r) - 1e-4:
+            # strictly inside the dip (r = 0.8 to float noise is its rim)
+            if 0.5 < r < 0.8 - 1e-9 and m.z < _surface_z(r) - 1e-4:
                 bad.append(f"rough to X{m.x:.4f} Z{m.z:.4f}, part surface at Z{_surface_z(r):.4f}")
     assert not bad, bad
 
@@ -63,7 +64,7 @@ def test_id_profile_without_pilot_hole_is_refused():
     from pipeline.model_builder import build_from_fields
     tool = ToolDef(1, 0.0157, 80, 0.4, ToolOrientation.ID_BACK_LEFT if hasattr(
         ToolOrientation, "ID_BACK_LEFT") else list(ToolOrientation)[2], ToolDirection.RIGHT,
-        ToolType.BORING)
+        ToolType.BORING, front_angle=95, back_angle=175)
     f = dict(segments=[dict(type="line", x=0.4, z=0.0), dict(type="line", x=0.4, z=-0.5),
                        dict(type="line", x=0.25, z=-0.5)],
              stock_dia=1.0, x_start=0.25, z_start=0.05, z_end=-99, stock_back_z=-2, mode="id",

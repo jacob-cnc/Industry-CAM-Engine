@@ -38,7 +38,8 @@ from models.params import FacingParams, FaceFeed
 from models.tool import ToolDef, ToolOrientation, ToolDirection, ToolType, nose_centre_offset
 from models.validation import PipelineStatus
 from outputs.gcode_writer import GCodeWriter
-from pipeline.model_builder import build_from_fields, facing_orientations
+from pipeline.model_builder import build_from_fields
+from validation.tool_policy import facing_orientations
 from pipeline.pipeline import execute
 from models.profile import MachiningMode
 
@@ -473,10 +474,12 @@ def test_od_x_end_inside_the_bar_is_raw_beyond_it():
 
 
 def test_insert_without_edge_angles_is_refused():
+    """Refused before planning by the tool policy's profile rule (audit 1.3),
+    as the Program tab always did; the body check never sees it."""
     tool = dataclasses.replace(_insert_tool("od", 2), front_angle=0.0, back_angle=0.0)
     res = _run_tool("od", tool)
     assert res.plan_result is None
-    assert "can't be checked" in _errors(res)
+    assert "has no edge angles in the tool table (I and J are 0)" in _errors(res)
 
 
 def test_the_card_carries_the_insert_shape_and_ic():

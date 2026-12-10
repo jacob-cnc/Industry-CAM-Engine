@@ -162,3 +162,18 @@ def _qsettings_per_test(tmp_path):
     _QSETTINGS_INI["path"] = str(tmp_path / "qsettings.ini")
     yield
     _QSETTINGS_INI["path"] = previous
+
+
+@pytest.fixture
+def full_reach(monkeypatch):
+    """The insert follows the drawn contour whatever its edge angles: the tool
+    reach check (geometry/tool_reach) is off for this test.
+
+    For tests of planning on contours no single insert reaches (both flanks of
+    a bead or a dip, an undercut). Their tools had no edge angles, which
+    skipped the reach check; the tool policy now refuses a profile tool without
+    them before planning (audit 1.3), so the tools carry real angles and this
+    keeps what those tests measure. Reach itself is tested in test_tool_reach.
+    """
+    import geometry.tool_reach as tool_reach
+    monkeypatch.setattr(tool_reach, "tool_applies", lambda tool: False)

@@ -14,7 +14,7 @@ from pipeline.pipeline import execute, PipelineStatus
 
 TOOL = ToolDef(tool_number=2, nose_radius=0.016, tip_angle=80.0, edge_length=0.375,
                orientation=ToolOrientation(2), direction=ToolDirection.RIGHT,
-               tool_type=ToolType.TURNING, description="T2")
+               tool_type=ToolType.TURNING, description="T2", front_angle=95, back_angle=175)
 STUB = [dict(x=0.5, z=0), dict(x=0.5, z=-0.3), dict(x=0.8, z=-0.3), dict(x=0.8, z=-0.6)]
 STEP = STUB + [dict(x=1.0, z=-0.6)]
 

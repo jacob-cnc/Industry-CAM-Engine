@@ -37,10 +37,10 @@ RS274 = shutil.which("rs274")
 
 CNMG = ToolDef(tool_number=4, nose_radius=0.016, tip_angle=80.0, edge_length=0.375,
                orientation=ToolOrientation(2), direction=ToolDirection.RIGHT,
-               tool_type=ToolType.TURNING, description="CNMG")
+               tool_type=ToolType.TURNING, description="CNMG", front_angle=95, back_angle=175)
 BAR = ToolDef(tool_number=1, nose_radius=0.0157, tip_angle=80.0, edge_length=0.375,
               orientation=ToolOrientation(3), direction=ToolDirection.RIGHT,
-              tool_type=ToolType.BORING, description="CCMT bar")
+              tool_type=ToolType.BORING, description="CCMT bar", front_angle=95, back_angle=175)
 
 
 def _fields(segments, corner_breaks, mode, stock_dia, z_end, pilot=0.0, x_start=0.0,
