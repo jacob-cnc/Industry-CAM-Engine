@@ -26,6 +26,10 @@ class GroovingPanel(QWidget):
     def __init__(self, is_parting: bool = False, parent=None):
         super().__init__(parent)
         self._is_parting = is_parting
+        self._tool_resolver = None          # Callable[[int], Optional[ToolDef]]
+        # A blade width saved by an older version of this panel: kept with the
+        # block so Generate can say once that it is ignored (F18).
+        self._saved_blade_width = None
         self._setup_ui()
         self._connect_signals()
 
@@ -53,6 +57,21 @@ class GroovingPanel(QWidget):
         self._start_diameter = NumericField(NumericFieldConfig(
             min_value=0.1, max_value=8.0, decimals=4, default_value=1.000, suffix='"'))
         form1.addRow("Start Dia:", self._start_diameter)
+
+        # ID grooves only (F6, #16): the Z of the bottom of the pilot hole the
+        # groove is cut in. Blank = drilled through the stock.
+        self._pilot_depth = NumericField(NumericFieldConfig(
+            min_value=-12.0, max_value=0.0, decimals=4, default_value=-1.0, suffix='"',
+            placeholder="through", allow_blank=True))
+        self._pilot_depth.set_value(None)
+        self._pilot_depth.setToolTip(
+            "Z of the bottom of the pilot hole (full diameter, not the drill point). "
+            "Blank = drilled through the stock. A groove that reaches below it is refused.")
+        self._pilot_depth_label = QLabel("Pilot Depth:")
+        form1.addRow(self._pilot_depth_label, self._pilot_depth)
+        self._internal = False
+        self._pilot_depth_label.setVisible(False)
+        self._pilot_depth.setVisible(False)
 
         self._bottom_dia_label = QLabel("0.9000")
         self._bottom_dia_label.setStyleSheet(
@@ -107,9 +126,15 @@ class GroovingPanel(QWidget):
         self._tool_num.setPrefix("T")
         form3.addRow("Tool:", self._tool_num)
 
-        self._blade_width = NumericField(NumericFieldConfig(
-            min_value=0.020, max_value=0.500, decimals=4, default_value=0.125, suffix='"'))
-        form3.addRow("Blade Width:", self._blade_width)
+        # F18: read-only - Generate uses the selected tool's tool-table blade
+        # width, so the panel shows that and the preview counts plunges with it.
+        self._blade_width_label = QLabel("-")
+        self._blade_width_label.setStyleSheet(
+            f"color: {COLORS['text_secondary']}; font-family: 'JetBrains Mono';"
+        )
+        self._blade_width_label.setToolTip(
+            "From the tool table (Tools tab, Blade W). Generate uses this width.")
+        form3.addRow("Blade Width:", self._blade_width_label)
 
         self._plunges_label = QLabel("1")
         self._plunges_label.setStyleSheet(
@@ -128,10 +153,30 @@ class GroovingPanel(QWidget):
         # All fields emit params_changed
         for field in [self._z_start, self._z_end, self._groove_depth,
                       self._start_diameter, self._peck_depth, self._peck_retract,
-                      self._feed, self._rpm, self._blade_width]:
+                      self._feed, self._rpm]:
             field.value_changed.connect(self._on_field_changed)
+        self._pilot_depth.value_changed.connect(lambda _: self.params_changed.emit())
+        self._pilot_depth.cleared.connect(self.params_changed.emit)
         self._peck_check.toggled.connect(lambda _: self.params_changed.emit())
-        self._tool_num.valueChanged.connect(lambda _: self.params_changed.emit())
+        self._tool_num.valueChanged.connect(lambda _: self._on_field_changed())
+
+    def set_tool_resolver(self, resolver) -> None:
+        """Tool-table lookup (number -> ToolDef or None), for the blade width."""
+        self._tool_resolver = resolver
+        self._update_computed()
+
+    def _tool_blade(self):
+        """(blade width or None, display text) for the selected tool."""
+        from models.tool import ToolType
+        n = self._tool_num.value()
+        tool = self._tool_resolver(n) if self._tool_resolver else None
+        if tool is None:
+            return None, f"T{n} not in the tool table"
+        if tool.tool_type != ToolType.GROOVING:
+            return None, f"T{n} is not a grooving tool"
+        if not tool.blade_width > 0:
+            return None, f"T{n} has no blade width"
+        return tool.blade_width, f"{tool.blade_width:.4f}\" (T{n}, tool table)"
 
     def _on_peck_toggled(self, checked: bool):
         self._peck_depth.setEnabled(checked)
@@ -153,19 +198,34 @@ class GroovingPanel(QWidget):
         width = abs(z_start - z_end)
         self._width_label.setText(f"{width:.4f}\"")
 
-        blade = self._blade_width.value()
-        if blade > 0:
-            import math
-            plunges = max(1, math.ceil(width / blade)) if width > 0.0001 else 1
-            self._plunges_label.setText(str(plunges))
+        blade, text = self._tool_blade()
+        self._blade_width_label.setText(text)
+        if blade is None:
+            self._plunges_label.setText("-")
+        elif width < blade - 0.0005:
+            self._plunges_label.setText("groove narrower than the blade")
+        else:
+            from planners.grooving_planner import GroovingPlanner
+            self._plunges_label.setText(str(len(
+                GroovingPlanner().compute_plunge_positions(z_start, z_end, blade))))
 
     # ------------------------------------------------------------------
     # Public data access
     # ------------------------------------------------------------------
 
+    def set_internal(self, internal: bool):
+        """ID groove (block type grooving_id) or OD: Pilot Depth is ID-only."""
+        self._internal = bool(internal)
+        self._pilot_depth_label.setVisible(self._internal)
+        self._pilot_depth.setVisible(self._internal)
+
     def get_values(self) -> dict:
-        """Return all field values as a dict for GroovingParams construction."""
-        return {
+        """Return all field values as a dict for GroovingParams construction.
+
+        "pilot_depth" is written only for an ID groove with a Pilot Depth; a
+        blank one (through) leaves the key out, so a program saved before F6
+        saves back byte-identical."""
+        values = {
             "groove_type": "parting" if self._is_parting else "single",
             "z_start": self._z_start.value(),
             "z_end": self._z_end.value(),
@@ -177,11 +237,17 @@ class GroovingPanel(QWidget):
             "feed": self._feed.value(),
             "spindle_rpm": self._rpm.value(),
             "tool_number": self._tool_num.value(),
-            "blade_width": self._blade_width.value(),
+            **({} if self._saved_blade_width is None
+               else {"blade_width": self._saved_blade_width}),
         }
+        if self._internal and self._pilot_depth.value() is not None:
+            values["pilot_depth"] = self._pilot_depth.value()
+        return values
 
     def set_values(self, data: dict):
-        """Populate fields from a dict (for file load)."""
+        """Populate fields from a dict (for file load). A missing pilot_depth
+        (OD, through, or saved before F6) is blank, never the last block's."""
+        self._pilot_depth.set_value(data.get("pilot_depth"))
         if "z_start" in data:
             self._z_start.set_value(data["z_start"])
         if "z_end" in data:
@@ -202,8 +268,9 @@ class GroovingPanel(QWidget):
             self._rpm.set_value(data["spindle_rpm"])
         if "tool_number" in data:
             self._tool_num.setValue(data["tool_number"])
-        if "blade_width" in data:
-            self._blade_width.set_value(data["blade_width"])
+        # Older files carry the panel's own blade width; it is not used (F18).
+        self._saved_blade_width = (float(data["blade_width"])
+                                   if data.get("blade_width") is not None else None)
         self._update_computed()
 
     def get_tool_number(self) -> int:

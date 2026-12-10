@@ -59,6 +59,43 @@ OD_ORIENTATIONS = frozenset(q for q, (dr, _dz) in Q_TIP_DIRECTION.items() if dr 
 ID_ORIENTATIONS = frozenset(q for q, (dr, _dz) in Q_TIP_DIRECTION.items() if dr > 0)
 
 
+def groove_corner(q: int) -> str:
+    """Which corner of a grooving blade orientation Q names, i.e. the corner
+    LinuxCNC drives and the operator touches off (F18, owner 2026-12-09):
+    "tailstock-side" (+Z: Q1, Q4), "chuck-side" (-Z: Q2, Q3) or "centre"
+    (Q6, Q8). From the Z sign of Q_TIP_DIRECTION; raises for Q5/Q7/Q9, which
+    have no radial tip and are not grooving orientations."""
+    dr, dz = Q_TIP_DIRECTION.get(int(q), (0, 0))
+    if dr == 0:
+        raise ValueError(f"Q{q} is not a grooving orientation")
+    return "tailstock-side" if dz > 0 else "chuck-side" if dz < 0 else "centre"
+
+
+def groove_point(q: int) -> str:
+    """Operator wording for the point a grooving Q drives: "chuck-side corner",
+    "tailstock-side corner" or "blade centreline" (Q6/Q8 control the centre of
+    the cutting edge, not a corner - PR #28 review)."""
+    corner = groove_corner(q)
+    return "blade centreline" if corner == "centre" else f"{corner} corner"
+
+
+def groove_touch_off(q: int) -> str:
+    """How to touch off the point a grooving Q drives, for prompts."""
+    if groove_corner(q) == "centre":
+        return ("touch off one side edge of the blade, then shift Z by half the measured "
+                "blade width to its centreline")
+    return f"touch off the {groove_point(q)}"
+
+
+def groove_corner_z(q: int, blade_width: float) -> float:
+    """Programmed Z of the Q corner minus the blade's tailstock-side (+Z) edge,
+    inches: 0 for a tailstock-side corner, -w for chuck-side, -w/2 for centre.
+    Same placement as the tool graphic (geometry/tool_outline._groove)."""
+    corner = groove_corner(q)
+    return {"tailstock-side": 0.0, "chuck-side": -blade_width,
+            "centre": -blade_width / 2.0}[corner]
+
+
 def nose_centre_offset(tool) -> tuple:
     """Nose centre minus imaginary tip, (radius, Z), for this tool."""
     q = int(getattr(tool.orientation, "value", tool.orientation) or 0)
@@ -116,12 +153,19 @@ class ToolDef:
     # tools.tool_card_data.tool_card_to_tool_def; "" when the tool did not come
     # from a card. Read by BLOCK_REFUSED_CARD_TYPES (below).
     card_type: str = ""
-    # The insert's body shape (INSERT_SHAPES) and inscribed circle (inches) as
+    # The insert, stored once (audit 2026-12-10 item 1.1): its body shape
+    # (INSERT_SHAPES), inscribed circle (inches) and grooving blade width as
     # the Tools tab knows them (tools.tool_card_data.insert_spec); "" / 0 when
-    # unknown (geometry/tool_outline then draws a nominal size). Read by the
-    # facing-only insert-body check (pipeline._facing_only_body_check).
+    # unknown. The Q, nose radius and edge angles above complete it.
+    # tool_insert() / insert_spec_of() assemble the InsertSpec from these
+    # fields; there is no second insert field. Read by the facing-only
+    # insert-body check (validation.facing_only_body), the ID-thread
+    # pilot-depth reach (F6) and the groove planner (blade_width, F18: the
+    # Q corner is placed on the matching groove edge with it; 0 = not a
+    # grooving tool / not set).
     insert_shape: str = ""
     insert_ic: float = 0.0
+    blade_width: float = 0.0
 
 
 def insert_size_known(tool) -> bool:
@@ -137,16 +181,26 @@ def insert_size_refusal(tool) -> str:
             "Enter the ISO code or the insert shape and IC on the Tools tab.")
 
 
-def insert_spec_of(tool) -> "InsertSpec":
-    """The true-scale insert of a ToolDef (geometry/tool_outline input): its
-    Q, nose radius, edge angles, and the card's shape and IC. No nominal
-    fallback (PR #33 re-review): an unknown shape or IC raises ValueError."""
-    if not insert_size_known(tool):
-        raise ValueError(insert_size_refusal(tool))
+def tool_insert(tool) -> "InsertSpec":
+    """The ToolDef's insert as an InsertSpec (geometry/tool_outline input):
+    its Q, nose radius, edge angles, and the card's shape, IC and blade
+    width, as stored (an unknown size stays IC 0 - the caller decides; F6's
+    thread reach refuses it). The one place an InsertSpec is built from a
+    ToolDef."""
     q = int(getattr(tool.orientation, "value", tool.orientation) or 0)
     return InsertSpec(orientation=q, nose_radius=tool.nose_radius,
                       front_angle=tool.front_angle, back_angle=tool.back_angle,
-                      shape=tool.insert_shape, ic=tool.insert_ic)
+                      shape=tool.insert_shape, ic=tool.insert_ic,
+                      blade_width=tool.blade_width)
+
+
+def insert_spec_of(tool) -> "InsertSpec":
+    """tool_insert(tool) for a check that needs the true-scale body. No
+    nominal fallback (PR #33 re-review): an unknown shape or IC raises
+    ValueError."""
+    if not insert_size_known(tool):
+        raise ValueError(insert_size_refusal(tool))
+    return tool_insert(tool)
 
 
 # Tools-tab types of the on-center axial hole-making tools (F1, drilling).

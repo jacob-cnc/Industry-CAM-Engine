@@ -126,6 +126,17 @@ class ThreadingPanel(QWidget):
         self._pilot = _field(0.010, 12.0, 4, 0.4219, '"')
         self._pilot.setToolTip("Bore the thread is cut in (tap drill); retract at pilot - .005")
         form.addRow(self._pilot_label, self._pilot)
+        # F6 (#16): Z of the pilot's bottom; blank = drilled through the stock
+        self._pilot_depth_label = QLabel("Pilot Depth:")
+        self._pilot_depth = NumericField(NumericFieldConfig(
+            min_value=-12.0, max_value=0.0, decimals=4, default_value=-1.0, suffix='"',
+            placeholder="through", allow_blank=True))
+        self._pilot_depth.setMinimumHeight(44)
+        self._pilot_depth.set_value(None)
+        self._pilot_depth.setToolTip(
+            "Z of the bottom of the pilot hole (full diameter, not the drill point). "
+            "Blank = drilled through the stock. A thread whose Z end is below it is refused.")
+        form.addRow(self._pilot_depth_label, self._pilot_depth)
 
         self._rpm = _field(20, 3000, 0, 300, " RPM", unit_aware=False)
         form.addRow("RPM:", self._rpm)
@@ -160,8 +171,9 @@ class ThreadingPanel(QWidget):
             f.value_changed.connect(self._on_geometry_edit)
         for f in (self._z_start, self._z_end):
             f.value_changed.connect(self._on_z)
-        for f in (self._pilot, self._rpm, self._entry):
+        for f in (self._pilot, self._pilot_depth, self._rpm, self._entry):
             f.value_changed.connect(self._on_spec)
+        self._pilot_depth.cleared.connect(self._on_spec)
         for s in (self._num_passes, self._spring_passes, self._num_starts, self._tool_num):
             s.valueChanged.connect(self._on_spec)
 
@@ -348,7 +360,7 @@ class ThreadingPanel(QWidget):
             w.setVisible(has_class)
         for w in (self._form_label, self._form_combo, self._pitch_unit_label, self._pitch_unit):
             w.setVisible(custom)
-        for w in (self._pilot_label, self._pilot):
+        for w in (self._pilot_label, self._pilot, self._pilot_depth_label, self._pilot_depth):
             w.setVisible(internal)
         npt = (not custom and self._thread_type() == "NPT")
         self._x_end.setEnabled(custom or False)
@@ -403,9 +415,12 @@ class ThreadingPanel(QWidget):
     # ------------------------------------------------------------------
 
     def get_values(self) -> dict:
-        """Fields in the saved format (models/thread_data.from_saved / params_from_fields)."""
+        """Fields in the saved format (models/thread_data.from_saved / params_from_fields).
+
+        "pilot_depth" is written only for an internal thread with a Pilot Depth;
+        blank (through) leaves the key out, as in programs saved before F6."""
         custom = self._is_custom()
-        return {
+        values = {
             "thread_v": 2,
             "thread_type": self._thread_type(),
             "designation": CUSTOM if custom else self._size.currentText(),
@@ -426,6 +441,9 @@ class ThreadingPanel(QWidget):
             "tool_number": self._tool_num.value(),
             "pitch_unit": "mm" if self._metric_pitch() else "TPI",
         }
+        if self.is_internal() and self._pilot_depth.value() is not None:
+            values["pilot_depth"] = self._pilot_depth.value()
+        return values
 
     def set_side(self, internal: bool):
         """OD / ID from the block type (no side_changed signal)."""
@@ -464,6 +482,8 @@ class ThreadingPanel(QWidget):
             self._z_end.set_value(fields["end_z"])
             if internal:
                 self._pilot.set_value(fields.get("pilot_dia", 0.0))
+            # missing (OD, through, saved before F6) = blank, never the last block's
+            self._pilot_depth.set_value(data.get("pilot_depth") if internal else None)
             self._rpm.set_value(fields["spindle_rpm"])
             self._num_passes.setValue(fields["num_passes"])
             self._spring_passes.setValue(fields["spring_passes"])

@@ -42,6 +42,9 @@ class NumericFieldConfig:
     suffix: str = ""  # e.g. "in", "dia", "ipr", "rpm"
     placeholder: str = ""
     unit_aware: bool = True  # False for RPM, tool number, pass count, angles
+    # An empty field is a valid "no value": value() returns None and
+    # cleared() is emitted (F6 Pilot Depth: blank = through).
+    allow_blank: bool = False
 
 
 class NumericField(QLineEdit):
@@ -63,6 +66,7 @@ class NumericField(QLineEdit):
     """
 
     value_changed = pyqtSignal(float)
+    cleared = pyqtSignal()          # allow_blank fields only: the value became blank
 
     def __init__(
         self,
@@ -92,12 +96,20 @@ class NumericField(QLineEdit):
     # Public API
     # ------------------------------------------------------------------
 
-    def value(self) -> float:
-        """Return the last valid numeric value (always in inches)."""
+    def value(self) -> Optional[float]:
+        """Return the last valid numeric value (always in inches); None only
+        for an allow_blank field that is blank."""
         return self._last_good_value
 
-    def set_value(self, val: float) -> None:
-        """Programmatically set the field value in inches (clamped to range)."""
+    def set_value(self, val: Optional[float]) -> None:
+        """Programmatically set the field value in inches (clamped to range).
+        None blanks an allow_blank field."""
+        if val is None and self._config.allow_blank:
+            self._last_good_value = None
+            self._set_display(None)
+            self._apply_style(valid=True)
+            self._valid = True
+            return
         clamped = max(self._config.min_value, min(self._config.max_value, val))
         self._last_good_value = clamped
         self._set_display(clamped)
@@ -114,6 +126,7 @@ class NumericField(QLineEdit):
             suffix=self._config.suffix,
             placeholder=self._config.placeholder,
             unit_aware=self._config.unit_aware,
+            allow_blank=self._config.allow_blank,
         )
         # Re-validate current value
         self._on_text_changed(self.text())
@@ -187,12 +200,17 @@ class NumericField(QLineEdit):
         if self._config.placeholder:
             self.setPlaceholderText(self._config.placeholder)
 
-    def _set_display(self, val_inches: float) -> None:
+    def _set_display(self, val_inches: Optional[float]) -> None:
         """Format and display a numeric value with unit conversion and suffix.
 
         Args:
-            val_inches: The internal value in inches to display.
+            val_inches: The internal value in inches to display (None: blank).
         """
+        if val_inches is None:
+            self.blockSignals(True)
+            self.setText("")
+            self.blockSignals(False)
+            return
         # Convert to display units if unit-aware and metric
         if self._is_unit_aware_metric:
             display_val = val_inches * unit_state.CONVERSION_FACTOR
@@ -228,12 +246,26 @@ class NumericField(QLineEdit):
         except (ValueError, TypeError):
             return None
 
+    def _is_blank(self, text: str) -> bool:
+        """An allow_blank field with nothing typed (a lone suffix counts as nothing)."""
+        if not self._config.allow_blank:
+            return False
+        stripped = text.strip()
+        for suffix in (self._active_suffix, self._config.suffix):
+            if suffix and stripped.endswith(suffix):
+                stripped = stripped[: -len(suffix)].strip()
+        return stripped == ""
+
     def _is_in_range(self, display_val: float) -> bool:
         """Check if a display value is within the active (possibly scaled) range."""
         return self._active_min <= display_val <= self._active_max
 
     def _on_text_changed(self, text: str) -> None:
         """Live validation — update border color as user types."""
+        if self._is_blank(text):
+            self._apply_style(valid=True)
+            self._valid = True
+            return
         parsed = self._parse_text(text)
         if parsed is None or not self._is_in_range(parsed):
             self._apply_style(valid=False)
@@ -256,6 +288,15 @@ class NumericField(QLineEdit):
         If unit-aware and metric, the entered value is in mm — divide by
         25.4 to convert back to inches before storing.
         """
+        if self._is_blank(self.text()):
+            changed = self._last_good_value is not None
+            self._last_good_value = None
+            self._set_display(None)
+            self._apply_style(valid=True)
+            self._valid = True
+            if changed:
+                self.cleared.emit()
+            return
         parsed = self._parse_text(self.text())
         if parsed is not None and self._is_in_range(parsed) and self._is_unchanged(parsed):
             # Campaign C6: Enter / focus-out with the value as shown is not an

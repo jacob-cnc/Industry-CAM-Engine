@@ -459,7 +459,8 @@ def _without_contour_duplicates(roughing_passes, zone_query: ZoneQueryAPI):
 
 def _as_printed(x_dia: float, z: float):
     """(X diameter, Z) exactly as outputs/gcode_writer.py prints them, in both of
-    its unit modes: inch ``z.4f``, metric ``z.3f`` after x 25.4.
+    its unit modes, by the writer's own rule (models.gcode_format.coord_text;
+    audit 2026-12-10 item 3.2).
 
     Rounded the writer's way, not compared within a tolerance: a tolerance
     (TOLERANCE = .0005 here until review of PR #21) let X0.9010 count as
@@ -467,8 +468,8 @@ def _as_printed(x_dia: float, z: float):
     boundary. Equal in both modes means no program the writer can emit shows
     the difference. The writer picks the unit after planning, so both must agree.
     """
-    return (format(x_dia, "z.4f"), format(z, "z.4f"),
-            format(x_dia * 25.4, "z.3f"), format(z * 25.4, "z.3f"))
+    from models.gcode_format import coord_text
+    return tuple(coord_text(v, unit) for unit in ("inch", "metric") for v in (x_dia, z))
 
 
 def _contour_start_missed(contour_passes, profile: ClosedProfile, stock: StockDef):
