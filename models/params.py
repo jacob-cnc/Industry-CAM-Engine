@@ -60,6 +60,12 @@ class FacingParams:
     approach_x: float
     approach_z: float
     feed_direction: FaceFeed = FaceFeed.X
+    # Profile Off (a facing-only block, issue #26 rev 3): no segments; the face
+    # runs between Face limit X and the stock OD (OD) / pilot hole (ID).
+    # shortcut: no separate outer-extent field yet (rev 3's open question);
+    # add one when the owner rules on it - Feed in X levels then need an
+    # approach that does not feed through the stock beyond it.
+    profile: bool = True
 
 
 class RoughingStrategy(Enum):

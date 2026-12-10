@@ -128,6 +128,11 @@ def _execute(
     start_time = time.time()
     all_validations: List[ValidationResult] = []
 
+    facing = getattr(stock, "facing", None)
+    if facing is not None and not facing.profile:
+        return _execute_facing_only(profile, stock, tool, roughing_params, finishing_params,
+                                    start_time)
+
     # Arcs that are two pieces (same-X arcs, arcs past their own X extreme) are
     # split here, so every later step sees <= one-quadrant entry arcs
     # (geometry/arc_entry.py). Idempotent: profile_from_fields already did it.
@@ -678,6 +683,132 @@ def _with_rough_links(all_passes, transitions):
         moves += list(b.approach_moves) if b_rough else list(t.moves)
         out[k] = replace(t, moves=moves)
     return out
+
+
+def _execute_facing_only(profile: ClosedProfile, stock: StockDef, tool: ToolDef,
+                         roughing_params: RoughingParams, finishing_params: FinishingParams,
+                         start_time: float) -> PipelineResult:
+    """A facing-only block (Profile Off, issue #26 rev 3): no profile, so no
+    zones. The face runs between Face limit X and the stock OD (OD) / pilot
+    hole (ID); the finished part is the bar behind Z0 (model_builder.
+    _facing_only_fields). One tool.
+
+    - Face roughing: the face planner's passes, in the chosen feed direction
+      and the side's pass order, down to Z0 + the allowance.
+    - Finish face pass(es): at the finish feed, along the face, OD from Face
+      limit X out (X- to X+), ID from Face limit X in (X+ to X-), each with the
+      comp face entry of a Finish with Facing contour, then straight up out of
+      the cut. At allowance 0 the last roughing level is Z0 and there is no
+      finish pass (issue #31), unless Face roughing is off: then one pass at Z0
+      at the roughing feed.
+
+    Every move is checked against the bar behind Z0 and the face band before
+    output (fail closed); rs274 runs the program in CI like any other block.
+    """
+    from dataclasses import replace as _replace
+    from planners.comp_contour import plan_comp_contour
+    facing = stock.facing
+    is_id = profile.mode == MachiningMode.ID
+    validations: List[ValidationResult] = []
+    if facing.face_roughing and stock.face_at_z0:
+        validations.append(ValidationResult(
+            severity=Severity.WARNING, category="planning",
+            message=(f"Face roughing is on, but Stock face Z ({facing.stock_face_z:+.4f}) is "
+                     f"at Z0 or within the allowance, so there is nothing in front of the "
+                     f"face to rough. No face roughing passes are planned."),
+            recommendation="Set Stock face Z to where the bar end is, or turn Face roughing off.",
+            consequence="Only the finish face pass runs.",
+        ))
+    face_passes = FacePlanner().plan(stock, tool, roughing_params, profile.mode, None)
+
+    fl = facing.face_limit_x
+    edge = stock.pilot_hole_dia if is_id else stock.diameter
+    fin_r = roughing_params.fin_allowance / 2.0
+    finish_passes: List[TurningPass] = []
+    if roughing_params.fin_allowance > 0 or not facing.face_roughing:
+        n = finishing_params.passes
+        for k in range(n):
+            level = fin_r * (n - 1 - k) / n           # the last one exactly at Z0
+            finish_passes.append(TurningPass(
+                x_level=fl, z_start=level, z_end=level, pass_index=k, pass_type=PassType.FINISH,
+                moves=[ToolMove(move_type=MoveType.FEED, x=edge, z=level,
+                                feed=finishing_params.feed, pass_type=PassType.FINISH,
+                                pass_index=k)]))
+        if finishing_params.spring_pass:
+            last = finish_passes[-1]
+            finish_passes.append(_replace(
+                last, pass_index=n, is_spring_pass=True,
+                moves=[_replace(m, pass_index=n) for m in last.moves]))
+    planned = []
+    for k, p in enumerate(finish_passes):
+        label = ("Spring pass (repeat final contour)" if p.is_spring_pass
+                 else f"Finish face pass {k + 1}")
+        plan = plan_comp_contour(p.moves, (fl, p.z_start), tool, is_id, stock.z_start,
+                                 stock.face_at_z0, f"{label}: move", id_face_leg=is_id)
+        p = _replace(p, comp_contour=plan)
+        if planned:
+            prev = planned[-1].comp_contour
+            p = _replace(p, approach_moves=(ToolMove(
+                move_type=MoveType.RAPID, x=edge, z=prev.z_clear, pass_type=PassType.TRANSITION),))
+        planned.append(p)
+    if planned:
+        planned[-1] = _replace(planned[-1], retract_moves=(ToolMove(
+            move_type=MoveType.RAPID, x=edge, z=planned[-1].comp_contour.z_clear,
+            pass_type=PassType.TRANSITION),))
+    finish_passes = planned
+
+    tool_moves: List[ToolMove] = []
+    for p in face_passes:
+        tool_moves.extend(p.moves)
+    for p in finish_passes:
+        tool_moves.extend(p.approach_moves)
+        tool_moves.append(ToolMove(move_type=MoveType.RAPID, x=p.comp_contour.entry[0],
+                                   z=p.comp_contour.z_clear, pass_type=PassType.TRANSITION))
+        tool_moves.append(ToolMove(move_type=MoveType.FEED, x=fl, z=p.z_start,
+                                   feed=finishing_params.feed, pass_type=PassType.FINISH))
+        tool_moves.extend(p.moves)
+    if finish_passes:
+        tool_moves.extend(finish_passes[-1].retract_moves)
+
+    # The finished part is the bar behind Z0: nothing may go behind it, and no
+    # cut may leave the face band (fail closed, before output).
+    lo, hi = min(fl, edge), max(fl, edge)
+    for m in tool_moves:
+        cut = m.move_type == MoveType.FEED
+        if m.z < -1e-9 or (cut and not lo - 1e-9 <= m.x <= hi + 1e-9):
+            validations.append(ValidationResult(
+                severity=Severity.ERROR, category="planning",
+                message=(f"Facing block: a {'cut' if cut else 'rapid'} to X{m.x:.4f} "
+                         f"Z{m.z:.4f} leaves the face (Z0 and in front, X{lo:.4f} to "
+                         f"X{hi:.4f}). This is an engine fault - report it with this "
+                         "program's inputs."),
+                recommendation="Nothing to change in the settings; report it.",
+                consequence="No program is generated.",
+            ))
+            break
+    validations.extend(validate_gcode_geometry(tool_moves))
+    if _has_errors(validations):
+        return PipelineResult(plan_result=None, validations=validations,
+                              warnings_overridden=False, status=PipelineStatus.BLOCKED_BY_ERROR)
+    r_in = stock.pilot_hole_dia if is_id else 0.0
+    plan_result = PlanResult(
+        profile=profile, stock=stock, tool=tool, roughing_params=roughing_params,
+        finishing_params=finishing_params, mode=profile.mode, finish_tool=None,
+        face_passes=face_passes, roughing_passes=[], cleanup_passes=[],
+        finish_passes=finish_passes, tool_moves=tool_moves,
+        finished_part_boundary=[(r_in, 0.0), (stock.diameter, 0.0),
+                                (stock.diameter, stock.z_end), (r_in, stock.z_end)],
+        finish_allowance_boundary=[], material_to_rough_boundary=[],
+        stock_boundary=_compute_stock_boundary(stock),
+        profile_boundary=[(fl, 0.0), (edge, 0.0)],
+        validations=validations, warnings_overridden=False,
+        generation_time_ms=(time.time() - start_time) * 1000,
+        pass_count=len(face_passes) + len(finish_passes), move_count=len(tool_moves),
+    )
+    has_warnings = any(v.severity == Severity.WARNING for v in validations)
+    return PipelineResult(
+        plan_result=plan_result, validations=validations, warnings_overridden=False,
+        status=PipelineStatus.SUCCESS_WITH_WARNINGS if has_warnings else PipelineStatus.SUCCESS)
 
 
 def _face_columns(stock: StockDef) -> bool:
