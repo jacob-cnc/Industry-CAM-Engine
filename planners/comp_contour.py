@@ -73,7 +73,7 @@ def plan_comp_contour(moves, start: Point, tool, is_id: bool, z_clear_stock: flo
                       face_at_z0: bool, label: str,
                       part_contains: Optional[Callable[[Point], bool]] = None,
                       stock_contains: Optional[Callable[[Point], bool]] = None,
-                      id_face_leg: bool = False) -> CompContour:
+                      id_face_leg: bool = False, uncompensated: bool = False) -> CompContour:
     """The comp plan of one contour pass starting from ``start``.
 
     ``part_contains`` / ``stock_contains`` say whether a point is strictly
@@ -85,9 +85,14 @@ def plan_comp_contour(moves, start: Point, tool, is_id: bool, z_clear_stock: flo
     ``id_face_leg`` (issue #26, ID Finish with Facing): the pass's radial lead
     in from Face limit X is the face cut, not air across the bore mouth. It is
     kept and entered like the OD face: one nose radius beyond its start.
+
+    ``uncompensated``: plan the pass with comp off (G40, tip programming), as
+    for a tool with no nose radius: entry straight down at the start X. A flat
+    face pass is exact that way and the nose never crosses its start X (the
+    facing-only block's finish face pass, issue #26).
     """
     sx, sz = start
-    has_tnr = tool.nose_radius > 0.0001
+    has_tnr = tool.nose_radius > 0.0001 and not uncompensated
     comp_code = comp_code_for(tool.direction, is_id) if has_tnr else "G40"
     r = tool.nose_radius if has_tnr else 0.0
     moves = list(moves)

@@ -26,7 +26,7 @@ from shapely.ops import unary_union
 
 from shapely.geometry import box
 
-from models.stock import stock_front_z, face_inner_x
+from models.stock import stock_front_z, face_inner_x, facing_rect
 from validation.cut_regions import (NOSE_QUAD_SEGS, _translate, _wedge, nose_offset,
                                     parse_canon, run_rs274)
 
@@ -118,6 +118,9 @@ def material_at_start(pr, mode_id: bool):
     to X start) and nowhere else (owner 2026-11-12, GCH bores: "the Z0 datum
     is the true face of the stock")."""
     st = pr.stock
+    if facing_rect(st) is not None:            # a facing-only block (issue #26)
+        from validation.cut_regions import stock_polygon
+        return stock_polygon(st, mode_id)
     r_in = st.pilot_hole_dia / 2.0 if mode_id else 0.0
     R = st.diameter / 2.0
     body = box(r_in, st.z_end, R, 0.0)

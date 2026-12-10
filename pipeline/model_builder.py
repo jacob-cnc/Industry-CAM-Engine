@@ -178,62 +178,83 @@ def build_from_fields(
     return profile, stock, roughing, finishing
 
 
-FACING_ONLY_DEPTH = 0.25   # bar modelled behind Z0 when no stock back face is given
+FACING_ONLY_DEPTH = 0.25   # bar modelled behind Z end when no stock back face is given
 
 
 def _facing_only_fields(facing, mode, stock_dia, pilot_hole_dia, stock_back_z, doc_dia, feed,
                         strategy, fin_allowance, spindle_rpm, finish_passes, finish_feed,
                         finish_spring_pass, x_park, z_park):
-    """A facing-only block (Profile Off, issue #26 rev 3): no segments. The
-    face runs between Face limit X and the stock OD (OD) / pilot hole (ID);
-    the finished part is the bar behind Z0. Returns the same four objects as
-    build_from_fields; the profile is that face and the bar's edge behind it
-    (for the header, the graph and the cut-region check - the planners do not
-    build zones from it; pipeline._execute_facing_only)."""
-    from dataclasses import replace
+    """A facing-only block (Profile Off; owner ruling 2026-12-10 on issue #26):
+    no segments. It faces the rectangle X start..X end (diameter) by Z start
+    (the raw face, where cutting begins) .. Z end (the finished face), starting
+    at (X start, Z start). Returns the same four objects as build_from_fields
+    (pipeline._execute_facing_only plans it; no zones are built).
+
+    The engine's model of the work (the cut-region and rapid checks,
+    validation/cut_regions.stock_polygon): the bar behind Z end, and from
+    X end out to the stock OD (OD) / from the pilot out to X end (ID) up to
+    Z start. Beyond X end the face is taken as at Z end or open; the passes
+    never cross X end (they are uncompensated, the nose on the rectangle's
+    side). The profile is the finished part's outline: the face at Z end and
+    the bar's edge behind it."""
     from math import isfinite
     from models.constants import TOLERANCE
     is_id = mode == MachiningMode.ID
+    xs, xe = facing.rect_x_start, facing.rect_x_end
+    zs, ze = facing.rect_z_start, facing.rect_z_end
+    if any(v is None or not isfinite(v) for v in (xs, xe, zs, ze)):
+        raise ValueError(
+            "A facing-only block needs X start, X end, Z start and Z end as numbers. Got: "
+            f"X start {xs!r}, X end {xe!r}, Z start {zs!r}, Z end {ze!r}.")
+    if min(xs, xe) < 0:
+        raise ValueError(
+            f"X start (\u00d8{xs:.4f}) and X end (\u00d8{xe:.4f}) are diameters and can't be "
+            "negative.")
     if is_id and not (pilot_hole_dia > 0):
         raise ValueError(
             "An ID facing block needs a pilot hole: enter the drilled hole's diameter in "
-            "Stock > Pilot Hole. It faces from the pilot hole out to Face limit X.")
-    fl = facing.face_limit_x
-    if not isfinite(fl) or not isfinite(facing.stock_face_z):
-        raise ValueError("Face limit X and Stock face Z must be real numbers.")
-    edge = pilot_hole_dia if is_id else stock_dia
-    if (fl <= edge + TOLERANCE) if is_id else (fl >= edge - TOLERANCE):
+            "Stock > Pilot Hole.")
+    if abs(xs - xe) < TOLERANCE * 2:
         raise ValueError(
-            f"Face limit X (\u00d8{fl:.4f}) is {'at or inside the pilot hole' if is_id else 'at or outside the stock OD'} "
-            f"(\u00d8{edge:.4f}), so this facing block has no face to cut. On an "
-            f"{'ID' if is_id else 'OD'} facing block the face runs from the "
-            f"{'pilot hole out' if is_id else 'stock OD in'} to Face limit X: set it "
-            f"{'larger' if is_id else 'smaller'} than \u00d8{edge:.4f}.")
-    if facing.stock_face_z < -TOLERANCE:
+            f"X start and X end are the same (\u00d8{xs:.4f}), so the face to cut has no "
+            f"width. Set X start to where the cut begins and X end to where it stops.")
+    if is_id and xs > xe:
         raise ValueError(
-            f"Stock face Z ({facing.stock_face_z:+.4f}) is behind Z0, the finished face. A "
-            "facing block cuts the face at Z0, so the bar end must be at Z0 or in front of "
-            "it. Set Stock face Z to where the bar end is.")
+            f"On an ID facing block the passes go from the bore out, so X start must be "
+            f"smaller than X end. X start is \u00d8{xs:.4f} and X end \u00d8{xe:.4f}: swap them, "
+            "or make this an OD block.")
+    if not is_id and xs < xe:
+        raise ValueError(
+            f"On an OD facing block the passes go from the outside in, so X start must be "
+            f"larger than X end. X start is \u00d8{xs:.4f} and X end \u00d8{xe:.4f}: swap them, "
+            "or make this an ID block.")
+    if ze >= zs - TOLERANCE:
+        raise ValueError(
+            f"Z end ({ze:+.4f}) is at or above Z start ({zs:+.4f}). Z start is the raw face, "
+            "where cutting begins; Z end is the finished face below it (normally 0). Set Z "
+            "end below Z start.")
     fin_r = fin_allowance / 2.0
-    if not facing.face_roughing and facing.stock_face_z > fin_r + 0.001:
+    if not facing.face_roughing and zs - ze > fin_r + 0.001:
         raise ValueError(
-            f"Face roughing is off, so the finish face pass at Z0 would take the whole "
-            f"{facing.stock_face_z:.4f} in front of the face in one cut at the finish feed "
-            f"(it takes the allowance, {fin_r:.4f}). Turn on Face roughing, or set Stock "
-            "face Z to the actual bar end.")
-    back = stock_back_z if stock_back_z is not None else -FACING_ONLY_DEPTH
-    if not isfinite(back) or back >= -TOLERANCE:
-        raise ValueError(f"Stock back face must be behind Z0. Got: {stock_back_z}")
-    pts = [(fl, 0.0), (edge, 0.0), (edge, back)]
+            f"Face roughing is off, so the finish face pass at Z end would take the whole "
+            f"{zs - ze:.4f} from Z start ({zs:+.4f}) to Z end ({ze:+.4f}) in one cut at the "
+            f"finish feed (it takes the allowance, {fin_r:.4f}). Turn on Face roughing, or set "
+            "Z start to the actual bar end.")
+    back = stock_back_z if stock_back_z is not None else ze - FACING_ONLY_DEPTH
+    if not isfinite(back) or back >= ze - TOLERANCE:
+        raise ValueError(
+            f"The stock back face (Z{back:+.4f}) must be behind Z end ({ze:+.4f}).")
+    # The finished part: behind Z end, from the axis (OD) / out from the pilot
+    # (ID) to the far side of X start or the bar, whichever is further.
+    xm = min(xs, pilot_hole_dia) if is_id else max(xs, stock_dia)
+    pts = [(xe, ze), (xm, ze), (xm, back)]
     profile = ClosedProfile(
         segments=[ProfileMove(segment_type=SegmentType.LINE, x=x, z=z) for x, z in pts],
-        corner_breaks=[None, None], mode=mode, z_start=0.0, z_end=back)
-    # The finish face pass is the block's finishing contour along the face.
-    facing = replace(facing, finish_with_facing=True)
-    x_start, z_start, face_at_z0 = engine_start(facing, fin_allowance)
-    stock = StockDef(diameter=stock_dia, x_start=x_start, z_start=z_start,
-                     face_at_z0=face_at_z0, z_end=back, back_face_z=stock_back_z, mode=mode,
-                     x_park=x_park, z_park=z_park, pilot_hole_dia=pilot_hole_dia, facing=facing)
+        corner_breaks=[None] * (len(pts) - 1), mode=mode, z_start=ze, z_end=back)
+    # x_start: where the finish face pass starts (X end); z_start: the raw face.
+    stock = StockDef(diameter=stock_dia, x_start=xe, z_start=zs, face_at_z0=False,
+                     z_end=back, back_face_z=stock_back_z, mode=mode, x_park=x_park,
+                     z_park=z_park, pilot_hole_dia=pilot_hole_dia, facing=facing)
     roughing = RoughingParams(doc_dia=doc_dia, feed=feed, strategy=strategy,
                               fin_allowance=fin_allowance, peck_enabled=False, peck_length=None,
                               spindle_rpm=spindle_rpm)

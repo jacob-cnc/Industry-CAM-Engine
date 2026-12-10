@@ -65,6 +65,16 @@ def face_inner_x(stock) -> float:
     return facing.face_limit_x if facing is not None else stock.x_start
 
 
+def facing_rect(stock):
+    """(X start, X end, Z start, Z end) of a facing-only block (Profile Off,
+    X in DIAMETER), or None for any other block. Read with getattr for the
+    checks' light-weight stand-ins."""
+    facing = getattr(stock, "facing", None)
+    if facing is None or facing.profile or facing.rect_x_start is None:
+        return None
+    return (facing.rect_x_start, facing.rect_x_end, facing.rect_z_start, facing.rect_z_end)
+
+
 def on_face_side(mode: MachiningMode, x_dia: float, first_x_dia: float) -> bool:
     """Is X (diameter) on the face side of the profile's first point?
 

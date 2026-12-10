@@ -273,18 +273,25 @@ class GCodeWriter:
 
         # === FACE PASSES ===
         facing = getattr(pr.stock, "facing", None)
-        if pr.face_passes and facing is not None and facing.feed_direction.value == "z":
-            # Feed in Z columns (issue #26): each pass carries its whole motion
-            # (in front of the face, plunge, 45 deg pull-off, back out), as
-            # planned and validated by the pipeline.
-            lines.append(f"; === FACE PASSES ({len(pr.face_passes)} passes, feed in Z) ===")
+        if pr.face_passes and facing is not None and (facing.feed_direction.value == "z"
+                                                      or not facing.profile):
+            # Feed in Z columns and facing-only blocks (issue #26): each pass
+            # carries its whole motion (in from the clearance, the cut, 45 deg
+            # pull-off, back out), as planned and validated by the pipeline.
+            lines.append(f"; === FACE PASSES ({len(pr.face_passes)} passes, "
+                         f"feed in {facing.feed_direction.value.upper()}) ===")
             for i, p in enumerate(pr.face_passes):
-                labels = (f"Face pass {i+1}: in front of the face at X{p.x_level:.4f}",
-                          f"Face pass {i+1}: feed Z to {p.z_end:.4f}",
-                          f"Face pass {i+1}: 45 deg pull-off",
-                          f"Face pass {i+1}: retract Z")
-                for k, move in enumerate(p.moves):
-                    line = self._emit_move(move, labels[min(k, len(labels) - 1)])
+                for move in p.moves:
+                    if move.move_type != MoveType.RAPID:
+                        what = (f"feed Z to {move.z:.4f}" if abs(move.x - self._x) < 1e-9
+                                else f"face cut to X{move.x:.4f}")
+                    elif move.z >= p.z_start - 1e-9:
+                        what = "clearance Z"
+                    elif abs(move.x - self._x) > 1e-9 and abs(move.z - self._z) > 1e-9:
+                        what = "45 deg pull-off"
+                    else:
+                        what = "rapid down in the cleared cut"
+                    line = self._emit_move(move, f"Face pass {i+1}: {what}")
                     if line:
                         lines.append(line)
             lines.append("")
