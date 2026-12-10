@@ -72,7 +72,8 @@ def _turns_left(move_type) -> bool:
 def plan_comp_contour(moves, start: Point, tool, is_id: bool, z_clear_stock: float,
                       face_at_z0: bool, label: str,
                       part_contains: Optional[Callable[[Point], bool]] = None,
-                      stock_contains: Optional[Callable[[Point], bool]] = None) -> CompContour:
+                      stock_contains: Optional[Callable[[Point], bool]] = None,
+                      id_face_leg: bool = False) -> CompContour:
     """The comp plan of one contour pass starting from ``start``.
 
     ``part_contains`` / ``stock_contains`` say whether a point is strictly
@@ -80,6 +81,10 @@ def plan_comp_contour(moves, start: Point, tool, is_id: bool, z_clear_stock: flo
     without them no lead-out is planned. Raises ValueError for contours
     LinuxCNC comp cannot cut (small concave arc not between lines, a line too
     short before a concave corner).
+
+    ``id_face_leg`` (issue #26, ID Finish with Facing): the pass's radial lead
+    in from Face limit X is the face cut, not air across the bore mouth. It is
+    kept and entered like the OD face: one nose radius beyond its start.
     """
     sx, sz = start
     has_tnr = tool.nose_radius > 0.0001
@@ -114,6 +119,8 @@ def plan_comp_contour(moves, start: Point, tool, is_id: bool, z_clear_stock: flo
         lead_len = math.hypot((mv.x - px) / 2.0, mv.z - pz)
         short_mouth_lead = (lead_len < r and abs(mv.x - px) > 1e-9
                             and mv.z >= -1e-9 and pz >= -1e-9)
+        if is_id and id_face_leg:
+            break                         # the face cut starts here (issue #26)
         if is_id and (near_radial or short_mouth_lead) and not radial:
             radial = True
         # OD with the face already at Z0 (operator Z start <= allowance, no stock in front):
@@ -165,7 +172,8 @@ def plan_comp_contour(moves, start: Point, tool, is_id: bool, z_clear_stock: flo
     z_clear = max(z_clear_stock, pz + min_len)
     face_first = (first is not None and first.move_type == MoveType.FEED
                   and abs(first.z - pz) < 1e-9 and abs(first.x - px) > 1e-9)
-    od_face_entry = (not is_id) and face_first and comp_code == "G42"
+    od_face_entry = ((not is_id) and face_first and comp_code == "G42") or (
+        is_id and id_face_leg and face_first and comp_code == "G41")
     # A contour that starts AT THE CENTRE (X start 0 / segment 1 at X0) with
     # something other than a face - a dome, a cone point - is entered the same
     # way: across the centreline, then straight into the first cut.

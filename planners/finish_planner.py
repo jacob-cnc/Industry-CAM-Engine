@@ -67,7 +67,13 @@ class FinishPlanner:
 
         from models.constants import TOLERANCE
 
-        if mode == MachiningMode.ID and abs(stock.x_start - segments[0].x) < TOLERANCE:
+        if (mode == MachiningMode.ID and stock.facing is not None
+                and stock.facing.finish_with_facing):
+            # ID Finish with Facing (issue #26): the lead from Face limit X in
+            # to the bore mouth is the face cut - exactly at Z0, into the bore
+            # in one motion, the mirror of the OD face below.
+            approach_z = 0.0
+        elif mode == MachiningMode.ID and abs(stock.x_start - segments[0].x) < TOLERANCE:
             approach_z = stock.z_start
         elif mode == MachiningMode.OD and (stock.x_start < segments[0].x - TOLERANCE
                                            or segments[0].x <= TOLERANCE):

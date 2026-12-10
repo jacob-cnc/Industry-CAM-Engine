@@ -26,7 +26,7 @@ from shapely.ops import unary_union
 
 from shapely.geometry import box
 
-from models.stock import stock_front_z
+from models.stock import stock_front_z, face_inner_x
 from validation.cut_regions import (NOSE_QUAD_SEGS, _translate, _wedge, nose_offset,
                                     parse_canon, run_rs274)
 
@@ -122,9 +122,15 @@ def material_at_start(pr, mode_id: bool):
     R = st.diameter / 2.0
     body = box(r_in, st.z_end, R, 0.0)
     front = stock_front_z(st)
-    if front > 0.0 and pr.face_passes:
-        band = (box(r_in, 0.0, st.x_start / 2.0, front) if mode_id
-                else box(st.x_start / 2.0, 0.0, R, front))
+    # The block faces it with face passes, or (issue #26) with Finish with
+    # Facing alone, where the cleanup takes the face; the band stops at the
+    # block's Face limit X (X start for a StockDef without facing settings).
+    facing = getattr(st, "facing", None)
+    faces = bool(pr.face_passes) or (facing is not None and facing.finish_with_facing)
+    if front > 0.0 and faces:
+        inner = face_inner_x(st) / 2.0
+        band = (box(r_in, 0.0, inner, front) if mode_id
+                else box(inner, 0.0, R, front))
         body = unary_union([body, band])
     return body
 

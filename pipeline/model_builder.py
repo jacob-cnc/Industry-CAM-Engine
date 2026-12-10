@@ -232,16 +232,15 @@ def _check_facing(facing: FacingParams, profile: ClosedProfile, mode: MachiningM
             f"the face at Face limit X, the face's inner diameter (0 for the whole end), "
             f"and run out along it into the profile, so Face limit X must be smaller than "
             f"\u00d8{fx:.4f}. Set it there, or turn Finish with Facing off.")
+    # OD only: an ID cleanup / finish without the face leg comes in from the
+    # pilot hole whatever the approach X (its lead across the face is air).
     ax = facing.approach_x
-    if not facing.finish_with_facing and (ax > fx + TOLERANCE if is_id else ax < fx - TOLERANCE):
-        side = "outside" if is_id else "inside"
-        need = "at or inside" if is_id else "at or outside"
+    if not facing.finish_with_facing and not is_id and ax < fx - TOLERANCE:
         raise ValueError(
-            f"Approach X (\u00d8{ax:.4f}) is {side} the profile's first point (\u00d8{fx:.4f}). "
-            f"With Finish with Facing off the cleanup and finish come in {need} the first "
-            f"point and leave the face alone. Set Approach X to \u00d8{fx:.4f}"
-            f"{' or smaller (the pilot hole)' if is_id else ' or larger (the stock diameter)'}, "
-            "or turn Finish with Facing on.")
+            f"Approach X (\u00d8{ax:.4f}) is inside the profile's first point (\u00d8{fx:.4f}). "
+            f"With Finish with Facing off the cleanup and finish come in at or outside the "
+            f"first point and leave the face alone. Set Approach X to \u00d8{fx:.4f} or larger "
+            "(the stock diameter), or turn Finish with Facing on.")
     fin_r = fin_allowance / 2.0
     if facing.finish_with_facing and not facing.face_roughing and stock_in_front(facing, fin_allowance):
         face_stock = facing.stock_face_z - fin_r

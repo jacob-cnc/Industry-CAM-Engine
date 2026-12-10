@@ -92,7 +92,10 @@ def legacy_facing(mode: MachiningMode, x_start: float, z_start: float, fin_allow
       facing") is Face roughing off, not on with nothing to face.
     - Feed in X (the only direction there was).
     - Stock face Z = Z Start; Face limit X = X Start = approach X.
-    - Finish with Facing: X Start on the face side of the first point.
+    - Finish with Facing: X Start on the face side of the first point (OD).
+      An ID block is off: before issue #26 an ID cleanup always came from the
+      pilot hole and the finish's lead across the face was treated as air
+      (planners/comp_contour.py), so no ID program finished along its face.
     - Approach Z = Z Start (raised to the allowance + .050 when at or below
       the allowance, exactly as before).
     """
@@ -106,7 +109,7 @@ def legacy_facing(mode: MachiningMode, x_start: float, z_start: float, fin_allow
     id_at_first = is_id and abs(x_start - first_x_dia) < TOLERANCE
     return FacingParams(
         face_roughing=bool(in_front and band and not id_at_first),
-        finish_with_facing=on_face_side(mode, x_start, first_x_dia),
+        finish_with_facing=not is_id and on_face_side(mode, x_start, first_x_dia),
         stock_face_z=z_start,
         face_limit_x=x_start,
         approach_x=x_start,

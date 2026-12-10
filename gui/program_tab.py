@@ -728,7 +728,7 @@ class ProgramTab(QWidget):
         Approach X, which must be at or outside the first point (OD) / at or
         inside it (ID). An Approach X on the face side is moved, visibly, to the
         stock diameter (OD) or the pilot hole (ID)."""
-        if not on:
+        if not on and self._get_machining_mode() == "od":
             segments = self._segment_list.get_segments()
             if segments:
                 from models.profile import MachiningMode

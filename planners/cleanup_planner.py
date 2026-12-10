@@ -97,6 +97,12 @@ class CleanupPlanner:
         # OD: Z0 + fin (face passes cleared above this)
         # ID with no TFZ (X_start = first segment X): Z_start (no face passes)
         # ID with TFZ (X_start > first segment X): Z0 + fin
+        # ID Finish with Facing (issue #26): the pass starts on the face at Face
+        # limit X (- fin) and runs IN along it (X+ to X-) into the bore, the
+        # mirror of the OD face leg. Without it (and before issue #26) an ID
+        # cleanup comes from the pilot hole across the mouth (air).
+        id_face_leg = (mode == MachiningMode.ID and stock.facing is not None
+                       and stock.facing.finish_with_facing)
         if mode == MachiningMode.ID and abs(stock.x_start - segments[0].x) < TOLERANCE:
             z0_fin = stock.z_start
         else:
@@ -105,6 +111,8 @@ class CleanupPlanner:
         if mode == MachiningMode.OD:
             # OD: X_start + fin (diameter) — approach from centerline outward
             x_start_fin_dia = stock.x_start + fin_allowance_dia
+        elif id_face_leg:
+            x_start_fin_dia = stock.x_start - fin_allowance_dia
         else:
             # ID: approach from pilot hole outward
             x_start_fin_dia = stock.pilot_hole_dia
@@ -136,6 +144,9 @@ class CleanupPlanner:
         offset_start_z = first_edge_start[1]
 
         moves = []
+
+        if id_face_leg:
+            return [self._id_face_leg_pass(offset_edges, params, x_start_fin_dia, z0_fin)]
 
         # OD contour whose first cut starts below the face-allowance level (the
         # offset of a chamfer or rounded edge at the face): don't step straight
@@ -246,10 +257,11 @@ class CleanupPlanner:
         return [cleanup_pass]
 
     @staticmethod
-    def _face_level_extension(edge, z_face, x_min_dia):
+    def _face_level_extension(edge, z_face, x_min_dia, x_max_dia=None):
         """(X dia, Z) where the first cut, run backward along its start direction,
         reaches the face level z_face - or None if it doesn't rise to it at a
-        sensible slope (>= 15 deg) or would pass inside x_min_dia."""
+        sensible slope (>= 15 deg) or would pass inside x_min_dia (or outside
+        x_max_dia, when given: the ID face leg, issue #26)."""
         import math
         start, end, edge_type, center, radius = edge[:5]
         direction = edge[5] if len(edge) > 5 else None
@@ -271,7 +283,40 @@ class CleanupPlanner:
         p = (s0[0] - u[0] * s, z_face)
         if 2.0 * p[0] < x_min_dia - 1e-9:
             return None
+        if x_max_dia is not None and 2.0 * p[0] > x_max_dia + 1e-9:
+            return None
         return (2.0 * p[0], z_face)
+
+    def _id_face_leg_pass(self, offset_edges, params: RoughingParams, x_face_dia: float,
+                          z0_fin: float) -> TurningPass:
+        """ID cleanup with Finish with Facing (issue #26): from (Face limit X -
+        fin, Z0 + fin) IN along the face (X+ to X-) to the bore's offset
+        contour, then down it - one contour, no lift. A mouth chamfer or arc
+        whose offset starts below the face level is reached by running its
+        first cut back up to the face level (as the OD face chamfer is), so
+        there is no step down before the turn."""
+        start = offset_edges[0][0]
+        moves = []
+
+        def feed(x, z):
+            moves.append(ToolMove(move_type=MoveType.FEED, x=x, z=z, feed=params.feed,
+                                  pass_type=PassType.CLEANUP, pass_index=0))
+
+        ext = (self._face_level_extension(offset_edges[0], z0_fin, 0.0, x_face_dia)
+               if start[1] < z0_fin - TOLERANCE else None)
+        if ext is not None:
+            if x_face_dia - ext[0] > _INWARD_LEG_MIN:
+                feed(ext[0], z0_fin)
+            feed(start[0], start[1])
+        else:
+            if x_face_dia - start[0] > _INWARD_LEG_MIN:
+                feed(start[0], z0_fin)
+            if abs(start[1] - z0_fin) > TOLERANCE:
+                feed(start[0], start[1])
+        moves.extend(self._build_moves_from_offset(offset_edges, params))
+        return TurningPass(x_level=x_face_dia, z_start=z0_fin, z_end=min(m.z for m in moves),
+                           pass_index=0, pass_type=PassType.CLEANUP, moves=moves,
+                           swept_region=None)
 
     def _build_moves_from_offset(
         self,
