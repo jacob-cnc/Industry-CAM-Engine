@@ -134,6 +134,7 @@ def _generate(monkeypatch, blocks, cfg, skip_cut_check=False):
     monkeypatch.setattr("gui.program_tab.QMessageBox.critical", lambda *a, **k: None)
     tab._on_generate_clicked()
     out = SimpleNamespace(thread_errors=list(tab._thread_errors),
+                          errors=list(getattr(tab, "_program_errors", [])),
                           status=tab._status_label.text(), tip=tab._status_label.toolTip(),
                           sim_note=tab._sim_viewer._sim_note,
                           code=getattr(tab, "_last_gcode_text", None) or "")
@@ -204,3 +205,193 @@ def test_run_tab_estimate_unavailable_online_without_config(tmp_path, monkeypatc
         t.close()
         t.deleteLater()
         _app.processEvents()
+
+
+# ------------------------------------------- the gouge / rapid check (rs274)
+
+needs_rs274 = pytest.mark.skipif(shutil.which("rs274") is None, reason="LinuxCNC rs274 not installed")
+
+
+def _online(tmp_path, edit_table=None):
+    """Online config on a copy of the repo INI and the fixture table;
+    edit_table(text) -> text changes the live table."""
+    ini = _live_config_dir(tmp_path)
+    if edit_table is not None:
+        tbl = os.path.join(os.path.dirname(ini), "live.tbl")
+        text = open(tbl).read()
+        open(tbl, "w").write(edit_table(text))
+    return mc.resolve(stat=SimpleNamespace(ini_filename=ini), env={})
+
+
+def _spy_checks(monkeypatch):
+    """Record what the Program tab passes to the gouge and rapid checks."""
+    from shapely.geometry import Polygon
+
+    from validation import cut_regions, rapid_collision
+    calls = []
+
+    def sections(gcode, plan_result, outlines=(), ini_path=None, tool_table=None):
+        calls.append(("sections", ini_path, tool_table))
+        empty = Polygon()
+        return SimpleNamespace(face=empty, rough=empty, cleanup=empty, finish=empty,
+                               finished=empty, uncut=empty, gouge=empty, not_removed=empty,
+                               notes=[])
+
+    def rapids(gcode, tools, material, ini_path=None, tool_table=None):
+        calls.append(("rapids", ini_path, tool_table))
+        return []
+    monkeypatch.setattr(cut_regions, "compute_sections", sections)
+    monkeypatch.setattr(rapid_collision, "check_program_rapids", rapids)
+    return calls
+
+
+def test_gouge_check_gets_the_live_ini_and_table_online(tmp_path, monkeypatch):
+    calls = _spy_checks(monkeypatch)
+    cfg = _online(tmp_path)
+    out = _generate(monkeypatch, [_profile_block()], cfg)
+    assert out.code, out.errors
+    assert calls == [("sections", cfg.ini_path, cfg.tool_table_path),
+                     ("rapids", cfg.ini_path, cfg.tool_table_path)]
+
+
+def test_gouge_check_offline_is_unchanged(monkeypatch):
+    calls = _spy_checks(monkeypatch)
+    out = _generate(monkeypatch, [_profile_block()], mc.resolve(stat=None, env={}))
+    assert out.code, out.errors
+    assert calls == [("sections", None, None), ("rapids", None, None)]   # repo INI, program's tools
+
+
+def test_gouge_check_refuses_online_without_a_readable_config(tmp_path, monkeypatch):
+    calls = _spy_checks(monkeypatch)
+    broken = mc.resolve(stat=SimpleNamespace(ini_filename=_live_config_dir(tmp_path, table="gone.tbl")),
+                        env={})
+    out = _generate(monkeypatch, [_profile_block()], broken)
+    assert out.code == "" and calls == []                       # never run on the repo files
+    assert any("gouge / rapid check could not run" in e and "gone.tbl" in e for e in out.errors), \
+        out.errors
+
+
+def _fake_rs274(monkeypatch, canon="PROGRAM_END\n"):
+    """rs274 stand-in: records -i and the -t table's text, writes `canon`."""
+    import validation.cut_regions as cr
+    seen = {}
+
+    def run(args, **kw):
+        seen["ini"] = args[args.index("-i") + 1]
+        seen["table"] = open(args[args.index("-t") + 1]).read()
+        open(args[-1], "w").write(canon)
+        return SimpleNamespace(stdout="", stderr="", returncode=0)
+    monkeypatch.setattr(cr.shutil, "which", lambda name: "rs274")
+    monkeypatch.setattr(cr.subprocess, "run", run)
+    return seen
+
+
+def _t4():
+    from tools.tool_card_data import tool_card_to_tool_def
+    from tools.tool_table_io import load_tool_table
+    return tool_card_to_tool_def(next(c for c in load_tool_table(TEST_TOOL_TABLE) if c.tool_number == 4))
+
+
+def test_run_rs274_reads_the_machine_table_and_ini(tmp_path, monkeypatch):
+    from validation.cut_regions import run_rs274
+    cfg = _online(tmp_path, lambda t: t.replace("T4 P4 X+0.000000 Z+0.000000", "T4 P4 X+0.150000 Z+0.400000"))
+    seen = _fake_rs274(monkeypatch)
+    run_rs274("G0 X1 Z1\nM2\n", [_t4()], cfg.ini_path, cfg.tool_table_path)
+    assert seen["ini"] == cfg.ini_path and seen["table"] == open(cfg.tool_table_path).read()
+    assert "X+0.150000 Z+0.400000" in seen["table"]
+    run_rs274("G0 X1 Z1\nM2\n", [_t4()])                                 # offline: as before
+    assert seen["ini"] == mc.REPO_INI
+    assert seen["table"] == "T4 P4 X0 Z0 D0.032000 I95.0 J175.0 Q2 ;\n"
+
+
+def test_run_rs274_refuses_a_table_the_tool_check_rejects(tmp_path, monkeypatch):
+    from validation.cut_regions import CutRegionsUnavailable, run_rs274
+    cfg = _online(tmp_path)
+    _fake_rs274(monkeypatch, 'MESSAGE("TOOL MISMATCH: program expects T4 D0.0320 Q2 - LinuxCNC has '
+                             'T4 D0.0640 Q2. Fix tool table")\nPROGRAM_STOP()\n')
+    with pytest.raises(CutRegionsUnavailable, match="does not match the tools this program"):
+        run_rs274("M2\n", [_t4()], cfg.ini_path, cfg.tool_table_path)
+    with pytest.raises(CutRegionsUnavailable, match="can't read the tool table"):
+        run_rs274("M2\n", [_t4()], cfg.ini_path, str(tmp_path / "gone.tbl"))
+
+
+@needs_rs274
+def test_online_live_table_passes_and_rs274_reads_its_offsets(tmp_path, monkeypatch):
+    """Offsets differing from the repo copy: the check runs on the live table
+    (rs274 reports its offsets) and the program still passes."""
+    from validation.cut_regions import run_rs274
+    cfg = _online(tmp_path, lambda t: t.replace("T4 P4 X+0.000000 Z+0.000000", "T4 P4 X+0.150000 Z+0.400000"))
+    out = _generate(monkeypatch, [_profile_block()], cfg)
+    assert out.code, out.errors
+    canon = run_rs274(out.code, [_t4()], cfg.ini_path, cfg.tool_table_path)
+    offsets = [ln for ln in canon.splitlines() if "USE_TOOL_LENGTH_OFFSET" in ln]
+    assert offsets and any(re.search(r"\b0\.4(000)?\b", ln) for ln in offsets), offsets
+
+
+@needs_rs274
+def test_online_live_table_without_the_tool_refuses(tmp_path, monkeypatch):
+    cfg = _online(tmp_path, lambda t: "\n".join(ln for ln in t.splitlines() if not ln.startswith("T4 ")) + "\n")
+    out = _generate(monkeypatch, [_profile_block()], cfg)
+    assert out.code == ""
+    assert any("gouge / rapid check could not run" in e for e in out.errors), out.errors
+
+
+@needs_rs274
+def test_online_live_table_with_another_nose_refuses(tmp_path, monkeypatch):
+    cfg = _online(tmp_path, lambda t: t.replace("T4 P4 X+0.000000 Z+0.000000 D0.032000",
+                                                "T4 P4 X+0.000000 Z+0.000000 D0.064000"))
+    out = _generate(monkeypatch, [_profile_block()], cfg)
+    assert out.code == ""
+    assert any("does not match the tools this program" in e for e in out.errors), out.errors
+
+
+# --------------------------------------------- the Tools tab: the same lookup
+
+@pytest.fixture
+def tools_tab(monkeypatch):
+    from unittest.mock import Mock
+
+    import gui.tools_tab as tt
+    monkeypatch.setattr(tt, "HAS_LINUXCNC", False)
+    monkeypatch.setattr(tt.Tools_Tab, "_load_settings_and_auto_load", lambda self: None)
+    monkeypatch.setattr(tt.QMessageBox, "warning", Mock())
+    tab = tt.Tools_Tab()
+    yield tab
+    tab.close()
+    tab.deleteLater()
+    _app.processEvents()
+
+
+def test_tools_tab_live_table_is_the_machine_config_one(tools_tab, tmp_path, monkeypatch):
+    ini = _live_config_dir(tmp_path)
+    tools_tab._linuxcnc_stat = SimpleNamespace(ini_filename=ini)
+    want = mc.resolve(stat=tools_tab._linuxcnc_stat).tool_table_path
+    assert tools_tab._live_table_path() == want
+    assert want == os.path.realpath(os.path.join(os.path.dirname(ini), "live.tbl"))
+    other_dir = tmp_path / "other"
+    other_dir.mkdir()
+    monkeypatch.setenv("INI_FILE_NAME", _live_config_dir(other_dir))       # wins, as before
+    assert tools_tab._live_table_path() == mc.resolve(stat=tools_tab._linuxcnc_stat).tool_table_path
+    assert os.path.dirname(tools_tab._live_table_path()) == os.path.realpath(str(other_dir / "live-config"))
+
+
+@pytest.mark.parametrize("stat", [None, "missing"])
+def test_tools_tab_refuses_without_the_active_config(tools_tab, tmp_path, stat):
+    tools_tab._linuxcnc_stat = (None if stat is None
+                                else SimpleNamespace(ini_filename=str(tmp_path / "nowhere.ini")))
+    with pytest.raises(RuntimeError, match="no settings-path fallback|No settings-path fallback") as e:
+        tools_tab._live_table_path()
+    if stat:
+        assert "nowhere.ini" in str(e.value)
+
+
+def test_linuxcnc_ini_reader_is_used_where_installed(tmp_path, monkeypatch):
+    """On the lathe [EMCIO] TOOL_TABLE is read with LinuxCNC's own reader."""
+    import sys
+    ini = _live_config_dir(tmp_path)                    # its file says live.tbl
+    shutil.copy(TEST_TOOL_TABLE, os.path.join(os.path.dirname(ini), "reader.tbl"))
+    fake = SimpleNamespace(ini=lambda path: SimpleNamespace(
+        find=lambda sec, key: "reader.tbl" if (sec, key) == ("EMCIO", "TOOL_TABLE") else None))
+    monkeypatch.setitem(sys.modules, "linuxcnc", fake)
+    cfg = mc.resolve(stat=SimpleNamespace(ini_filename=ini), env={})
+    assert cfg.usable and os.path.basename(cfg.tool_table_path) == "reader.tbl"

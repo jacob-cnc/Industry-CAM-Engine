@@ -1438,9 +1438,22 @@ class ProgramTab(QWidget):
         ref_errors, ref_notes = reference_tool_findings(getattr(self, "_program_tools", {}))
         self._program_errors.extend(ref_errors)
         self._generate_notes.extend(ref_notes)
+        # Audit 1.4: online the check judges with LinuxCNC's active INI and the
+        # tool table it names (real offsets / nose / orientation); unreadable ->
+        # FAIL CLOSED, never the checkout's files. Offline: as before (repo
+        # INI, a table of the program's own tools).
+        cfg = self._active_machine_config()
+        if not cfg.usable:
+            self._program_errors.append(
+                f"The gouge / rapid check could not run, so the program was not checked: "
+                f"{cfg.note()}")
+            self._sim_viewer.set_uncut_overlay(getattr(self, "_uncut_outlines", []))
+            return
+        machine = ({"ini_path": cfg.ini_path, "tool_table": cfg.tool_table_path}
+                   if cfg.online else {})
         try:
             for gcode_text, plan_result, outlines in getattr(self, "_section_inputs", []):
-                sec = compute_sections(gcode_text, plan_result, outlines)
+                sec = compute_sections(gcode_text, plan_result, outlines, **machine)
                 for k in parts:
                     parts[k].append(getattr(sec, k))
                 # The program as LinuxCNC runs it may not cut into the part
@@ -1458,7 +1471,7 @@ class ProgramTab(QWidget):
                     [pr for _g, pr, _o in getattr(self, "_section_inputs", [])],
                     getattr(self, "_program_ops", []))
                 reports = check_program_rapids(combined, getattr(self, "_program_tools", {}),
-                                               material)
+                                               material, **machine)
                 errors, notes = operator_findings(reports)
                 self._program_errors.extend(errors)
                 self._generate_notes.extend(notes)

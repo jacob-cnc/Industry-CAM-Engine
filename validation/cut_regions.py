@@ -152,23 +152,37 @@ def tag_sections(gcode: str) -> str:
     return "\n".join(out) + "\n"
 
 
-def run_rs274(gcode: str, tools) -> str:
-    """Canonical output of the tagged program. tools: iterable of ToolDef."""
+def run_rs274(gcode: str, tools, ini_path: str | None = None,
+              tool_table: str | None = None) -> str:
+    """Canonical output of the tagged program. tools: iterable of ToolDef.
+
+    ini_path / tool_table: the machine's own files (audit 1.4: LinuxCNC's
+    active INI and tool table while it runs). With no tool_table (offline) the
+    table holds exactly the program's tools at zero offsets, and the INI is the
+    checkout's. With the machine's table, the program's runtime tool check
+    stops rs274 on a table that differs from what the program was generated
+    for - refused here, as the machine would stop."""
     exe = shutil.which("rs274")
     if exe is None:
         raise CutRegionsUnavailable("LinuxCNC's rs274 interpreter is not installed")
-    ini = os.path.join(REPO, "industry-cam.ini")
+    ini = ini_path or os.path.join(REPO, "industry-cam.ini")
     with tempfile.TemporaryDirectory() as d:
         tbl = os.path.join(d, "tool.tbl")
-        with open(tbl, "w") as fh:
-            seen = set()
-            for t in tools:
-                if t is None or t.tool_number in seen:
-                    continue
-                seen.add(t.tool_number)
-                q = int(getattr(t.orientation, "value", t.orientation) or 0)
-                fh.write(f"T{t.tool_number} P{t.tool_number} X0 Z0 D{2 * t.nose_radius:.6f} "
-                         f"I{t.front_angle:.1f} J{t.back_angle:.1f} Q{q} ;\n")
+        if tool_table:
+            try:
+                shutil.copyfile(tool_table, tbl)        # rs274 never touches the machine's file
+            except OSError as exc:
+                raise CutRegionsUnavailable(f"can't read the tool table {tool_table}: {exc}") from exc
+        else:
+            with open(tbl, "w") as fh:
+                seen = set()
+                for t in tools:
+                    if t is None or t.tool_number in seen:
+                        continue
+                    seen.add(t.tool_number)
+                    q = int(getattr(t.orientation, "value", t.orientation) or 0)
+                    fh.write(f"T{t.tool_number} P{t.tool_number} X0 Z0 D{2 * t.nose_radius:.6f} "
+                             f"I{t.front_angle:.1f} J{t.back_angle:.1f} Q{q} ;\n")
         var = os.path.join(d, "v.var")
         with open(var, "w") as fh:
             fh.write("5220\t1.000000\n")
@@ -180,6 +194,11 @@ def run_rs274(gcode: str, tools) -> str:
                            stdin=subprocess.DEVNULL, capture_output=True, text=True,
                            timeout=60, cwd=d)
         canon = open(out).read() if os.path.exists(out) else ""
+    mismatch = re.search(r"TOOL MISMATCH:[^)\"\n]*", canon + "\n" + p.stdout + "\n" + p.stderr)
+    if mismatch:
+        raise CutRegionsUnavailable(
+            f"the machine's tool table does not match the tools this program was generated for "
+            f"({mismatch.group(0).strip()}) - LinuxCNC would stop at the tool check")
     if "PROGRAM_END" not in canon:
         tail = (p.stdout + p.stderr).strip().splitlines()[-1:]
         raise CutRegionsUnavailable(f"LinuxCNC's interpreter did not run the program to the end: {tail}")
@@ -416,8 +435,10 @@ def _concave_corner_zone(profile, tool_radius: float, mode_id: bool):
     return unary_union(zone) if zone else Polygon()
 
 
-def compute_sections(gcode: str, plan_result, uncut_outlines=()) -> CutSections:
-    """All shaded sections of one profile block, from its G-code as LinuxCNC runs it."""
+def compute_sections(gcode: str, plan_result, uncut_outlines=(), ini_path: str | None = None,
+                     tool_table: str | None = None) -> CutSections:
+    """All shaded sections of one profile block, from its G-code as LinuxCNC runs it.
+    ini_path / tool_table: the machine's files (run_rs274); None = offline."""
     from models.profile import MachiningMode
     pr = plan_result
     mode_id = pr.profile.mode == MachiningMode.ID
@@ -431,7 +452,7 @@ def compute_sections(gcode: str, plan_result, uncut_outlines=()) -> CutSections:
             raise CutRegionsUnavailable(
                 f"T{t.tool_number} has no nose radius or edge angles in the tool table, so the "
                 f"graph can't tell what it removes. " + no_cutting_geometry_hint(t.tool_number))
-    moves = parse_canon(run_rs274(gcode, tools.values()))
+    moves = parse_canon(run_rs274(gcode, tools.values(), ini_path, tool_table))
     # A reference tool (F9, ToolDef.is_reference) has no edge to sweep: its moves
     # are left out here and reported by rapid_collision.reference_tool_findings.
     refs = sorted(n for n, t in tools.items() if t.is_reference)
