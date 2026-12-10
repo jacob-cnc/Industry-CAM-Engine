@@ -22,6 +22,46 @@ def final_contour_tool(fin_allowance, rough_tool, finish_tool):
     return finish_tool
 
 
+class FaceFeed(Enum):
+    """How face roughing removes the stock in front of the finished face (Z0).
+
+    X: radial levels at constant Z, stepping Z by the roughing DOC (on the radius).
+    Z: axial columns at constant X, stepping X by the roughing DOC (on the radius).
+    The pass ORDER is fixed by the side, not by this choice (owner 2026-12-10,
+    issue #26): OD passes progress X+ toward X-, ID passes X- toward X+.
+    """
+    X = "x"
+    Z = "z"
+
+
+@dataclass(frozen=True)
+class FacingParams:
+    """A profile block's facing settings (owner rulings 2026-12-10, issue #26).
+
+    The segments define the part; facing is an operation setting. The finished
+    face is always Z0 (Z is touched off on the faced end). Feeds, speeds and DOC
+    come from the block's roughing / finish settings.
+
+    Coordinates:
+        stock_face_z: where the raw bar end is (inches, + is in front of Z0)
+        face_limit_x: where facing stops (DIAMETER): the inner diameter for an
+            OD block (0 = full face), the outer diameter for an ID block
+        approach_x: where the cleanup and finish come in when Finish with
+            Facing is off (DIAMETER), at or outside the first point (OD), at or
+            inside it (ID)
+        approach_z: the approach Z when no stock stands in front of Z0
+            (inches); at or below the allowance it is raised to the allowance
+            + .050, as Z Start always was
+    """
+    face_roughing: bool
+    finish_with_facing: bool
+    stock_face_z: float
+    face_limit_x: float
+    approach_x: float
+    approach_z: float
+    feed_direction: FaceFeed = FaceFeed.X
+
+
 class RoughingStrategy(Enum):
     """Roughing pass generation strategy."""
     STAIRCASE = "staircase"
