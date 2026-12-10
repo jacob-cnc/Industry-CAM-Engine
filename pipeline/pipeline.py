@@ -698,9 +698,9 @@ def _execute_facing_only(profile: ClosedProfile, stock: StockDef, tool: ToolDef,
     - Finish face pass(es): at the finish feed, along the face, OD from Face
       limit X out (X- to X+), ID from Face limit X in (X+ to X-), each with the
       comp face entry of a Finish with Facing contour, then straight up out of
-      the cut. At allowance 0 the last roughing level is Z0 and there is no
-      finish pass (issue #31), unless Face roughing is off: then one pass at Z0
-      at the roughing feed.
+      the cut. At allowance 0 the last Feed in X level is Z0 and there is no
+      finish pass (issue #31); with Face roughing off or Feed in Z (whose
+      columns leave nose scallops) one pass at Z0 at the roughing feed.
 
     Every move is checked against the bar behind Z0 and the face band before
     output (fail closed); rs274 runs the program in CI like any other block.
@@ -725,7 +725,12 @@ def _execute_facing_only(profile: ClosedProfile, stock: StockDef, tool: ToolDef,
     edge = stock.pilot_hole_dia if is_id else stock.diameter
     fin_r = roughing_params.fin_allowance / 2.0
     finish_passes: List[TurningPass] = []
-    if roughing_params.fin_allowance > 0 or not facing.face_roughing:
+    # At allowance 0 a Feed in X last level at Z0 IS the finished face; Feed
+    # in Z columns leave the nose radius's scallops between them (rs274, CI
+    # 48591059800: up to .0018 at DOC .040, R .016), so the face still gets
+    # one pass at Z0, at the roughing feed (issue #31).
+    if (roughing_params.fin_allowance > 0 or not facing.face_roughing
+            or facing.feed_direction == FaceFeed.Z):
         n = finishing_params.passes
         for k in range(n):
             level = fin_r * (n - 1 - k) / n           # the last one exactly at Z0
@@ -848,6 +853,17 @@ def _facing_notes(stock: StockDef, roughing_params: RoughingParams,
                      f"front of the face to rough. No face passes are planned."),
             recommendation="Set Stock face Z to where the bar end is, or turn Face roughing off.",
             consequence="The program has no face passes.",
+        ))
+    if (facing.face_roughing and facing.feed_direction == FaceFeed.Z
+            and not facing.finish_with_facing and not stock.face_at_z0):
+        notes.append(ValidationResult(
+            severity=Severity.WARNING, category="planning",
+            message=("Feed in Z face roughing leaves the nose radius's scallops on the face "
+                     "between columns, and with Finish with Facing off nothing cuts the face "
+                     "after it."),
+            recommendation=("Turn Finish with Facing on, or use Feed in X (its last level is "
+                            "a flat pass)."),
+            consequence="The face is left scalloped, above Z0 + the allowance between columns.",
         ))
     first_x = profile.segments[0].x if profile.segments else None
     ring_only = (facing.face_roughing and not stock.face_at_z0 and first_x is not None

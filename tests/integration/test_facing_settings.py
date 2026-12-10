@@ -290,7 +290,7 @@ def test_facing_only_block(side, fr, feed, allow, passes):
     else:
         assert plan.face_passes == []
     finishes = [p for p in plan.finish_passes if not p.is_spring_pass]
-    if allow == 0.0 and fr:
+    if allow == 0.0 and fr and feed == FaceFeed.X:
         assert finishes == []                    # the last roughing level is Z0 (issue #31)
     else:
         assert len(finishes) == passes
@@ -367,7 +367,7 @@ def test_facing_runs_clean_in_linuxcnc(side, shape, fr, fwf, feed, allow, doc):
     from validation.cut_regions import compute_sections, run_rs274
     from validation.rapid_collision import check_rapids, operator_findings
 
-    res, _facing, _doc = _generate(side, shape, fr, fwf, feed, "equal", allow, doc=doc)
+    res, facing, _doc = _generate(side, shape, fr, fwf, feed, "equal", allow, doc=doc)
     assert res.status in OK, [v.message for v in res.validations]
     plan = res.plan_result
     code = GCodeWriter().write(plan)
@@ -378,3 +378,11 @@ def test_facing_runs_clean_in_linuxcnc(side, shape, fr, fwf, feed, allow, doc):
     assert sections.gouge.is_empty, sections.notes
     assert sections.not_removed.is_empty, sections.notes
     assert sections.ok, sections.notes
+    if fwf:
+        # the part's face (Face limit X to the first point) is cut to Z0: nothing
+        # is left in front of it, scallops included
+        from shapely.geometry import box
+        first_r = SIDES[side]["shapes"][shape][0][0] / 2.0
+        lo, hi = sorted((facing.face_limit_x / 2.0, first_r))
+        left = sections.finished.intersection(box(lo + 0.03, 1e-4, hi - 0.03, 1.0))
+        assert left.area < 1e-6, left.bounds
