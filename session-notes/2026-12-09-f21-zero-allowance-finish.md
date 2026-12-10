@@ -67,3 +67,14 @@ stripped): the same 200 of 576 sampled programs change as on F20 (OD face
 chamfer with X start outside it, and the allowance > 0 cleanup with X start
 exactly at it); the other 376 and the 21 saved programs in the repo are
 identical.
+
+## 2026-12-10 (second ruling): sliver limit merged from F20 @ e8a33ab
+
+The allowance-0 finish pass follows the same rules (planned in
+`planners/comp_contour.py`): straight down onto an OD face chamfer whenever X
+start >= the chamfer start X, including X start exactly at it; the collinear
+entry plus a Generate note where the predicted face-edge sliver is .002 or
+more (R .031 at 45.5-83 deg, e.g. 60 deg .0028). Details in the F20 note. The
+merge's only conflict was the X-start-at-the-chamfer test, now F20's
+`test_x_start_at_the_chamfer_start_comes_straight_down`, which reads the final
+contour pass (the finish pass here at allowance 0).

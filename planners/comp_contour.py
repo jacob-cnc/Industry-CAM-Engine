@@ -46,6 +46,9 @@ Point = Tuple[float, float]
 CENTRE_OVERSHOOT = 0.002
 # Extra length of the comp entry / lead-out move beyond 2 x TNR (inches).
 COMP_ENTRY_MARGIN = 0.010
+# A straight-down entry onto an OD face chamfer stands while the sliver it
+# leaves at the face/chamfer edge is below this (owner 2026-12-10, inches).
+EDGE_SLIVER_LIMIT = 0.002
 # A concave arc this close to the nose radius (or smaller) has no usable
 # cutter-comp offset path (offset radius <= 0.0001").
 SMALL_CONCAVE_ARC_MARGIN = 0.0001
@@ -188,17 +191,28 @@ def plan_comp_contour(moves, start: Point, tool, is_id: bool, z_clear_stock: flo
     # lead (a face move .001 off level) would be extended almost flat and
     # far out - that sent an entry to X18.2 (caught 2026-11-11, never released).
     collinear = False
-    # OD X start outside a face chamfer's start (the lead in from X start was
-    # skipped as air above): owner 2026-12-10, come down at the chamfer start's
-    # X from +Z, straight -Z onto it, then along the chamfer - whether or not a
-    # facing pass ran before. With comp on the programmed entry X is the
-    # contour point; LinuxCNC makes the -Z-to-chamfer corner an inside corner,
-    # which needs only R*tan(angle/2) of the entry (<= R up to a 90 deg turn;
-    # the entry is >= 2R + COMP_ENTRY_MARGIN, checked below). Replaces the
-    # collinear entry there; X start at or inside the chamfer start is unchanged.
-    chamfer_drop = (not is_id and od_air_lead and not od_face_entry and first is not None
+    # OD face chamfer with X start at or outside its start (the lead in from X
+    # start skipped as air above, or none): owner 2026-12-10, come down at the
+    # chamfer start's X from +Z, straight -Z onto it, then along the chamfer -
+    # any allowance, whether or not a facing pass ran before. With comp on the
+    # programmed entry X is the contour point; LinuxCNC makes the
+    # -Z-to-chamfer corner an inside corner, which needs only R*tan(angle/2) of
+    # the entry (<= R up to a 90 deg turn; the entry is >= 2R +
+    # COMP_ENTRY_MARGIN, checked below). Replaces the collinear entry there,
+    # unless that corner would leave a sliver of EDGE_SLIVER_LIMIT or more at
+    # the face/chamfer edge (owner 2026-12-10): then the collinear entry, which
+    # reaches the corner, and a note. X start inside the chamfer start (a lead
+    # outward along the face) is unchanged.
+    chamfer_drop = (not is_id and not od_face_entry and first is not None
                     and first.move_type == MoveType.FEED
-                    and first.x > px + 1e-9 and first.z < pz - 1e-9)
+                    and first.x > px + 1e-9 and first.z < pz - 1e-9 and pz >= -1e-9
+                    and (od_air_lead or sx >= px - 1e-9))
+    edge_sliver = 0.0
+    if chamfer_drop and comp_code != "G40":
+        turn = math.atan2((first.x - px) / 2.0, pz - first.z)     # from the -Z entry
+        sliver = entry_corner_sliver(r, turn)
+        if sliver >= EDGE_SLIVER_LIMIT:
+            chamfer_drop, edge_sliver = False, sliver
     if chamfer_drop and comp_code == "G40" and r > 0.0:
         # Comp off: LinuxCNC drives the imaginary tip. Put the nose's lowest X
         # on the chamfer start's X (nose centre one R outside it); for the OD
@@ -217,6 +231,8 @@ def plan_comp_contour(moves, start: Point, tool, is_id: bool, z_clear_stock: flo
             collinear = is_id or entry_x >= 0.0     # never past the centreline on OD
             if not collinear:
                 entry_x, entry_z = px, pz
+    if not collinear:
+        edge_sliver = 0.0       # no collinear entry here (as before): straight down
 
     contour = merge_arc_pieces(moves[k:], (px, pz))
     if chamfer_drop:
@@ -263,7 +279,33 @@ def plan_comp_contour(moves, start: Point, tool, is_id: bool, z_clear_stock: flo
     return CompContour(comp_code=comp_code, nose_radius=tool.nose_radius, feed=feed,
                        start=(px, pz), entry=(entry_x, entry_z), z_clear=z_clear,
                        collinear=collinear, face_entry=od_face_entry,
-                       contour=tuple(contour), sharpened=tuple(sharpened), lead_out=lead)
+                       contour=tuple(contour), sharpened=tuple(sharpened), lead_out=lead,
+                       edge_sliver=edge_sliver)
+
+
+def entry_corner_sliver(r: float, turn: float) -> float:
+    """Material a straight -Z comp entry leaves at the face edge of an OD
+    chamfer (inches, normal to the chamfer); 0 for no nose radius.
+
+    ``r`` = nose radius, ``turn`` = the chamfer's angle from the Z axis
+    (radians, 0 < turn < 90 deg): the turn from the -Z entry onto the chamfer.
+    In (Z, X-radius), chamfer start at the origin, part below the chamfer and
+    behind the face Z = 0. LinuxCNC's G42 inside corner puts the nose centre
+    where it touches both lines: on the entry offset line X = r, at
+    Z = r*tan(turn/2) (in front of the face). The nose meets the face plane at
+    X = r - sqrt(r^2 - (r*tan(turn/2))^2), so the face/chamfer edge keeps a
+    sliver between the chamfer, the face plane and the nose arc. Its thickest
+    point is that face crossing:
+
+        sliver = r * (1 - sqrt(1 - tan^2(turn/2))) * cos(turn)
+
+    e.g. .0010 for R.016 at 45 deg, .0029 for R.031 at 60 deg. Owner
+    2026-12-10: below EDGE_SLIVER_LIMIT the straight-down entry stands.
+    """
+    if r <= 0.0 or not 0.0 < turn < math.pi / 2.0:
+        return 0.0
+    t = math.tan(turn / 2.0)
+    return r * (1.0 - math.sqrt(1.0 - t * t)) * math.cos(turn)
 
 
 def _collinear_on(start: Point, a, b, tol: float = 1e-6) -> bool:

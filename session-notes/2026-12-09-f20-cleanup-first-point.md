@@ -187,3 +187,44 @@ under about .001 at that edge for R .016 (Inferred).
 - Chamfer angle set (108): all changed (all chamfer starts with X start outside).
 - Saved programs in the repo (17 that post with `tests/fixtures/tool.tbl`, 4
   refused identically): identical.
+
+## 2026-12-10 (second ruling): sliver limit, and X start at the chamfer start
+
+**Ruling (Jacob, 2026-12-10).** (1) A face-edge sliver under .002 is fine.
+Compute it from the comp geometry for the pass's nose radius and chamfer
+angle; at .002 or more use the collinear entry (the de2873f path, which
+reaches the corner) for that pass and add a one-line Generate note. (2) The
+straight-down rule applies whenever X start >= the chamfer start X, for every
+allowance, including X start exactly at it with allowance 0.
+
+**Change.** `planners/comp_contour.py`:
+- `entry_corner_sliver(r, turn)` = `r (1 - sqrt(1 - tan^2(turn/2))) cos(turn)`
+  (derivation in its docstring; `tests/integration/test_chamfer_drop_entry.py`
+  checks it against a Shapely sweep of the nose, within 2e-6, for 15-75 deg and
+  R .008-.047). `EDGE_SLIVER_LIMIT = .002`.
+- Straight-down now also fires with no skipped lead when the pass starts at or
+  outside the chamfer start X (`sx >= px`) at or in front of Z0.
+- With comp on and a predicted sliver >= .002 the pass takes the collinear
+  entry and `CompContour.edge_sliver` carries the value; the writer adds the
+  note (e.g. `Finish cutting pass 1: a straight-down entry onto the chamfer at
+  X1.1000 Z0.0000 would leave a predicted 0.0028 sliver at the face edge (nose
+  R0.0310); entered in line with the chamfer instead.`).
+
+**Which noses and angles fall back (Verified, formula).** None for R <= .020
+(the sliver peaks near .098 R, at about 70 deg). R .031: 45.5-83 deg, so 60
+deg (.0028) falls back and 45 deg (.00197) stays straight down; 30 deg .0010.
+R .047: 35.4-86.2 deg. Above 75 deg the old code has no collinear entry (the
+15 deg-off-radial rule), so those near-radial first cuts stay straight down
+with no note, as on de2873f: the sliver there can reach .0029 for R .031.
+
+**Arc starts (tangent to the face), Verified by Shapely sweep, no code
+change.** The sliver peaks at about .05 R, at an arc radius 1.3-2 R: .0004
+(R .008), .0008 (R .016), .00155 (R .031, arc R .04). It reaches .002 only
+for noses of about .040 and up: R .047 (1.2 mm) gives .0020-.0023 for arc radii
+.02-.10. No fixture nose (largest .031) gets there.
+
+**Motion vs 66a5ac4** (emitted G-code, comments stripped): of 576 sampled,
+560 identical. Changed: the 12 R .031 60 deg programs (now the de2873f motion,
+identical to it apart from the notes) and the 4 chamfer-at-the-start
+allowance-0 programs (collinear `X1.0160 Z.042 -> X1.1 Z0` becomes `G01
+X1.1 Z.05`, G42, `G01 X1.1 Z0`). Saved repo programs: 21 of 21 identical.

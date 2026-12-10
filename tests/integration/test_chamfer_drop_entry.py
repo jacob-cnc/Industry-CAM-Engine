@@ -1,5 +1,7 @@
-"""An OD face chamfer approached from an X start outside it is entered straight
-down onto its start (owner 2026-12-10, issues #24 / #31).
+"""An OD face chamfer with X start at or outside its start is entered straight
+down onto its start (owner 2026-12-10, issues #24 / #31), unless that entry
+would leave a face-edge sliver of .002 or more (then in line with the chamfer,
+with a note).
 
 Rule: the approach comes in at the X of the chamfer's face-side point, in front
 of the face (+Z), then moves -Z only onto that point, then along the chamfer.
@@ -25,7 +27,8 @@ from models.validation import PipelineStatus
 from outputs.gcode_writer import GCodeWriter
 from pipeline.model_builder import build_from_fields
 from pipeline.pipeline import execute
-from planners.comp_contour import COMP_ENTRY_MARGIN, plan_comp_contour
+from planners.comp_contour import (COMP_ENTRY_MARGIN, EDGE_SLIVER_LIMIT, entry_corner_sliver,
+                                   plan_comp_contour)
 
 OK = (PipelineStatus.SUCCESS, PipelineStatus.SUCCESS_WITH_WARNINGS)
 STOCK = 1.4
@@ -72,13 +75,21 @@ def _xz(line):
 
 
 def _entries(code):
-    """(line before comp on, the entry move, the move after it) for every comp
-    entry in the program, as emitted."""
+    """(point before comp on, end of the -Z-only run after it, the first move
+    that changes X) for every comp entry in the program, as emitted. The run
+    is the entry move plus any further straight-down feed (the finish pass of
+    an X start at the chamfer start arrives with one)."""
     lines = [ln for ln in code.splitlines() if ln.strip() and not ln.startswith(";")]
     out = []
     for i, ln in enumerate(lines):
         if re.search(r"\bG4[12]\b", ln.split(";")[0]):
-            out.append((_xz(lines[i - 1]), _xz(lines[i + 1]), _xz(lines[i + 2])))
+            before = _xz(lines[i - 1])
+            j, end = i + 1, before
+            while abs(_xz(lines[j])[0] - before[0]) < 1e-9:
+                assert _xz(lines[j])[1] < end[1], "the run must move -Z only"
+                end = _xz(lines[j])
+                j += 1
+            out.append((before, end, _xz(lines[j])))
     return out
 
 
@@ -126,18 +137,69 @@ def test_entry_comes_straight_down_onto_the_chamfer_start(allow, strategy, z_sta
 def test_chamfer_angles_and_nose_radii_post(angle, nose):
     """The -Z entry onto 30/45/60 deg chamfers is a corner comp can make for
     these noses (planning applies LinuxCNC's own R*tan(turn/2) test), and the
-    chamfer is cut as one line from its start."""
+    chamfer is cut as one line from its start. Where that entry would leave a
+    face-edge sliver of .002 or more the pass enters in line with the chamfer
+    and says so (owner 2026-12-10)."""
     res, tool = _generate(0.010, "staircase", angle=angle, nose=nose)
+    sliver = entry_corner_sliver(nose, math.radians(angle))
+    writer = GCodeWriter()
+    code = writer.write(res.plan_result)
     for p in _contour_passes(res.plan_result):
         cc = p.comp_contour
-        assert not cc.collinear
+        if sliver >= EDGE_SLIVER_LIMIT:
+            assert cc.collinear and cc.edge_sliver == pytest.approx(sliver)
+            continue
+        assert not cc.collinear and cc.edge_sliver == 0.0
         assert cc.entry[0] == pytest.approx(cc.start[0], abs=1e-9)
-        turn = math.radians(angle)
-        need = tool.nose_radius * math.tan(turn / 2.0)
+        need = tool.nose_radius * math.tan(math.radians(angle) / 2.0)
         assert cc.z_clear - cc.start[1] > need
         first = cc.contour[0]
         length = math.hypot((first.x - cc.start[0]) / 2.0, first.z - cc.start[1])
         assert length > need, "first chamfer move shorter than comp's corner clip"
+    notes = [n for n in writer.notes if "sliver at the face edge" in n]
+    assert len(notes) == (len(_contour_passes(res.plan_result))
+                          if sliver >= EDGE_SLIVER_LIMIT else 0)
+    assert all(f"; NOTE: {n}" in code for n in notes)
+
+
+def test_sliver_threshold_both_sides():
+    """R.016 at 45 deg (sliver .0010): straight down. R.031 at 60 deg (.0028):
+    the collinear entry, with a one-line Generate note per pass naming it."""
+    res, _t = _generate(0.010, "offset_contour", angle=45, nose=0.016)
+    assert all(not p.comp_contour.collinear and p.comp_contour.edge_sliver == 0.0
+               for p in _contour_passes(res.plan_result))
+
+    res, _t = _generate(0.010, "offset_contour", angle=60, nose=0.031)
+    passes = _contour_passes(res.plan_result)
+    assert all(p.comp_contour.collinear for p in passes)
+    writer = GCodeWriter()
+    writer.write(res.plan_result)
+    notes = [n for n in writer.notes if "sliver at the face edge" in n]
+    assert [n.split(":")[0] for n in notes] == ["Cleanup", "Finish cutting pass 1"]
+    assert all("0.0028" in n and "R0.0310" in n and "in line with the chamfer" in n
+               and "\n" not in n for n in notes)
+
+
+@pytest.mark.parametrize("deg", (15, 30, 45, 60, 75))
+@pytest.mark.parametrize("nose", (0.008, 0.016, 0.031, 0.047))
+def test_entry_corner_sliver_matches_a_swept_nose(deg, nose):
+    """The helper's formula against the nose swept with Shapely: down the
+    entry offset line to LinuxCNC's inside-corner point, then along the
+    chamfer offset; the thickest leftover at the face edge, normal to the
+    chamfer. (z, r) radius space, chamfer start at the origin."""
+    from shapely.geometry import LineString, Point, Polygon
+
+    a = math.radians(deg)
+    d, n, L = (-math.cos(a), math.sin(a)), (math.sin(a), math.cos(a)), 0.3
+    centre = [(0.5, nose), (nose * math.tan(a / 2.0), nose),
+              (L * d[0] + nose * n[0], L * d[1] + nose * n[1])]
+    swept = LineString(centre).buffer(nose, quad_segs=512)
+    wedge = Polygon([(0, 0), (L * d[0], L * d[1]), (L * d[0], 0.5), (0, 0.5)])
+    left = wedge.difference(swept)
+    chamfer = LineString([(0, 0), (L * d[0], L * d[1])])
+    near = [g for g in getattr(left, "geoms", [left]) if g.distance(Point(0, 0)) < 1e-6]
+    measured = max(chamfer.distance(Point(p)) for g in near for p in g.exterior.coords)
+    assert entry_corner_sliver(nose, a) == pytest.approx(measured, abs=2e-6)
 
 
 def test_x_start_between_the_chamfer_and_the_stock():
@@ -147,12 +209,20 @@ def test_x_start_between_the_chamfer_and_the_stock():
         assert not cc.collinear and cc.entry[0] == pytest.approx(cc.start[0], abs=1e-9)
 
 
-def test_x_start_at_the_chamfer_start_keeps_the_collinear_entry():
-    """No lead in from outside the chamfer (allowance 0, X start AT it): the
-    final contour keeps its collinear entry, unchanged."""
-    res, _tool_ = _generate(0.0, "staircase", x_start=CHAMFER_X)
-    (final,) = _contour_passes(res.plan_result)
-    assert final.comp_contour.collinear
+@pytest.mark.parametrize("allow", ALLOWANCES)
+def test_x_start_at_the_chamfer_start_comes_straight_down(allow):
+    """X start exactly at the chamfer start, any allowance (owner 2026-12-10)."""
+    res, _tool_ = _generate(allow, "staircase", x_start=CHAMFER_X)
+    for p in _contour_passes(res.plan_result):
+        cc = p.comp_contour
+        assert not cc.collinear and not cc.face_entry
+        assert cc.entry[0] == pytest.approx(cc.start[0], abs=1e-9)
+    entries = _entries(GCodeWriter().write(res.plan_result))
+    for (bx, bz), (ex, ez), (nx, nz) in entries:
+        assert ex == pytest.approx(bx, abs=1e-9) and bz > 0.0 and ez < bz
+        assert nx > ex and nz < ez
+    # the final contour comes down onto the drawn chamfer start
+    assert entries[-1][1] == pytest.approx((CHAMFER_X, 0.0), abs=1e-9)
 
 
 def _plan(tool, start=(1.4, 0.001)):
@@ -213,3 +283,17 @@ def test_chamfer_drop_entry_runs_clean_in_linuxcnc(allow, strategy, z_start):
 @pytest.mark.parametrize("nose", (0.004, 0.016, 0.031))
 def test_chamfer_angles_run_clean_in_linuxcnc(angle, nose):
     _runs_clean(*_generate(0.010, "staircase", angle=angle, nose=nose))
+
+
+@needs_rs274
+@pytest.mark.parametrize("strategy", STRATEGIES)
+@pytest.mark.parametrize("allow", ALLOWANCES)
+def test_x_start_at_the_chamfer_start_runs_clean_in_linuxcnc(allow, strategy):
+    _runs_clean(*_generate(allow, strategy, x_start=CHAMFER_X))
+
+
+@needs_rs274
+@pytest.mark.parametrize("allow", ALLOWANCES)
+def test_collinear_fallback_runs_clean_in_linuxcnc(allow):
+    """R.031 at 60 deg (sliver .0028 >= .002): the collinear entry, any allowance."""
+    _runs_clean(*_generate(allow, "offset_contour", angle=60, nose=0.031))
