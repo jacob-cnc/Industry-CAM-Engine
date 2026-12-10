@@ -196,7 +196,7 @@ def _fields(**changes):
         stock_back_z=-1, mode="id", pilot_hole_dia=2.995,
         doc_dia=0.02, feed=0.003, strategy="staircase", fin_allowance=0.002,
         peck_enabled=False, peck_length=None, spindle_rpm=300,
-        finish_passes=1, finish_doc_dia=0.002, finish_feed=0.002,
+        finish_passes=1, finish_feed=0.002,
         tool_def=ToolDef(1, 0.008, 55, 0.25, ToolOrientation.ID_FRONT_RIGHT,
                          ToolDirection.RIGHT, ToolType.BORING),
     )

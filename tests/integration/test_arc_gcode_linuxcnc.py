@@ -48,7 +48,7 @@ def _fields(segments, corner_breaks, mode, stock_dia, z_end, pilot=0.0, x_start=
              z_end=z_end, stock_back_z=None, mode=mode, pilot_hole_dia=pilot,
              doc_dia=0.04, feed=0.006, strategy="staircase", fin_allowance=0.01,
              peck_enabled=False, peck_length=None, spindle_rpm=1000.0, finish_passes=1,
-             finish_doc_dia=0.002, finish_feed=0.003, finish_spring_pass=False,
+             finish_feed=0.003, finish_spring_pass=False,
              tool_def=CNMG if mode == "od" else BAR, x_park=2.0, z_park=1.0,
              corner_breaks=corner_breaks)
     f.update(over)
@@ -82,7 +82,7 @@ def _id_gch_fillet():
     return _fields(segs, breaks, "id", 4.0, -0.56, pilot=2.95, x_start=2.95,
                    z_start=0.1, stock_back_z=-1.0, doc_dia=0.035, feed=0.01,
                    fin_allowance=0.003, spindle_rpm=64.0, finish_passes=2,
-                   finish_doc_dia=0.0015, finish_feed=0.008, x_park=2.5)
+                   finish_feed=0.008, x_park=2.5)
 
 
 CASES = {"od_nx_part": _od_nx_part, "id_gch_fillet": _id_gch_fillet}

@@ -58,7 +58,7 @@ def _generate(allow, strategy, z_start=0.05, angle=45, nose=0.016, x_start=STOCK
         segments=_segments(angle), stock_dia=STOCK, x_start=x_start, z_start=z_start,
         z_end=-0.6, mode="od", pilot_hole_dia=0.0, doc_dia=0.04, feed=0.006,
         strategy=strategy, fin_allowance=allow, peck_enabled=False, peck_length=None,
-        spindle_rpm=800, finish_passes=1, finish_doc_dia=max(allow, 0.002),
+        spindle_rpm=800, finish_passes=1,
         finish_feed=0.003, tool_def=tool)
     res = execute(profile, stock, tool, roughing, finishing)
     assert res.status in OK, [v.message for v in res.validations]

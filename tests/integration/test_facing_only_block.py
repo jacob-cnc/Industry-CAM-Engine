@@ -79,7 +79,7 @@ def _run(side, q=None, fr=True, feed=FaceFeed.X, allow=0.010, ze=0.0, xs=None, x
         segments=[], stock_dia=s["stock"], x_start=0.0, z_start=0.0, z_end=0.0, mode=side,
         pilot_hole_dia=s["pilot"], doc_dia=doc, feed=ROUGH_FEED, strategy="staircase",
         fin_allowance=allow, peck_enabled=False, peck_length=None, spindle_rpm=900,
-        finish_passes=passes, finish_doc_dia=max(allow, 0.002) / passes,
+        finish_passes=passes,
         finish_feed=FINISH_FEED, finish_spring_pass=spring, tool_def=tool,
         facing=facing, stock_back_z=None)
     return execute(profile, stock, tool, roughing, finishing), tool
@@ -389,7 +389,7 @@ def _run_tool(side, tool, feed=FaceFeed.X, xs=None, allow=0.010, xe=None):
         segments=[], stock_dia=s["stock"], x_start=0.0, z_start=0.0, z_end=0.0, mode=side,
         pilot_hole_dia=s["pilot"], doc_dia=0.04, feed=ROUGH_FEED, strategy="staircase",
         fin_allowance=allow, peck_enabled=False, peck_length=None, spindle_rpm=900,
-        finish_passes=1, finish_doc_dia=max(allow, 0.002), finish_feed=FINISH_FEED,
+        finish_passes=1, finish_feed=FINISH_FEED,
         tool_def=tool, facing=facing)
     return execute(profile, stock, tool, roughing, finishing)
 

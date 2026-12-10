@@ -37,7 +37,7 @@ def _step_with_concave_fillet(radius):
     return dict(segments=segs, stock_dia=1.6, x_start=0.0, z_start=0.05, z_end=-1.5,
                 stock_back_z=None, mode="od", pilot_hole_dia=0.0, doc_dia=0.04, feed=0.006,
                 strategy="offset_contour", fin_allowance=0.01, peck_enabled=False,
-                peck_length=None, spindle_rpm=1000.0, finish_passes=1, finish_doc_dia=0.002,
+                peck_length=None, spindle_rpm=1000.0, finish_passes=1,
                 finish_feed=0.003, finish_spring_pass=False, tool_def=CNMG, x_park=2.0,
                 z_park=1.0,
                 corner_breaks=[None, {"type": "fillet", "radius": radius, "size": 0.0,

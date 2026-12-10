@@ -88,7 +88,7 @@ def _generate(side, shape, fr, fwf, feed, doc_vs, allow, stock_face=None, face_l
         segments=rows, stock_dia=s["stock"], x_start=0.0, z_start=0.0, z_end=-0.6, mode=side,
         pilot_hole_dia=s["pilot"], doc_dia=doc, feed=ROUGH_FEED, strategy="staircase",
         fin_allowance=allow, peck_enabled=False, peck_length=None, spindle_rpm=900,
-        finish_passes=1, finish_doc_dia=max(allow, 0.002), finish_feed=FINISH_FEED,
+        finish_passes=1, finish_feed=FINISH_FEED,
         tool_def=s["tool"], facing=facing)
     return execute(profile, stock, s["tool"], roughing, finishing), facing, doc
 
@@ -216,7 +216,7 @@ def test_od_approach_x_inside_the_first_point_is_refused_without_finish_with_fac
             segments=_rows(s["shapes"]["wall"]), stock_dia=1.4, x_start=0.0, z_start=0.0,
             z_end=-0.6, mode="od", pilot_hole_dia=0.0, doc_dia=0.06, feed=ROUGH_FEED,
             strategy="staircase", fin_allowance=0.01, peck_enabled=False, peck_length=None,
-            spindle_rpm=900, finish_passes=1, finish_doc_dia=0.01, finish_feed=FINISH_FEED,
+            spindle_rpm=900, finish_passes=1, finish_feed=FINISH_FEED,
             tool_def=OD_TOOL, facing=facing)
 
 
@@ -249,7 +249,7 @@ def _multi(side, shape, passes, spring, allow=0.012, finish_tool=None):
         segments=_rows(s["shapes"][shape]), stock_dia=s["stock"], x_start=0.0, z_start=0.0,
         z_end=-0.6, mode=side, pilot_hole_dia=s["pilot"], doc_dia=0.04, feed=ROUGH_FEED,
         strategy="staircase", fin_allowance=allow, peck_enabled=False, peck_length=None,
-        spindle_rpm=900, finish_passes=passes, finish_doc_dia=allow / passes,
+        spindle_rpm=900, finish_passes=passes,
         finish_feed=FINISH_FEED, finish_spring_pass=spring, tool_def=s["tool"], facing=facing)
     return execute(profile, stock, s["tool"], roughing, finishing, finish_tool=finish_tool), facing
 
@@ -308,7 +308,7 @@ def test_finish_only_face_stock_is_refused_without_face_roughing():
             segments=_rows(s["shapes"]["wall"]), stock_dia=1.22, x_start=0.0, z_start=0.0,
             z_end=-0.6, mode="od", pilot_hole_dia=0.0, doc_dia=0.06, feed=ROUGH_FEED,
             strategy="staircase", fin_allowance=0.020, peck_enabled=False, peck_length=None,
-            spindle_rpm=900, finish_passes=1, finish_doc_dia=0.02, finish_feed=FINISH_FEED,
+            spindle_rpm=900, finish_passes=1, finish_feed=FINISH_FEED,
             tool_def=OD_TOOL, facing=facing)
         res = execute(profile, stock, OD_TOOL, roughing, finishing, finish_tool=t5)
         if ok:
@@ -404,7 +404,7 @@ def test_finish_only_with_face_roughing_runs_clean_in_linuxcnc():
         segments=_rows(s["shapes"]["wall"]), stock_dia=1.22, x_start=0.0, z_start=0.0,
         z_end=-0.6, mode="od", pilot_hole_dia=0.0, doc_dia=0.06, feed=ROUGH_FEED,
         strategy="staircase", fin_allowance=0.020, peck_enabled=False, peck_length=None,
-        spindle_rpm=900, finish_passes=1, finish_doc_dia=0.02, finish_feed=FINISH_FEED,
+        spindle_rpm=900, finish_passes=1, finish_feed=FINISH_FEED,
         tool_def=OD_TOOL, facing=facing)
     res = execute(profile, stock, OD_TOOL, roughing, finishing, finish_tool=t5)
     assert res.status in OK, [v.message for v in res.validations]

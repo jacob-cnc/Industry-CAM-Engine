@@ -63,7 +63,7 @@ def _generate(shape, where, allow, strategy, z_start=0.05):
         segments=segs, stock_dia=STOCK, x_start=_x_start(shape, where), z_start=z_start,
         z_end=-0.6, mode="od", pilot_hole_dia=0.0, doc_dia=0.04, feed=0.006,
         strategy=strategy, fin_allowance=allow, peck_enabled=False, peck_length=None,
-        spindle_rpm=800, finish_passes=1, finish_doc_dia=max(allow, 0.002),
+        spindle_rpm=800, finish_passes=1,
         finish_feed=0.003, tool_def=OD_TOOL)
     return execute(profile, stock, OD_TOOL, roughing, finishing)
 

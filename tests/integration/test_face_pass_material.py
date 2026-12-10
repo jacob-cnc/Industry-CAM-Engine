@@ -36,7 +36,7 @@ def _run(shape, x_start, z_start, fin, strategy="staircase"):
         z_end=min(x["z"] for x in shape["rows"]), stock_back_z=None, mode=shape["mode"],
         pilot_hole_dia=shape["pilot"], doc_dia=0.06, feed=0.008, strategy=strategy,
         fin_allowance=fin, peck_enabled=False, peck_length=None, spindle_rpm=1000.0,
-        finish_passes=1, finish_doc_dia=0.002, finish_feed=0.003, finish_spring_pass=False,
+        finish_passes=1, finish_feed=0.003, finish_spring_pass=False,
         tool_def=shape["tool"], x_park=3.0, z_park=1.0, corner_breaks=[])
     res = execute(p, s, shape["tool"], r, f)
     assert res.plan_result is not None, [v.message for v in res.validations]

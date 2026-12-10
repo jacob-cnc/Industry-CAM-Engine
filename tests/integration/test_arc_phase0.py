@@ -84,7 +84,7 @@ def _plan(name):
         pilot_hole_dia=st.get("pilot_hole_dia", 0.0), doc_dia=ro["doc_dia"], feed=ro["feed"],
         strategy=ro.get("strategy", "staircase"), fin_allowance=ro["fin_allowance"],
         peck_enabled=False, peck_length=None, spindle_rpm=ro.get("spindle_rpm", 1000.0),
-        finish_passes=fi.get("passes", 1), finish_doc_dia=fi.get("doc_dia", 0.002),
+        finish_passes=fi.get("passes", 1),
         finish_feed=fi.get("feed", 0.003), finish_spring_pass=False, tool_def=tool,
         x_park=st.get("x_park", 2.0), z_park=st.get("z_park", 1.0),
         corner_breaks=d.get("corner_breaks", []))

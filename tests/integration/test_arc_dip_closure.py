@@ -29,7 +29,7 @@ def _fields(mode="od"):
                 stock_dia=1.8, x_start=0.9, z_start=0.05, z_end=-99, stock_back_z=-2,
                 mode=mode, pilot_hole_dia=0, doc_dia=0.1, feed=0.006, strategy="staircase",
                 fin_allowance=0.01, peck_enabled=False, peck_length=None, spindle_rpm=500,
-                finish_passes=1, finish_doc_dia=0.01, finish_feed=0.003, tool_def=tool), tool
+                finish_passes=1, finish_feed=0.003, tool_def=tool), tool
 
 
 def test_finished_part_is_one_face():
@@ -69,7 +69,7 @@ def test_id_profile_without_pilot_hole_is_refused():
              stock_dia=1.0, x_start=0.25, z_start=0.05, z_end=-99, stock_back_z=-2, mode="id",
              pilot_hole_dia=0.0, doc_dia=0.04, feed=0.006, strategy="staircase",
              fin_allowance=0.004, peck_enabled=False, peck_length=None, spindle_rpm=800,
-             finish_passes=1, finish_doc_dia=0.002, finish_feed=0.003, tool_def=tool)
+             finish_passes=1, finish_feed=0.003, tool_def=tool)
     with pytest.raises(ValueError, match="needs a pilot hole"):
         build_from_fields(**f)
     f["pilot_hole_dia"] = 0.25

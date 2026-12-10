@@ -59,7 +59,7 @@ def _plan(*, mode, x_profile, x_start, allow, depth=-0.400, doc=0.020,
         mode=mode, pilot_hole_dia=(x_start if mode == "id" else 0.0),
         doc_dia=doc, feed=0.006, strategy=strategy, fin_allowance=allow,
         peck_enabled=False, peck_length=None, spindle_rpm=800,
-        finish_passes=passes, finish_doc_dia=0.002, finish_feed=0.003,
+        finish_passes=passes, finish_feed=0.003,
         tool_def=tool)
     return execute(profile, stock, tool, roughing, finishing, finish_tool=finish_tool), tool
 
@@ -136,7 +136,7 @@ def test_zero_allowance_ignores_the_finish_panel():
         segments=[{"type": "line", "x": 0.600, "z": 0.0}, {"type": "line", "x": 0.600, "z": -0.4}],
         stock_dia=1.5, x_start=0.5, z_start=0.05, z_end=-0.4, mode="id", pilot_hole_dia=0.5,
         doc_dia=0.02, feed=0.006, strategy="staircase", fin_allowance=0.0, peck_enabled=False,
-        peck_length=None, spindle_rpm=800, finish_passes=1, finish_doc_dia=0.002,
+        peck_length=None, spindle_rpm=800, finish_passes=1,
         finish_feed=0.003, finish_spring_pass=True, tool_def=ID_ROUGH)
     assert finishing.spring_pass
     result = execute(profile, stock, ID_ROUGH, roughing, finishing, finish_tool=ID_FINISH)
@@ -393,7 +393,7 @@ def _chamfer_od(allow):
         segments=CHAMFER_OD, stock_dia=1.4, x_start=1.4, z_start=0.05, z_end=-0.6,
         mode="od", pilot_hole_dia=0.0, doc_dia=0.04, feed=0.006, strategy="staircase",
         fin_allowance=allow, peck_enabled=False, peck_length=None, spindle_rpm=800,
-        finish_passes=1, finish_doc_dia=max(allow, 0.002), finish_feed=0.003,
+        finish_passes=1, finish_feed=0.003,
         tool_def=OD_ROUGH)
     return execute(profile, stock, OD_ROUGH, roughing, finishing, finish_tool=OD_FINISH)
 

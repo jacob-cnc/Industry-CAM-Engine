@@ -38,10 +38,10 @@ def shape(moves):
 @pytest.mark.parametrize("spring", [False, True])
 def test_cutting_passes_remove_allowance_and_spring_repeats_final(mode, strategy, spring):
     fields = bore_fields(mode=mode, strategy=strategy, finish_passes=3,
-                         fin_allowance=.006, finish_doc_dia=.099,
+                         fin_allowance=.006,
                          finish_spring_pass=spring)
     profile, stock, roughing, finishing = build_from_fields(**fields)
-    # Caller-provided legacy DOC never controls the schedule.
+    # The finish DOC comes from the allowance (there is no caller DOC since audit 3.5).
     assert finishing.doc_dia == pytest.approx(.002)
     result = execute(profile, stock, fields["tool_def"], roughing,
                      replace(finishing, doc_dia=.5))
