@@ -151,6 +151,7 @@ def test_testbed_generates_with_canonical_arcs(name):
 @pytest.mark.skipif(RS274 is None, reason="LinuxCNC rs274 not installed")
 @pytest.mark.parametrize("name", ["OD_NX_arcs_noV1", "ID_NX_arcs_no_undercut",
                                   "OD_groove_2x90", "ID_groove_2x90", "OD_crest120_2x60"])
+@pytest.mark.usefixtures("full_reach")     # the arcs of the drawn contour, every one
 def test_linuxcnc_runs_testbed_without_long_way_arcs(tmp_path, name):
     import sys
     sys.path.insert(0, os.path.join(REPO, "scripts", "arc_testbed"))
