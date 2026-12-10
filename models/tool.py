@@ -116,6 +116,22 @@ class ToolDef:
     # tools.tool_card_data.tool_card_to_tool_def; "" when the tool did not come
     # from a card. Read by BLOCK_REFUSED_CARD_TYPES (below).
     card_type: str = ""
+    # The insert's body shape (INSERT_SHAPES) and inscribed circle (inches) as
+    # the Tools tab knows them (tools.tool_card_data.insert_spec); "" / 0 when
+    # unknown (geometry/tool_outline then draws a nominal size). Read by the
+    # facing-only insert-body check (pipeline._facing_only_body_check).
+    insert_shape: str = ""
+    insert_ic: float = 0.0
+
+
+def insert_spec_of(tool) -> "InsertSpec":
+    """The true-scale insert of a ToolDef (geometry/tool_outline input): its
+    Q, nose radius, edge angles, and the card's shape and IC (a rhombic body
+    at the nominal IC when they are unknown)."""
+    q = int(getattr(tool.orientation, "value", tool.orientation) or 0)
+    return InsertSpec(orientation=q, nose_radius=tool.nose_radius,
+                      front_angle=tool.front_angle, back_angle=tool.back_angle,
+                      shape=tool.insert_shape or "custom", ic=tool.insert_ic)
 
 
 # Tools-tab types of the on-center axial hole-making tools (F1, drilling).

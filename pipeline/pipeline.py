@@ -37,6 +37,7 @@ from validation.polygon_builder import ValidationPolygons
 from validation.pre_planning_validator import validate_profile
 from validation.post_planning_validator import validate_all_moves
 from validation.pre_output_validator import validate_gcode_geometry
+from validation.facing_only_body import facing_only_body_check
 
 
 def execute(
@@ -797,6 +798,8 @@ def _execute_facing_only(profile: ClosedProfile, stock: StockDef, tool: ToolDef,
                 consequence="No program is generated.",
             ))
             break
+    if not _has_errors(validations):
+        validations.extend(facing_only_body_check(tool_moves, tool, stock, is_id))
     validations.extend(validate_gcode_geometry(tool_moves))
     if _has_errors(validations):
         return PipelineResult(plan_result=None, validations=validations,
