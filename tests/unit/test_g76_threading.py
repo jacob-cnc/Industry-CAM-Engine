@@ -89,11 +89,16 @@ def test_lead_in_warning():
 
 
 def test_tool_angle_warning():
-    class T:
-        tool_number, tip_angle = 2, 60.0
+    # a real 60 deg external threading tool (plan_thread runs the tool policy)
+    from tools.tool_card_data import ToolCardData, tool_card_to_tool_def
+    tool = tool_card_to_tool_def(ToolCardData(
+        tool_number=2, tool_type="Threading External", insert_code="60\u00b0 UN/Metric",
+        orientation=6, description="", nose_radius=0.0, front_angle=60.0, back_angle=120.0,
+        x_offset=0.0, z_offset=0.0, x_wear=0.0, z_wear=0.0))
+    assert tool.tip_angle == 60.0
     p = td.params_from_fields(_fields(thread_type="Custom", designation="Custom", thread_class="",
                                       form="acme", pitch=0.2, x_start=1.0, x_end=1.0), False)
-    plan = ThreadingPlanner().plan_thread(p, tool=T())
+    plan = ThreadingPlanner().plan_thread(p, tool=tool)
     assert any("29 deg" in w for w in plan.warnings)
 
 

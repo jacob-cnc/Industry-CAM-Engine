@@ -64,7 +64,7 @@ def test_every_move_is_on_center():
     (ToolType.TURNING, ToolDirection.NEUTRAL),          # Tools-tab Custom / Knurling
 ])
 def test_drill_and_custom_tools_are_accepted(tool_type, direction):
-    from validation.tool_policy import check_drill_tool
+    from models.tool_policy import check_drill_tool
     assert check_drill_tool(make_tool(tool_type, direction)).ok
     DrillingPlanner().plan(make_params(), make_tool(tool_type, direction))
 
@@ -78,7 +78,7 @@ def test_drill_and_custom_tools_are_accepted(tool_type, direction):
 ])
 def test_tools_that_cannot_drill_on_center_are_refused(tool_type, direction):
     """The tool policy refuses them before the planner runs (audit 1.3)."""
-    from validation.tool_policy import check_drill_tool
+    from models.tool_policy import check_drill_tool
     assert "can't drill on center" in check_drill_tool(make_tool(tool_type, direction)).text
 
 
@@ -95,7 +95,7 @@ def test_gate_tool_types_drill_only_when_they_can(card_type, refused):
                         description="", nose_radius=0.125 if card_type != "Reference" else 0.0,
                         front_angle=0.0, back_angle=0.0, x_offset=0.0, z_offset=0.0,
                         x_wear=0.0, z_wear=0.0, point_angle=118.0)
-    from validation.tool_policy import check_drill_tool
+    from models.tool_policy import check_drill_tool
     tool = tool_card_to_tool_def(card)
     check = check_drill_tool(tool)
     assert check.ok != refused

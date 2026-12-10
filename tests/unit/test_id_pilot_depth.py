@@ -143,6 +143,16 @@ def _groove_tool(q, w):
                    tool_type=ToolType.GROOVING, blade_width=w)
 
 
+@pytest.fixture
+def narrow_groove_allowed(monkeypatch):
+    """groove_plunges with the tool policy's groove check passed: the two
+    reproductions below keep their reviewer inputs, a groove narrower than the
+    blade, which the policy (F18) refuses before planning. They test the pilot
+    check's printed-Z rule on that groove result, not the planner entry."""
+    import models.tool_policy as tp
+    monkeypatch.setattr(tp, "check_groove_tool", lambda *a, **k: tp.OK)
+
+
 def _plunges(zs, ze, w, q=4):
     from planners.grooving_planner import groove_plunges
     return groove_plunges(_groove_params(zs, ze, w), _groove_tool(q, w))
@@ -186,7 +196,7 @@ def test_groove_refused_exactly_when_the_blade_at_the_printed_plunge_passes_the_
     assert bool(found) == (deepest < printed(pz, unit) - 1e-9)
 
 
-def test_reviewer_groove_reproduction_inch():
+def test_reviewer_groove_reproduction_inch(narrow_groove_allowed):
     """Q4 (tailstock-side corner, the blade hangs one width below the plunge):
     Z-0.6000..-0.6099, blade .059: one centred plunge at Z-0.57545, printed
     Z-0.5755, so the blade reaches Z-0.6345. Pilot Z-0.6344 was passed when
@@ -202,10 +212,11 @@ def test_reviewer_groove_reproduction_inch():
     assert validate_id_groove_pilot_depth("G", g, -0.6345) == []
 
 
-def test_groove_reproduction_mm():
+def test_groove_reproduction_mm(narrow_groove_allowed):
     """Metric program, Q4: Z-15.121..-15.420 mm, blade 1.5 mm: the plunge
     Z-14.5205 mm prints Z-14.521, so the blade reaches Z-16.021 mm; a
-    Z-16.020 mm pilot (the raw reach, rounded) is refused."""
+    Z-16.020 mm pilot (the raw reach, rounded) is refused. (The groove is
+    narrower than the blade: narrow_groove_allowed, as in the inch case.)"""
     from validation.pre_planning_validator import validate_id_groove_pilot_depth
     g = _plunges(-15.121 / 25.4, -15.42 / 25.4, 1.5 / 25.4)
     assert round(min(g.positions) * 25.4 - 1.5, 3) == -16.020                # the old, raw rule

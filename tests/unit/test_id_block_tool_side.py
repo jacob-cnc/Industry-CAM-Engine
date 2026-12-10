@@ -11,7 +11,7 @@ import pytest
 
 from models.tool import (ID_ORIENTATIONS, OD_ORIENTATIONS, Q_TIP_DIRECTION, ToolDef,
                          ToolDirection, ToolOrientation, ToolType)
-from validation.tool_policy import validate_id_block_tool
+from models.tool_policy import validate_id_block_tool
 
 
 def _tool(q, number=7):
@@ -116,7 +116,7 @@ def test_generate_refuses_od_tool_on_id_thread(monkeypatch):
 @pytest.mark.parametrize("q", [o.value for o in ToolOrientation])
 def test_grooving_tool_check_accepts_exactly_the_side_corners_with_a_blade(q, internal):
     from dataclasses import replace
-    from validation.tool_policy import validate_grooving_tool
+    from models.tool_policy import validate_grooving_tool
     side = ID_ORIENTATIONS if internal else OD_ORIENTATIONS
     groover = replace(_tool(q), tool_type=ToolType.GROOVING,
                       direction=ToolDirection.NEUTRAL, blade_width=0.05)
@@ -134,7 +134,7 @@ def test_grooving_tool_check_accepts_exactly_the_side_corners_with_a_blade(q, in
 @pytest.mark.parametrize("internal", [False, True])
 def test_every_non_grooving_tool_type_is_refused_on_a_groove(tool_type, internal):
     from dataclasses import replace
-    from validation.tool_policy import validate_grooving_tool
+    from models.tool_policy import validate_grooving_tool
     tool = replace(_tool(4 if internal else 2), tool_type=tool_type, blade_width=0.05)
     found = validate_grooving_tool(tool, "Groove", internal, 0.10)
     assert len(found) == 1
@@ -151,7 +151,7 @@ def test_groove_width_vs_blade_width_boundary(q, w, groove):
     equal or wider passes. Replaces the narrow-groove skips (PR #28 review)."""
     from dataclasses import replace
     from models.constants import TOLERANCE
-    from validation.tool_policy import validate_grooving_tool
+    from models.tool_policy import validate_grooving_tool
     tool = replace(_tool(q), tool_type=ToolType.GROOVING, direction=ToolDirection.NEUTRAL,
                    blade_width=w)
     found = validate_grooving_tool(tool, "Groove", q in ID_ORIENTATIONS, groove)

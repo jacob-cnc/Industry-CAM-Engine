@@ -15,7 +15,7 @@ from models.moves import ToolMove, MoveType, PassType
 from models.constants import TOLERANCE
 
 
-def groove_plunges(params: GroovingParams, tool) -> GroovePlunges:
+def groove_plunges(params: GroovingParams, tool, block_label: str = "groove") -> GroovePlunges:
     """The ONE groove result for a groove block cut with a grooving tool
     (audit 2026-12-10 item 1.1): the tool table's blade width
     (ToolDef.blade_width, F18), the point the tool's Q names, the programmed
@@ -24,10 +24,14 @@ def groove_plunges(params: GroovingParams, tool) -> GroovePlunges:
     GroovePlunges.blade_at gives the physical blade interval. The writer
     emits it and the pilot-depth check (F6) measures it.
 
-    Call only after validation.tool_policy.check_groove_tool
-    passed: a grooving tool, a Q on the side being grooved, a blade width
-    and a groove at least one blade wide."""
+    Refuses (ValueError, before planning) a tool the tool policy refuses for
+    this groove (models.tool_policy.check_groove_tool: a grooving tool, a Q
+    on the side being grooved, a blade width and a groove at least one blade
+    wide). block_label names the block in the message."""
     from models.tool import groove_corner, groove_corner_z
+    from models.tool_policy import check_groove_tool
+    check_groove_tool(tool, block_label, params.is_internal,
+                      abs(float(params.z_start) - float(params.z_end))).raise_if_refused()
     w = float(tool.blade_width)
     q = int(getattr(tool.orientation, "value", tool.orientation))
     positions = GroovingPlanner().corner_plunge_positions(params.z_start, params.z_end, w, q)

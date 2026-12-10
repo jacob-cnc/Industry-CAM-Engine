@@ -264,7 +264,7 @@ def _wedge(tool, mode_id: bool) -> Optional[Polygon]:
     two edges (front / back angle, tool frame) WEDGE_LEN long, convex. None when
     the edge angles are unknown."""
     from models.tool import ToolDirection
-    from validation.tool_policy import edge_angles_known
+    from models.tool_policy import edge_angles_known
     if not edge_angles_known(tool):
         return None
     F, B = tool.front_angle, tool.back_angle
@@ -426,7 +426,7 @@ def compute_sections(gcode: str, plan_result, uncut_outlines=()) -> CutSections:
     ft = getattr(pr, "finish_tool", None)
     if ft is not None:
         tools[ft.tool_number] = ft
-    from validation.tool_policy import sweep_geometry_known
+    from models.tool_policy import sweep_geometry_known
     for t in tools.values():
         if not t.is_reference and not sweep_geometry_known(t):
             from models.tool import no_cutting_geometry_hint

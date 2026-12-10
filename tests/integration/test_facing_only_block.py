@@ -39,7 +39,7 @@ from models.tool import ToolDef, ToolOrientation, ToolDirection, ToolType, nose_
 from models.validation import PipelineStatus
 from outputs.gcode_writer import GCodeWriter
 from pipeline.model_builder import build_from_fields
-from validation.tool_policy import facing_orientations
+from models.tool_policy import facing_orientations
 from pipeline.pipeline import execute
 from models.profile import MachiningMode
 

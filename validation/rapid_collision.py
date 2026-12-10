@@ -208,7 +208,7 @@ def _replay(moves, tools, remaining, mode_of) -> List[RapidReport]:
             # so the other tools are checked against MORE material, never less.
             continue
         mode_id = mode_of(mv)
-        from validation.tool_policy import sweep_geometry_known
+        from models.tool_policy import sweep_geometry_known
         if not sweep_geometry_known(t):
             # A REAL tool with no nose radius and no edge angles sweeps a
             # hairline: its rapids could never collide. Fail closed, as

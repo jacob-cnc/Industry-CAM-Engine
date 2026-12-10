@@ -328,7 +328,6 @@ class TestQuadrantEntryRules:
     """Ellipses are retired: unequal legs and same-Z quadrants are refused with
     a usable message; same-X quadrants become two quadrants."""
 
-    @pytest.mark.usefixtures("full_reach")
     def test_unequal_legs_refused_with_valid_end_points_offered(self):
         r = _run_pipeline(_q_profile(1.5, -0.5, 2.0, -1.0, 1), _stock(1.5))
         assert r.status == PipelineStatus.BLOCKED_BY_ERROR
@@ -337,7 +336,6 @@ class TestQuadrantEntryRules:
         assert "X2.0000 Z-0.7500" in msg          # keep X: R .25
         assert "X2.5000 Z-1.0000" in msg          # keep Z: R .5
 
-    @pytest.mark.usefixtures("full_reach")
     def test_same_z_quadrant_refused(self):
         prof = ClosedProfile(
             segments=[ProfileMove(SegmentType.LINE, x=1.0, z=0.0),

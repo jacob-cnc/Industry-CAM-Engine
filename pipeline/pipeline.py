@@ -38,7 +38,7 @@ from validation.pre_planning_validator import validate_profile
 from validation.post_planning_validator import validate_all_moves
 from validation.pre_output_validator import validate_gcode_geometry
 from validation.facing_only_body import facing_only_body_check
-from validation.tool_policy import check_facing_only_tool, check_profile_tool
+from models.tool_policy import check_facing_only_tool, check_profile_tool
 
 
 def execute(
@@ -102,7 +102,7 @@ def _execute(
     """Execute the full CAM pipeline.
 
     Steps:
-    0. Tool policy (validation/tool_policy): each tool suits this block
+    0. Tool policy (models/tool_policy): each tool suits this block
     1. Pre-planning validation (profile geometry)
     2. Build zones (geometry/zone_builder)
     2b. Extract zone boundary coordinates for PlanResult
@@ -153,8 +153,14 @@ def _execute(
     from geometry.arc_entry import normalize_profile
     profile = normalize_profile(profile)
 
-    # Step 1: Pre-planning validation
+    # Step 1: Pre-planning validation. An invalid profile is refused here,
+    # before tool reach reads its geometry (an invalid quadrant arc would
+    # raise there): every invalid input returns a PipelineResult (PR #38).
     pre_results = validate_profile(profile, stock)
+    if _has_errors(pre_results):
+        return PipelineResult(plan_result=None, validations=all_validations + pre_results,
+                              warnings_overridden=False,
+                              status=PipelineStatus.BLOCKED_BY_ERROR)
     # Tool reach (geometry/tool_reach.py): what the insert can't reach is LEFT
     # UNCUT (owner decision 2026-11-11). The contour is replaced by the one the
     # tool can follow, each uncut region is reported as a warning with its X/Z

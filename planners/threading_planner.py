@@ -61,7 +61,15 @@ class ThreadingPlanner:
     """Plan a threading operation; never emits G-code (outputs/gcode_writer.py does)."""
 
     def plan_thread(self, params: ThreadingParams, z_max_velocity: float = 0.75,
-                    z_max_accel: float = 2.0, tool=None) -> ThreadPlan:
+                    z_max_accel: float = 2.0, tool=None,
+                    block_label: str = "thread") -> ThreadPlan:
+        """Refuses (ValueError, before planning) a tool the tool policy
+        refuses for this thread (models.tool_policy.check_thread_tool);
+        block_label names the block in the message. Input problems are
+        returned in the plan's errors."""
+        if tool is not None:
+            from models.tool_policy import check_thread_tool
+            check_thread_tool(tool, block_label, params.is_internal).raise_if_refused()
         errors, warnings = [], []
         p = params
         internal = p.is_internal

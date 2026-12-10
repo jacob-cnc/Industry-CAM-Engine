@@ -11,12 +11,21 @@ refusal as a ValidationResult (plain message + fix), plus notes.
     check_drill_tool         on-center drilling
     check_program_tool       every tool a program loads (reference-tool findings)
 
-Callers: pipeline.pipeline (profile and facing-only blocks, so any caller of
-pipeline.execute gets the refusal), pipeline.model_builder (facing-only, where
-the block is built), and gui/program_tab (groove, thread and drilling blocks,
-which the GUI plans itself). The rules and their messages are the ones the
-Program tab, models.tool and the planners held before (gate 2026-12-09, F1,
-F5, F9, F18, F22, campaign D8/D9); they were moved here, not changed.
+Every entry that can plan with a tool calls it before planning, so any
+caller gets the refusal:
+- pipeline.pipeline._execute: profile and facing-only blocks;
+- planners.grooving_planner.groove_plunges: grooves (check_groove_tool);
+- planners.threading_planner.ThreadingPlanner.plan_thread: threads;
+- planners.drilling_planner.DrillingPlanner.plan: drilling;
+- pipeline.model_builder: facing-only, where the block is built;
+- gui/program_tab: the same functions, at the points it always refused, so
+  Generate stops with the same message in the same order.
+The rules and their messages are the ones the Program tab, models.tool and
+the planners held before (gate 2026-12-09, F1, F5, F9, F18, F22, campaign
+D8/D9); they were moved here, not changed.
+
+It lives in models/ because that is the one layer both planners/ and
+validation/ may import (validation/architecture_check.ALLOWED_IMPORTS).
 
 Rules that need the block's own geometry stay with it: the facing-only nose
 fit (pipeline.model_builder), the ID pilot depth (pre_planning_validator,

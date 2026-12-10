@@ -25,6 +25,7 @@ from typing import List
 from models.moves import MoveType, PassType, ToolMove
 from models.program import DrillingParams
 from models.tool import ToolDef
+from models.tool_policy import check_drill_tool
 
 # LinuxCNC 2.9.6 G83: after the retract to R the tool rapids back to this far
 # above the previous peck (src/emc/rs274ngc/interp_internal.hh G83_RAPID_DELTA).
@@ -44,7 +45,10 @@ class DrillingPlanner:
     """
 
     def plan(self, params: DrillingParams, tool: ToolDef) -> List[ToolMove]:
-        """Raises ValueError (operator wording) on input the cycle can't run."""
+        """Raises ValueError (operator wording), before planning, for a tool
+        that can't drill on center (models.tool_policy.check_drill_tool) or
+        input the cycle can't run."""
+        check_drill_tool(tool).raise_if_refused()
         self._validate(params)
         zs, ze = params.z_start, params.z_end
         moves = [self._move(MoveType.RAPID, zs)]
@@ -74,9 +78,7 @@ class DrillingPlanner:
 
     @staticmethod
     def _validate(params: DrillingParams) -> None:
-        """Refuse nonsense input. Whether the tool can drill on center is the
-        tool policy's (validation.tool_policy.check_drill_tool), checked by
-        the caller before planning."""
+        """Refuse nonsense input (the tool is checked by plan, first)."""
         if params.spindle_rpm <= 0.0:
             raise ValueError(f"RPM must be greater than 0 (got {params.spindle_rpm:g}).")
         if params.feed <= 0.0:

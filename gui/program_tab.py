@@ -1435,7 +1435,7 @@ class ProgramTab(QWidget):
         from shapely.ops import unary_union
         from validation.rapid_collision import (HIT_ERROR, check_program_rapids, operator_findings,
                                                 program_material)
-        from validation.tool_policy import reference_tool_findings
+        from models.tool_policy import reference_tool_findings
         parts = {k: [] for k in ("face", "rough", "cleanup", "finish", "finished", "uncut",
                                  "gouge", "not_removed")}
         self._program_errors = list(getattr(self, "_thread_errors", []))
@@ -1846,7 +1846,7 @@ class ProgramTab(QWidget):
         # The tool policy (audit 1.3): the pipeline refuses the same tools, but
         # Generate stops here first, with the refusal as its error.
         from models.profile import MachiningMode
-        from validation.tool_policy import check_profile_tool
+        from models.tool_policy import check_profile_tool
         for role, td in (("roughing", tool_def), ("finishing", finish_tool_def)):
             if td is not None:
                 check_profile_tool(td, MachiningMode(mode), block.display_label,
@@ -1918,7 +1918,7 @@ class ProgramTab(QWidget):
         params = thread_data.params_from_fields(fields, internal)
         block.tool_number = params.tool_number          # the panel's Tool field
         tool_def = self._resolve_tool_for_block(block)
-        from validation.tool_policy import check_thread_tool
+        from models.tool_policy import check_thread_tool
         check_thread_tool(tool_def, block.display_label, internal).raise_if_refused()
         if internal:
             self._refuse_below_pilot(block, "ID thread", min(params.start_z, params.end_z),
@@ -1931,7 +1931,8 @@ class ProgramTab(QWidget):
                 f"the threading speed can't be checked")
             return [f"; === THREADING ({params.designation}) NOT GENERATED - see the checks ==="]
         vz, az = lim.vz, lim.az
-        plan = ThreadingPlanner().plan_thread(params, vz, az, tool=tool_def)
+        plan = ThreadingPlanner().plan_thread(params, vz, az, tool=tool_def,
+                                              block_label=block.display_label)
         for w in plan.warnings:
             self._generate_notes.append(f"{block.display_label}: {w}")
         if plan.errors:
@@ -2022,7 +2023,7 @@ class ProgramTab(QWidget):
             block.tool_number = int(data["tool_number"])
         tool_def = self._resolve_tool_for_block(block)
         internal = block.block_type == "grooving_id"
-        from validation.tool_policy import check_groove_tool
+        from models.tool_policy import check_groove_tool
         groove_width = abs(float(data.get("z_start", -0.5)) - float(data.get("z_end", -0.625)))
         check_groove_tool(tool_def, block.display_label, internal,
                           groove_width).raise_if_refused()
@@ -2049,7 +2050,7 @@ class ProgramTab(QWidget):
         # check measures it; neither recomputes it.
         from planners.grooving_planner import groove_plunges
         from models.tool import groove_point, groove_touch_off
-        plunges = groove_plunges(params, tool_def)
+        plunges = groove_plunges(params, tool_def, block.display_label)
         if internal:
             self._refuse_below_pilot(block, "ID groove", groove=plunges)
         self._program_tools[tool_def.tool_number] = tool_def
@@ -2085,7 +2086,7 @@ class ProgramTab(QWidget):
         Z start); the caller departs along the centreline to park.
 
         No stock: the path needs none. Fails closed on a missing tool, a tool
-        that can't drill on center (validation.tool_policy.check_drill_tool),
+        that can't drill on center (models.tool_policy.check_drill_tool),
         or nonsense input (planners/drilling_planner, with the raw error chained)."""
         from models.program import DrillingParams
         from planners.drilling_planner import DrillingPlanner
@@ -2102,8 +2103,6 @@ class ProgramTab(QWidget):
         params = DrillingParams.from_saved(data, block.tool_number)
         if data.get("load_note"):            # converted from the pre-rework format
             self._generate_notes.append(f"{block.display_label}: {data['load_note']}")
-        from validation.tool_policy import check_drill_tool
-        check_drill_tool(tool_def).raise_if_refused(f"Drilling block '{block.display_label}': ")
         try:
             moves = DrillingPlanner().plan(params, tool_def)
         except ValueError as exc:

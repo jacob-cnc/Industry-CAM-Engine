@@ -4,7 +4,7 @@ Converts raw UI field values into typed dataclasses.
 This is the ONLY place where string→enum conversion and field validation happens.
 No Qt imports — testable without a display.
 
-Imports from: models/, validation/tool_policy
+Imports from: models/, models/tool_policy
 """
 
 from typing import List, Tuple, Optional
@@ -16,7 +16,7 @@ from models.profile import (
 from models.stock import StockDef, legacy_facing, on_face_side
 from models.params import RoughingParams, FinishingParams, RoughingStrategy, FacingParams
 from models.tool import ToolDef
-from validation.tool_policy import check_facing_only_tool
+from models.tool_policy import check_facing_only_tool
 
 
 def build_from_fields(
@@ -273,7 +273,7 @@ def _facing_only_fields(facing, mode, stock_dia, pilot_hole_dia, stock_back_z, d
 def _check_facing_tool(tool, mode: MachiningMode, x_start: float, x_end: float,
                        bar_edge: float) -> None:
     """Refuse, before planning, a tool a facing-only block can't face with:
-    the tool policy's facing-only rules (validation.tool_policy.
+    the tool policy's facing-only rules (models.tool_policy.
     check_facing_only_tool: orientation, known insert), or a nose too wide for
     the rectangle (its nose must fit between X start and X end without
     crossing either)."""

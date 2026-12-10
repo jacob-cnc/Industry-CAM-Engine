@@ -21,19 +21,19 @@ from PyQt5.QtWidgets import QApplication
 
 import tests.integration.tool_policy_cases as cases
 from models.profile import MachiningMode
-from models.validation import PipelineStatus
-from pipeline.model_builder import build_from_fields
-from pipeline.pipeline import execute
-from tests.fixture_paths import TESTS_DIR
-from tests.integration.test_tool_reach import BAR, CNMG, _rows
-from tools.tool_card_data import TOOL_TYPES
-from validation.tool_policy import (
+from models.tool_policy import (
     check_drill_tool,
     check_facing_only_tool,
     check_groove_tool,
     check_profile_tool,
     check_thread_tool,
 )
+from models.validation import PipelineStatus
+from pipeline.model_builder import build_from_fields
+from pipeline.pipeline import execute
+from tests.fixture_paths import TESTS_DIR
+from tests.integration.test_tool_reach import BAR, CNMG, _rows
+from tools.tool_card_data import TOOL_TYPES
 
 _app = QApplication.instance() or QApplication([])
 TABLE = f"{TESTS_DIR}/fixtures/tool_policy_table_8e2086c.json"
@@ -108,6 +108,79 @@ def test_the_program_tab_still_gives_the_8e2086c_table(monkeypatch):
         tab.deleteLater()
         _app.processEvents()
     assert not wrong, f"{len(wrong)} cases differ, e.g. {wrong[:3]}"
+
+
+# --------------------------------------------------------------------------
+# The planners' own entries, no GUI (PR #38 review): every groove, thread and
+# drilling case of the table, called straight into the planner entry the
+# Program tab uses. A refused tool raises the table's message before any
+# planning; an accepted one reaches planning (a sentinel).
+# --------------------------------------------------------------------------
+
+_DIRECT_KINDS = ("od_groove", "id_groove", "parting", "od_thread", "id_thread", "drilling")
+_DRILL_PREFIX = f"refused: Drilling block '{cases.LABEL}': "
+
+
+def _direct(monkeypatch, key):
+    """What the planner entry does with this case: "planned" (it reached
+    planning) or "refused: <message>" (ValueError before planning)."""
+    import copy
+
+    import planners.drilling_planner as dp
+    import planners.grooving_planner as gp
+    import planners.threading_planner as tp
+    from models import thread_data
+    from models.program import DrillingParams, GroovingParams
+    for obj, name in ((gp.GroovingPlanner, "corner_plunge_positions"), (tp, "ThreadPlan"),
+                      (dp.DrillingPlanner, "_validate")):
+        monkeypatch.setattr(obj, name, cases._reached)
+    tool = cases.tool_def(*key[:3])
+    kind = key[3]
+    data = copy.deepcopy(cases.BLOCKS[kind][1])
+    try:
+        if kind in ("od_groove", "id_groove", "parting"):
+            params = GroovingParams(
+                groove_type=data["groove_type"], is_internal=kind == "id_groove",
+                z_start=data["z_start"], z_end=data["z_end"], groove_depth=data["groove_depth"],
+                start_diameter=data["start_diameter"], peck_enabled=data["peck_enabled"],
+                peck_depth=data["peck_depth"], peck_retract=data["peck_retract"],
+                feed=data["feed"], spindle_rpm=data["spindle_rpm"], tool_number=cases.TOOL_N,
+                blade_width=tool.blade_width)
+            gp.groove_plunges(params, tool, cases.LABEL)
+        elif kind in ("od_thread", "id_thread"):
+            internal = kind == "id_thread"
+            fields, _notes = thread_data.from_saved(data, internal)
+            params = thread_data.params_from_fields(fields, internal)
+            tp.ThreadingPlanner().plan_thread(params, 1.0, 10.0, tool=tool,
+                                              block_label=cases.LABEL)
+        else:
+            dp.DrillingPlanner().plan(DrillingParams.from_saved(data, cases.TOOL_N), tool)
+    except cases.Reached:
+        return "planned"
+    except ValueError as exc:
+        return (_DRILL_PREFIX if kind == "drilling" else "refused: ") + str(exc)
+    return "planned"
+
+
+def test_planner_entries_refuse_every_refused_tool_before_planning(monkeypatch):
+    _t, expected = _table()
+    keys = [k for k in cases.case_keys() if k[3] in _DIRECT_KINDS]
+    assert len(keys) == 4050
+    wrong = [(cases.key_text(k), expected[cases.key_text(k)][:120], got[:120])
+             for k in keys if (got := _direct(monkeypatch, k)) != expected[cases.key_text(k)]]
+    assert not wrong, f"{len(wrong)} cases differ, e.g. {wrong[:3]}"
+    refused = sum(1 for k in keys if expected[cases.key_text(k)] != "planned")
+    assert refused > 3000          # every refused tool type of every kind is in it
+
+
+def test_drilling_planner_refuses_a_handed_turning_tool():
+    """The reviewer's probe: at 69230c8 this planned three moves."""
+    from models.program import DrillingParams
+    from planners.drilling_planner import DrillingPlanner
+    tool = cases.tool_def("Turning RH", 2, "full")
+    params = DrillingParams.from_saved(cases.BLOCKS["drilling"][1], cases.TOOL_N)
+    with pytest.raises(ValueError, match=r"^T7 is a turning tool and can't drill on center"):
+        DrillingPlanner().plan(params, tool)
 
 
 # --------------------------------------------------------------------------
@@ -197,6 +270,52 @@ def test_pipeline_refuses_a_facing_only_tool_before_planning(no_planning):
     assert msg.startswith("T7 is Q1: its cutting corner points toward the tailstock (+Z)")
     flat = replace(good, front_angle=0.0, back_angle=0.0)
     assert "no edge angles" in _refusal(execute(p, s, flat, r, f))
+
+
+def test_an_invalid_profile_is_a_pipeline_result_not_an_exception():
+    """PR #38 review: an unequal-leg quadrant arc reached tool reach before the
+    validator's refusal was returned and raised there. With a real tool (CNMG,
+    I/J 95/175) the pipeline returns the validator's refusal."""
+    p, s, r, f = _od_inputs(CNMG)
+    from models.profile import ClosedProfile, ProfileMove, SegmentType
+    bad = ClosedProfile(
+        segments=[ProfileMove(SegmentType.LINE, x=1.0, z=0.0),
+                  ProfileMove(SegmentType.LINE, x=1.0, z=-0.5),
+                  ProfileMove(SegmentType.ARC, x=1.4, z=-1.0, quadrant=True),
+                  ProfileMove(SegmentType.LINE, x=1.4, z=-1.5)],
+        corner_breaks=[None, None, None], mode=MachiningMode.OD, z_start=0.0, z_end=-1.5)
+    res = execute(bad, replace(s, z_end=-1.5), CNMG, r, f)
+    assert res.status == PipelineStatus.BLOCKED_BY_ERROR and res.plan_result is None
+    errors = [v.message for v in res.validations if v.severity.value == "error"]
+    assert errors and "true quarter circle" in errors[0], errors
+
+
+def test_edit_tab_conversational_refusal_gives_the_fix(monkeypatch, tmp_path):
+    """PR #38 review: the Edit tab showed the refusal's cause only. It now
+    shows the cause and the fix, worded as the Program tab words a refusal,
+    and says its default T1 is not the tool table."""
+    import gui.edit_tab as et
+    shown = []
+    monkeypatch.setattr(et.QMessageBox, "warning",
+                        staticmethod(lambda _parent, _title, text, *a, **k: shown.append(text)))
+    path = tmp_path / "conv.json"
+    path.write_text(json.dumps({
+        "stock": {"diameter": 1.4, "z_start": 0.05, "z_end": -1.0, "mode": "od"},
+        "roughing": {}, "finishing": {},
+        "segments": _rows(0.6, (0.6, -0.4), (1.0, -0.4), (1.0, -1.0))}))
+    tab = et.EditTab()
+    try:
+        tab._open_conversational_in_editor(str(path))
+    finally:
+        tab.close()
+        tab.deleteLater()
+        _app.processEvents()
+    assert len(shown) == 1, shown
+    flat = replace(CNMG, tool_number=1, front_angle=0.0, back_angle=0.0)
+    expected = check_profile_tool(flat, MachiningMode.OD, "profile", "roughing").text
+    assert expected in shown[0], shown[0]
+    assert "Enter the insert's front and back angles for T1 in the Tools tab." in shown[0]
+    assert et.CONVERSATIONAL_TOOL_NOTE in shown[0]
 
 
 def test_pipeline_still_plans_a_suitable_tool():

@@ -14,7 +14,7 @@ from PyQt5.QtWidgets import QApplication
 from models.profile import MachiningMode
 from models.tool import ToolDef, ToolOrientation, ToolDirection, ToolType
 from outputs.gcode_writer import GCodeWriter
-from validation.tool_policy import check_profile_tool
+from models.tool_policy import check_profile_tool
 from pipeline.model_builder import build_from_fields
 from pipeline.pipeline import execute
 from tests.integration.test_operation_depth import bore_fields
