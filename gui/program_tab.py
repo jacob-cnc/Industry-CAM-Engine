@@ -54,6 +54,7 @@ def _facing_params(facing, stock: dict):
         approach_x=float(stock.get("x_start", 0.0)),
         approach_z=float(stock.get("z_start", 0.1)),
         feed_direction=FaceFeed.Z if facing.get("feed_direction") == "z" else FaceFeed.X,
+        profile=bool(facing.get("profile", True)),
     )
 
 
@@ -645,6 +646,14 @@ class ProgramTab(QWidget):
         form.setContentsMargins(4, 2, 4, 2)
         form.setSpacing(2)
 
+        self._face_profile = QCheckBox("Profile")
+        self._face_profile.setChecked(True)
+        self._face_profile.setToolTip(
+            "Off: a facing-only block. No profile segments; it faces from the stock OD "
+            "in (OD) or the pilot hole out (ID) to Face limit X, then finishes the face at "
+            "Z0 at the finish feed and speed, with this block's tool.")
+        form.addRow(self._face_profile)
+
         self._face_roughing = QCheckBox("Face roughing")
         self._face_roughing.setChecked(True)
         self._face_roughing.setToolTip(
@@ -693,6 +702,7 @@ class ProgramTab(QWidget):
     def get_facing_values(self) -> dict:
         """Return current Facing field values as a dict (saved as "facing")."""
         return {
+            "profile": self._face_profile.isChecked(),
             "face_roughing": self._face_roughing.isChecked(),
             "feed_direction": "z" if self._face_feed.currentIndex() == 1 else "x",
             "stock_face_z": self._face_stock_z.value(),
@@ -701,7 +711,7 @@ class ProgramTab(QWidget):
         }
 
     def _set_facing_values(self, facing: dict) -> None:
-        for box, key in ((self._face_roughing, "face_roughing"),
+        for box, key in ((self._face_profile, "profile"), (self._face_roughing, "face_roughing"),
                          (self._finish_with_facing, "finish_with_facing")):
             box.blockSignals(True)
             box.setChecked(bool(facing.get(key, True)))
@@ -713,8 +723,11 @@ class ProgramTab(QWidget):
 
     def _refresh_facing_rows(self, *_):
         """Show only the rows the facing settings use."""
+        profile_on = self._face_profile.isChecked()
         fr = self._face_roughing.isChecked()
-        fwf = self._finish_with_facing.isChecked()
+        # A facing-only block always finishes its face (Finish with Facing is implied).
+        fwf = self._finish_with_facing.isChecked() or not profile_on
+        self._finish_with_facing.setVisible(profile_on)
         for w in (self._face_feed_label, self._face_feed):
             w.setVisible(fr)
         for w in (self._face_stock_z_label, self._face_stock_z,
@@ -722,6 +735,10 @@ class ProgramTab(QWidget):
             w.setVisible(fr or fwf)
         for w in (self._approach_x_label, self._stock_x_start):
             w.setVisible(not fwf)
+        # Profile Off: no segments to enter (only for a profile block, whose
+        # Facing section is shown).
+        if not self._section_facing.isHidden():
+            self._section_profile.setVisible(profile_on)
 
     def _on_finish_with_facing_toggled(self, on: bool):
         """Turning Finish with Facing off: the cleanup and finish now come in at
@@ -1002,6 +1019,8 @@ class ProgramTab(QWidget):
         self._stock_pilot_hole.value_changed.connect(self._on_field_changed)
 
         # Facing fields (issue #26)
+        self._face_profile.toggled.connect(self._refresh_facing_rows)
+        self._face_profile.toggled.connect(self._on_field_changed)
         self._face_roughing.toggled.connect(self._refresh_facing_rows)
         self._face_roughing.toggled.connect(self._on_field_changed)
         self._finish_with_facing.toggled.connect(self._on_finish_with_facing_toggled)
@@ -1093,6 +1112,7 @@ class ProgramTab(QWidget):
         # Drilling has no entry in this legacy combo; a combo change is never a
         # drilling selection, so the drilling section is always hidden here.
         self._section_drilling.setVisible(False)
+        self._refresh_facing_rows()
 
         self._on_field_changed()
 
@@ -1683,7 +1703,9 @@ class ProgramTab(QWidget):
         the block as a complete program of its own, for the per-block checks.
         """
         data = block.params_data
-        if not data or not data.get("segments"):
+        facing_only = bool(data) and isinstance(data.get("facing"), dict) \
+            and not data["facing"].get("profile", True)
+        if not data or (not data.get("segments") and not facing_only):
             self._status_label.setText(f"Error: Block '{block.display_label}' has no segments")
             self._status_label.setStyleSheet(
                 f"color: {COLORS['status_error']}; font-size: {FONTS['small_size']}pt;"
@@ -1761,7 +1783,8 @@ class ProgramTab(QWidget):
         # The same rule as the preview (_final_contour_nose_radius).
         contour_tool_num = final_contour_tool(
             float(roughing.get("fin_allowance", 0.010)), tool_def.tool_number, finish_tool_num)
-        if contour_tool_num != tool_def.tool_number:
+        # A facing-only block cuts with its one tool (issue #26 rev 3).
+        if contour_tool_num != tool_def.tool_number and not facing_only:
             if self._tool_resolver:
                 finish_tool_def = self._require_tool(finish_tool_num, block, "finishing")
             if finish_tool_def is None:
@@ -2153,6 +2176,10 @@ class ProgramTab(QWidget):
             self._finish_rpm,
         ]
 
+        # A facing-only block has no contour, so no Operation Z End (issue #26)
+        if not self._face_profile.isChecked():
+            numeric_fields.remove(self._stock_z_end)
+
         # Include pilot hole if in ID mode
         if self._block_type_combo.currentIndex() == 1:
             numeric_fields.append(self._stock_pilot_hole)
@@ -2165,9 +2192,9 @@ class ProgramTab(QWidget):
             if not field.is_valid():
                 return False
 
-        # Must have at least one profile segment
+        # Must have at least one profile segment (not a facing-only block)
         segments = self._segment_list.get_segments()
-        if len(segments) < 1:
+        if len(segments) < 1 and self._face_profile.isChecked():
             return False
 
         return True
