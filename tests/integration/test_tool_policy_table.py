@@ -173,6 +173,41 @@ def test_planner_entries_refuse_every_refused_tool_before_planning(monkeypatch):
     assert refused > 3000          # every refused tool type of every kind is in it
 
 
+def test_no_planner_entry_plans_without_a_tool(monkeypatch):
+    """PR #38 re-review: the only groove, thread and drilling planning entries
+    are groove_plunges, plan_thread and DrillingPlanner.plan; each needs a tool
+    (plan_thread's is keyword-only, with no default) and refuses None before
+    planning. The tool-less GroovingPlanner.plan / ThreadingPlanner.plan are
+    gone."""
+    import copy
+
+    import planners.drilling_planner as dp
+    import planners.grooving_planner as gp
+    import planners.threading_planner as tp
+    from models import thread_data
+    from models.program import DrillingParams, GroovingParams
+    for obj, name in ((gp.GroovingPlanner, "corner_plunge_positions"), (tp, "ThreadPlan"),
+                      (dp.DrillingPlanner, "_validate")):
+        monkeypatch.setattr(obj, name, cases._reached)
+    assert not hasattr(gp.GroovingPlanner, "plan") and not hasattr(tp.ThreadingPlanner, "plan")
+    g = copy.deepcopy(cases.BLOCKS["od_groove"][1])
+    groove = GroovingParams(
+        groove_type=g["groove_type"], is_internal=False, z_start=g["z_start"],
+        z_end=g["z_end"], groove_depth=g["groove_depth"], start_diameter=g["start_diameter"],
+        peck_enabled=False, peck_depth=0.03, peck_retract=0.01, feed=0.002, spindle_rpm=600,
+        tool_number=cases.TOOL_N, blade_width=0.05)
+    fields, _n = thread_data.from_saved(copy.deepcopy(cases.BLOCKS["od_thread"][1]), False)
+    thread = thread_data.params_from_fields(fields, False)
+    drill = DrillingParams.from_saved(cases.BLOCKS["drilling"][1], cases.TOOL_N)
+    with pytest.raises(TypeError, match="tool"):
+        tp.ThreadingPlanner().plan_thread(thread)          # no tool argument at all
+    for call in (lambda: gp.groove_plunges(groove, None),
+                 lambda: tp.ThreadingPlanner().plan_thread(thread, tool=None),
+                 lambda: dp.DrillingPlanner().plan(drill, None)):
+        with pytest.raises(ValueError, match="can't be planned without a tool"):
+            call()
+
+
 def test_drilling_planner_refuses_a_handed_turning_tool():
     """The reviewer's probe: at 69230c8 this planned three moves."""
     from models.program import DrillingParams

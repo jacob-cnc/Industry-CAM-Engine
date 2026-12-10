@@ -48,6 +48,9 @@ class DrillingPlanner:
         """Raises ValueError (operator wording), before planning, for a tool
         that can't drill on center (models.tool_policy.check_drill_tool) or
         input the cycle can't run."""
+        if tool is None:
+            raise ValueError("A hole can't be planned without a tool: choose the drill for "
+                             "this block.")
         check_drill_tool(tool).raise_if_refused()
         self._validate(params)
         zs, ze = params.z_start, params.z_end

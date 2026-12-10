@@ -58,7 +58,7 @@ def test_block_generators_select_diameter_mode_before_motion(operation):
             num_passes=8, spring_passes=1, num_starts=1, entry_angle=0.0, spindle_rpm=200,
             tool_number=1), False)
         from planners.threading_planner import ThreadingPlanner
-        plan = ThreadingPlanner().plan_thread(params)
+        plan = ThreadingPlanner().plan_thread(params, tool=tool)
         lines = writer.write_threading_block(params, plan, tool)
     elif operation == "grooving":
         params = GroovingParams(

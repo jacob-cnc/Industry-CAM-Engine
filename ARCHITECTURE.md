@@ -63,7 +63,7 @@ history are in that baseline file.
 
 | Module | Imports From | External Deps | Responsibility |
 |--------|-------------|---------------|----------------|
-| `models/` | Nothing | None | Pure dataclasses: ClosedProfile, StockDef, ToolDef, ToolMove, PlanResult |
+| `models/` | Nothing | None | Pure dataclasses: ClosedProfile, StockDef, ToolDef, ToolMove, PlanResult. **One exception:** `models/tool_policy.py`, the tool-capability policy (is this tool right for this block; audit 2026-12-10 item 1.3). It holds pure, data-only tool rules shared by planners and validation: no I/O, no imports above `models/`. It lives here because `models/` is the only layer both `planners/` and `validation/` may import; do not move it. |
 | `tools/` | models/ | None | Tool data: tool-table .tbl I/O (`tool_table_io`), the tool editor record (`tool_card_data`), type→orientation/insert filters, insert edge angles |
 | `geometry/` | models/, tools/ | **build123d, OCP** | Zone construction, ZoneQueryAPI, offsets, face ops, curve fitting, arc identity. Public API for planners: `geometry/kernel.py` |
 | `intervals/` | models/, geometry/ | None | Fiber/Interval classes wrapping kernel queries |

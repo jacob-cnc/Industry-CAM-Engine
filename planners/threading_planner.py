@@ -19,7 +19,6 @@ Imports from: models/
 import math
 from typing import List
 
-from models.moves import MoveType, PassType, ToolMove
 from models.program import ThreadingParams
 from models.results import ThreadPass, ThreadPlan
 from models.thread_data import FORMS, basic_depth
@@ -61,15 +60,18 @@ class ThreadingPlanner:
     """Plan a threading operation; never emits G-code (outputs/gcode_writer.py does)."""
 
     def plan_thread(self, params: ThreadingParams, z_max_velocity: float = 0.75,
-                    z_max_accel: float = 2.0, tool=None,
+                    z_max_accel: float = 2.0, *, tool,
                     block_label: str = "thread") -> ThreadPlan:
-        """Refuses (ValueError, before planning) a tool the tool policy
-        refuses for this thread (models.tool_policy.check_thread_tool);
+        """The only threading entry. tool is required (PR #38 re-review): it
+        is checked by the tool policy (models.tool_policy.check_thread_tool)
+        before anything is planned, and a refusal raises ValueError;
         block_label names the block in the message. Input problems are
         returned in the plan's errors."""
-        if tool is not None:
-            from models.tool_policy import check_thread_tool
-            check_thread_tool(tool, block_label, params.is_internal).raise_if_refused()
+        from models.tool_policy import check_thread_tool
+        if tool is None:
+            raise ValueError("A thread can't be planned without a tool: choose the threading "
+                             "tool for this block.")
+        check_thread_tool(tool, block_label, params.is_internal).raise_if_refused()
         errors, warnings = [], []
         p = params
         internal = p.is_internal
@@ -120,7 +122,7 @@ class ThreadingPlanner:
             warnings.append(f"Z start {p.start_z:.4f} is less than the {lead_in:.4f} lead-in Z needs "
                             f"to reach thread speed at {p.spindle_rpm:.0f} RPM (assuming the thread "
                             f"starts at the Z0 face).")
-        if tool is not None and p.form in FORMS:
+        if p.form in FORMS:
             want = FORMS[p.form][0]
             angle = float(getattr(tool, "tip_angle", want) or want)
             if abs(angle - want) > TOOL_ANGLE_TOLERANCE_DEG:
@@ -172,16 +174,3 @@ class ThreadingPlanner:
         # from the retract X stay out of the material, so it needs no check.
         return ThreadPlan("g33", retract, lead, z_starts, p.end_z, crest, root, depth,
                           passes=tuple(all_starts), warnings=tuple(warnings))
-
-    def plan(self, params: ThreadingParams, z_max_velocity: float = 0.75) -> List[ToolMove]:
-        """Moves for the graph: approach, the thread at full depth, retract."""
-        tp = self.plan_thread(params, z_max_velocity)
-        r = tp.retract_x
-        z0, z1 = params.start_z, params.end_z
-        return [
-            ToolMove(MoveType.RAPID, r, z0, pass_type=PassType.THREADING),
-            ToolMove(MoveType.RAPID, tp.root[0], z0, pass_type=PassType.THREADING),
-            ToolMove(MoveType.FEED, tp.root[1], z1, feed=params.pitch, pass_type=PassType.THREADING),
-            ToolMove(MoveType.RAPID, r, z1, pass_type=PassType.THREADING),
-            ToolMove(MoveType.RAPID, r, z0, pass_type=PassType.THREADING),
-        ]
