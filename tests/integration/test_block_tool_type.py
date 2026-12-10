@@ -17,7 +17,7 @@ from models.tool import BLOCK_REFUSED_CARD_TYPES, DRILL_CARD_TYPES
 from tests.integration.test_multiblock_program import _groove, _thread
 from tests.integration.test_reference_tool import _generate, _resolver
 from tools.tool_card_data import DRILL_TYPES, GROOVING_TYPES, TOOL_TYPES
-from validation.pre_planning_validator import validate_block_tool_type
+from validation.tool_policy import validate_block_tool_type
 
 REACHED = "PLANNER_REACHED"
 

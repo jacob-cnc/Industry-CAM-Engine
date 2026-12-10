@@ -237,7 +237,7 @@ def test_replay_skips_reference_moves_but_checks_every_real_tool():
 
 
 def test_reference_findings_note_a_clean_reference_and_refuse_one_that_cuts():
-    from validation.rapid_collision import reference_tool_findings
+    from validation.tool_policy import reference_tool_findings
     tools = _defs()
     errors, notes = reference_tool_findings(tools)
     assert errors == []
@@ -462,7 +462,7 @@ def test_review_t4_probe_is_refused_by_generate_with_the_hint():
 def test_reference_insert_on_a_real_tool_is_a_generate_note():
     from tools.tool_card_data import tool_card_to_tool_def
     from tools.tool_table_io import deserialize_tool
-    from validation.rapid_collision import reference_tool_findings
+    from validation.tool_policy import reference_tool_findings
     t4 = tool_card_to_tool_def(deserialize_tool(REVIEW_T4))
     errors, notes = reference_tool_findings({4: t4})
     assert errors == [] and len(notes) == 1

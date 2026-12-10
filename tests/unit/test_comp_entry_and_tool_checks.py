@@ -11,8 +11,10 @@ from types import SimpleNamespace
 import pytest
 from PyQt5.QtWidgets import QApplication
 
+from models.profile import MachiningMode
 from models.tool import ToolDef, ToolOrientation, ToolDirection, ToolType
 from outputs.gcode_writer import GCodeWriter
+from validation.tool_policy import check_profile_tool
 from pipeline.model_builder import build_from_fields
 from pipeline.pipeline import execute
 from tests.integration.test_operation_depth import bore_fields
@@ -21,7 +23,7 @@ _app = QApplication.instance() or QApplication([])
 
 BAR = ToolDef(tool_number=1, nose_radius=0.0157, tip_angle=80.0, edge_length=0.375,
               orientation=ToolOrientation(3), direction=ToolDirection.RIGHT,
-              tool_type=ToolType.BORING, description="CCMT bar")
+              tool_type=ToolType.BORING, description="CCMT bar", front_angle=95, back_angle=175)
 
 
 def _gch_code():
@@ -168,25 +170,24 @@ def test_no_lead_out_past_end_of_bar():
     ("id", 2, ToolType.TURNING, False),
     ("id", 7, ToolType.TURNING, True),      # along-Z orientations not checked
 ])
-def test_program_tab_tool_must_suit_mode(tab, mode, q, ttype, ok):
+def test_profile_tool_must_suit_mode(mode, q, ttype, ok):
     td = ToolDef(tool_number=1, nose_radius=0.016, tip_angle=80.0, edge_length=0.375,
                  orientation=ToolOrientation(q), direction=ToolDirection.RIGHT,
                  tool_type=ttype, description="t", front_angle=95.0, back_angle=175.0)
     block = SimpleNamespace(display_label="blk")
-    if ok:
-        tab._check_tool_suits_mode(td, mode, block, "roughing")
-    else:
-        with pytest.raises(ValueError, match="T1"):
-            tab._check_tool_suits_mode(td, mode, block, "roughing")
+    check = check_profile_tool(td, MachiningMode(mode), block.display_label, "roughing")
+    assert check.ok == ok
+    if not ok:
+        assert "T1" in check.text
 
 
-def test_program_tab_refuses_a_profile_tool_without_edge_angles(tab):
+def test_profile_tool_without_edge_angles_is_refused():
     """Campaign D8: I/J both 0 switched the tool-reach check off silently."""
     td = ToolDef(tool_number=1, nose_radius=0.016, tip_angle=80.0, edge_length=0.375,
                  orientation=ToolOrientation(2), direction=ToolDirection.RIGHT,
                  tool_type=ToolType.TURNING, description="t")
-    with pytest.raises(ValueError, match="no edge angles"):
-        tab._check_tool_suits_mode(td, "od", SimpleNamespace(display_label="blk"), "roughing")
+    check = check_profile_tool(td, MachiningMode.OD, "blk", "roughing")
+    assert "no edge angles" in check.text
 
 
 # --- contour approach: never at face level; OD face entry one radius before ---

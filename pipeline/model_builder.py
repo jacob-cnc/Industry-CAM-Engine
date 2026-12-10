@@ -4,7 +4,7 @@ Converts raw UI field values into typed dataclasses.
 This is the ONLY place where string→enum conversion and field validation happens.
 No Qt imports — testable without a display.
 
-Imports from: models/
+Imports from: models/, validation/tool_policy
 """
 
 from typing import List, Tuple, Optional
@@ -16,6 +16,7 @@ from models.profile import (
 from models.stock import StockDef, legacy_facing, on_face_side
 from models.params import RoughingParams, FinishingParams, RoughingStrategy, FacingParams
 from models.tool import ToolDef
+from validation.tool_policy import check_facing_only_tool
 
 
 def build_from_fields(
@@ -269,45 +270,16 @@ def _facing_only_fields(facing, mode, stock_dia, pilot_hole_dia, stock_back_z, d
     return profile, stock, roughing, finishing
 
 
-def facing_orientations(mode: MachiningMode) -> list:
-    """Orientations (Q) that can face a facing-only block (issue #26, PR #33
-    re-review), from models.tool.Q_TIP_DIRECTION: the cutting corner points
-    toward the chuck or straight in toward the part (tip direction Z <= 0) and
-    not away from this side (OD radial <= 0, ID >= 0), and there is a corner
-    (not Q9). A corner pointing toward the tailstock (OD Q1/Q5, ID Q4/Q5) puts
-    the insert behind the face it would cut."""
-    from models.tool import Q_TIP_DIRECTION
-    is_id = mode == MachiningMode.ID
-    return sorted(q for q, (dr, dz) in Q_TIP_DIRECTION.items()
-                  if dz <= 0 and (dr, dz) != (0, 0) and (dr >= 0 if is_id else dr <= 0))
-
-
 def _check_facing_tool(tool, mode: MachiningMode, x_start: float, x_end: float,
                        bar_edge: float) -> None:
     """Refuse, before planning, a tool a facing-only block can't face with:
-    an orientation outside facing_orientations, or a nose too wide for the
-    rectangle (its nose must fit between X start and X end without crossing
-    either)."""
+    the tool policy's facing-only rules (validation.tool_policy.
+    check_facing_only_tool: orientation, known insert), or a nose too wide for
+    the rectangle (its nose must fit between X start and X end without
+    crossing either)."""
     from models.constants import TOLERANCE
     from planners.face_planner import rect_nose_limits
-    q = int(getattr(tool.orientation, "value", tool.orientation) or 0)
-    ok = facing_orientations(mode)
-    side = "ID" if mode == MachiningMode.ID else "OD"
-    if q not in ok:
-        why = ("it has no orientation set" if q == 0 else
-               "a round / centre orientation, with no cutting corner" if q == 9 else
-               "its cutting corner points toward the tailstock (+Z), so its insert sits "
-               "behind the face it would cut" if q in (1, 4, 5) else
-               "its cutting corner points away from this side of the part")
-        raise ValueError(
-            f"T{tool.tool_number} is Q{q}: {why}. A facing-only {side} block faces with the "
-            f"corner pointing toward the chuck or straight in: Q{', Q'.join(map(str, ok))}. "
-            f"Choose a tool with one of those orientations.")
-    from models.tool import insert_size_known, insert_size_refusal
-    if not insert_size_known(tool):
-        # The whole-insert check (validation/facing_only_body) needs the real
-        # body: no nominal size (PR #33 re-review).
-        raise ValueError(insert_size_refusal(tool))
+    check_facing_only_tool(tool, mode).raise_if_refused()
     c_xs, c_xe = rect_nose_limits(tool, mode, x_start, x_end, bar_edge)
     away = -1.0 if mode == MachiningMode.ID else 1.0
     if (c_xs - c_xe) * away <= TOLERANCE:

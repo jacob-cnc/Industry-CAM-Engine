@@ -207,10 +207,10 @@ def insert_spec_of(tool) -> "InsertSpec":
 DRILL_CARD_TYPES = ("Center Drill", "Spot Drill", "Twist Drill", "Reamer", "Tap")
 
 # Gate 2026-12-09: Tools-tab types that clearly cannot do a block, refused
-# before planning (validation.pre_planning_validator.validate_block_tool_type),
+# before planning (validation.tool_policy.validate_block_tool_type),
 # and what the block needs instead. Only these are refused: Custom, turning,
 # boring and the other types keep whatever checks they had before. Reference
-# is refused on these blocks separately (gui/program_tab._refuse_reference_tool).
+# is refused on these blocks separately (validation.tool_policy._not_reference).
 # block kind -> (refused Tools-tab types, the tool the block needs)
 BLOCK_REFUSED_CARD_TYPES = {
     "OD thread": (DRILL_CARD_TYPES + ("Grooving/Parting", "Grooving Internal"), "a threading"),

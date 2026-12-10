@@ -24,7 +24,7 @@ def groove_plunges(params: GroovingParams, tool) -> GroovePlunges:
     GroovePlunges.blade_at gives the physical blade interval. The writer
     emits it and the pilot-depth check (F6) measures it.
 
-    Call only after validation.pre_planning_validator.validate_grooving_tool
+    Call only after validation.tool_policy.check_groove_tool
     passed: a grooving tool, a Q on the side being grooved, a blade width
     and a groove at least one blade wide."""
     from models.tool import groove_corner, groove_corner_z

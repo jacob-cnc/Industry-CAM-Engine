@@ -38,6 +38,7 @@ from validation.pre_planning_validator import validate_profile
 from validation.post_planning_validator import validate_all_moves
 from validation.pre_output_validator import validate_gcode_geometry
 from validation.facing_only_body import facing_only_body_check
+from validation.tool_policy import check_facing_only_tool, check_profile_tool
 
 
 def execute(
@@ -48,8 +49,11 @@ def execute(
     finishing_params: FinishingParams,
     finish_tool: ToolDef | None = None,
     verify_roundtrip: bool = False,
+    block_label: str = "profile",
 ) -> PipelineResult:
     """Execute the full CAM pipeline (see _execute for the steps).
+
+    block_label names the block in the tool-policy refusals (audit 1.3).
 
     Any sharp-join offset the kernel could only build with rounded joins
     during the run is reported to the operator as one WARNING (F4,
@@ -57,7 +61,7 @@ def execute(
     """
     with record_join_fallbacks() as fallbacks:
         result = _execute(profile, stock, tool, roughing_params, finishing_params,
-                          finish_tool, verify_roundtrip)
+                          finish_tool, verify_roundtrip, block_label)
     return _with_join_fallback_note(result, fallbacks)
 
 
@@ -93,10 +97,12 @@ def _execute(
     finishing_params: FinishingParams,
     finish_tool: ToolDef | None = None,
     verify_roundtrip: bool = False,
+    block_label: str = "profile",
 ) -> PipelineResult:
     """Execute the full CAM pipeline.
 
     Steps:
+    0. Tool policy (validation/tool_policy): each tool suits this block
     1. Pre-planning validation (profile geometry)
     2. Build zones (geometry/zone_builder)
     2b. Extract zone boundary coordinates for PlanResult
@@ -128,6 +134,13 @@ def _execute(
                                            feed=roughing_params.feed, spring_pass=False)
     start_time = time.time()
     all_validations: List[ValidationResult] = []
+
+    # Step 0: is each tool right for this block? Refused before anything is
+    # planned, for every caller (audit 2026-12-10 item 1.3).
+    tool_refusal = _tool_refusal(profile, stock, tool, finish_tool, block_label)
+    if tool_refusal is not None:
+        return PipelineResult(plan_result=None, validations=[tool_refusal],
+                              warnings_overridden=False, status=PipelineStatus.BLOCKED_BY_ERROR)
 
     facing = getattr(stock, "facing", None)
     if facing is not None and not facing.profile:
@@ -694,6 +707,22 @@ def _with_rough_links(all_passes, transitions):
         moves += list(b.approach_moves) if b_rough else list(t.moves)
         out[k] = replace(t, moves=moves)
     return out
+
+
+def _tool_refusal(profile: ClosedProfile, stock: StockDef, tool: ToolDef,
+                  finish_tool, block_label: str):
+    """The first tool-policy refusal for this block, or None. A facing-only
+    block (one tool) checks its facing tool, then that tool as a profile
+    tool; a profile block checks its roughing and finishing tools."""
+    facing = getattr(stock, "facing", None)
+    checks = []
+    if facing is not None and not facing.profile:
+        checks.append(check_facing_only_tool(tool, profile.mode))
+        finish_tool = None
+    for role, t in (("roughing", tool), ("finishing", finish_tool)):
+        if t is not None:
+            checks.append(check_profile_tool(t, profile.mode, block_label, role))
+    return next((c.refusal for c in checks if not c.ok), None)
 
 
 def _execute_facing_only(profile: ClosedProfile, stock: StockDef, tool: ToolDef,

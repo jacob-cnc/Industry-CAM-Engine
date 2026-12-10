@@ -1434,7 +1434,8 @@ class ProgramTab(QWidget):
         from validation.cut_regions import compute_sections, CutRegionsUnavailable, geom_rings
         from shapely.ops import unary_union
         from validation.rapid_collision import (HIT_ERROR, check_program_rapids, operator_findings,
-                                                program_material, reference_tool_findings)
+                                                program_material)
+        from validation.tool_policy import reference_tool_findings
         parts = {k: [] for k in ("face", "rough", "cleanup", "finish", "finished", "uncut",
                                  "gouge", "not_removed")}
         self._program_errors = list(getattr(self, "_thread_errors", []))
@@ -1842,14 +1843,19 @@ class ProgramTab(QWidget):
                     description=f"Finish T{finish_tool_num}",
                 )
 
+        # The tool policy (audit 1.3): the pipeline refuses the same tools, but
+        # Generate stops here first, with the refusal as its error.
+        from models.profile import MachiningMode
+        from validation.tool_policy import check_profile_tool
         for role, td in (("roughing", tool_def), ("finishing", finish_tool_def)):
             if td is not None:
-                self._check_tool_suits_mode(td, mode, block, role)
+                check_profile_tool(td, MachiningMode(mode), block.display_label,
+                                   role).raise_if_refused()
 
         pipeline_result = pipeline_execute(
             profile=profile, stock=stock_def, tool=tool_def,
             roughing_params=roughing_params, finishing_params=finishing_params,
-            finish_tool=finish_tool_def,
+            finish_tool=finish_tool_def, block_label=block.display_label,
         )
 
         if pipeline_result.status not in (PipelineStatus.SUCCESS, PipelineStatus.SUCCESS_WITH_WARNINGS):
@@ -1912,10 +1918,9 @@ class ProgramTab(QWidget):
         params = thread_data.params_from_fields(fields, internal)
         block.tool_number = params.tool_number          # the panel's Tool field
         tool_def = self._resolve_tool_for_block(block)
-        self._refuse_reference_tool(tool_def, "threading")
-        self._refuse_wrong_tool_type(tool_def, "ID thread" if internal else "OD thread")
+        from validation.tool_policy import check_thread_tool
+        check_thread_tool(tool_def, block.display_label, internal).raise_if_refused()
         if internal:
-            self._refuse_od_tool_in_bore(tool_def, block, "ID thread", "threading")
             self._refuse_below_pilot(block, "ID thread", min(params.start_z, params.end_z),
                                      thread_tool=tool_def)
         try:
@@ -2017,15 +2022,10 @@ class ProgramTab(QWidget):
             block.tool_number = int(data["tool_number"])
         tool_def = self._resolve_tool_for_block(block)
         internal = block.block_type == "grooving_id"
-        self._refuse_reference_tool(tool_def, "grooving")
-        self._refuse_wrong_tool_type(tool_def, "ID groove" if internal else "OD groove")
-        if internal:
-            self._refuse_od_tool_in_bore(tool_def, block, "ID groove", "grooving")
-        from validation.pre_planning_validator import validate_grooving_tool
+        from validation.tool_policy import check_groove_tool
         groove_width = abs(float(data.get("z_start", -0.5)) - float(data.get("z_end", -0.625)))
-        errors = validate_grooving_tool(tool_def, block.display_label, internal, groove_width)
-        if errors:
-            raise ValueError(f"{errors[0].message} {errors[0].recommendation}")
+        check_groove_tool(tool_def, block.display_label, internal,
+                          groove_width).raise_if_refused()
         params = GroovingParams(
             groove_type=data.get("groove_type", "single"),
             is_internal=block.block_type == "grooving_id",
@@ -2039,7 +2039,7 @@ class ProgramTab(QWidget):
             feed=data.get("feed", 0.002),
             spindle_rpm=data.get("spindle_rpm", 800),
             tool_number=block.tool_number,
-            # F18: always the tool table's blade (validate_grooving_tool refused
+            # F18: always the tool table's blade (check_groove_tool refused
             # a non-grooving tool, a missing width and a too-narrow groove)
             blade_width=tool_def.blade_width,
         )
@@ -2085,8 +2085,8 @@ class ProgramTab(QWidget):
         Z start); the caller departs along the centreline to park.
 
         No stock: the path needs none. Fails closed on a missing tool, a tool
-        that can't drill on center, or nonsense input (planners/drilling_planner),
-        with the raw error chained."""
+        that can't drill on center (validation.tool_policy.check_drill_tool),
+        or nonsense input (planners/drilling_planner, with the raw error chained)."""
         from models.program import DrillingParams
         from planners.drilling_planner import DrillingPlanner
 
@@ -2102,6 +2102,8 @@ class ProgramTab(QWidget):
         params = DrillingParams.from_saved(data, block.tool_number)
         if data.get("load_note"):            # converted from the pre-rework format
             self._generate_notes.append(f"{block.display_label}: {data['load_note']}")
+        from validation.tool_policy import check_drill_tool
+        check_drill_tool(tool_def).raise_if_refused(f"Drilling block '{block.display_label}': ")
         try:
             moves = DrillingPlanner().plan(params, tool_def)
         except ValueError as exc:
@@ -2111,37 +2113,6 @@ class ProgramTab(QWidget):
         lines.extend(writer.write_drilling_block(
             params, moves, tool_def, unit_mode=unit_state.mode.value))
         return lines
-
-    @staticmethod
-    def _refuse_reference_tool(tool_def, kind: str) -> None:
-        """Stop Generate, before planning, when a groove or thread block has a
-        Reference tool (F9). Its moves are left out of the gouge / rapid checks,
-        so its plunges would post unchecked; only profile blocks (the owner's
-        reference programs) may use one. Drilling refuses it in its planner."""
-        if tool_def.is_reference:
-            raise ValueError(
-                f"T{tool_def.tool_number} is a reference tool; reference tools are only "
-                f"allowed in profile blocks, whose moves are not gouge-checked. Pick a real "
-                f"{kind} tool.")
-
-    @staticmethod
-    def _refuse_wrong_tool_type(tool_def, block_kind: str) -> None:
-        """Stop Generate, before planning, when a groove or thread block has a
-        Tools-tab type that clearly can't do it (a drill, the other side's
-        grooving blade): validation.pre_planning_validator.validate_block_tool_type."""
-        from validation.pre_planning_validator import validate_block_tool_type
-        errors = validate_block_tool_type(tool_def, block_kind)
-        if errors:
-            raise ValueError(errors[0].message)
-
-    @staticmethod
-    def _refuse_od_tool_in_bore(tool_def, block, operation: str, role: str) -> None:
-        """Stop Generate, before planning, when an inside block has an OD tool
-        (validation.pre_planning_validator.validate_id_block_tool, F5)."""
-        from validation.pre_planning_validator import validate_id_block_tool
-        errors = validate_id_block_tool(tool_def, block.display_label, operation, role)
-        if errors:
-            raise ValueError(f"{errors[0].message} {errors[0].recommendation}")
 
     @staticmethod
     def _refuse_below_pilot(block, operation: str, end_z: float = 0.0, thread_tool=None,
@@ -2166,52 +2137,6 @@ class ProgramTab(QWidget):
                                                     pilot, unit_state.mode.value)
         if errors:
             raise ValueError(f"{errors[0].message} {errors[0].recommendation}")
-
-    def _check_tool_suits_mode(self, tool_def, mode: str, block, role: str) -> None:
-        """Refuse a tool that cannot cut this side of the part.
-
-        Owner slip 2026-11-09: a boring bar (T1, Q3) was selected for an OD
-        profile and the program generated without complaint. The orientation
-        says which way the cutting corner points; Q5/Q7/Q9 (pointing along Z,
-        round) are not checked.
-        """
-        from models.tool import ToolType, ToolDirection, ID_ORIENTATIONS
-        if tool_def.is_reference:
-            # F9: a reference tool (QCTP master) has no edge, hand or side to
-            # check here. Its moves are left out of the gouge / rapid checks and
-            # Generate says so; a "reference" tool WITH a cutting geometry is
-            # refused there (validation.rapid_collision.reference_tool_findings).
-            return
-        q = int(getattr(tool_def.orientation, "value", tool_def.orientation) or 0)
-        name = f"T{tool_def.tool_number}"
-        # campaign D9 (2026-12-08): a tool with no hand (card type Custom,
-        # Grooving, Threading, Knurling) gets a G40 contour - its nose radius
-        # is never compensated and tapers / arcs come out off size.
-        # campaign D8: with no edge angles (I/J both 0) geometry/tool_reach
-        # skips its check, so the insert's back edge could rub or gouge a flank
-        # falling toward the chuck with no warning.
-        if (abs(getattr(tool_def, "front_angle", 0.0)) < 1e-9
-                and abs(getattr(tool_def, "back_angle", 0.0)) < 1e-9):
-            from models.tool import reference_insert_warning
-            hint = (" " + reference_insert_warning(tool_def.tool_number)
-                    if tool_def.reference_insert_on_real_tool else "")
-            raise ValueError(
-                f"{name} ({role}) has no edge angles in the tool table (I and J are 0), so "
-                f"the engine can't tell which flanks of block '{block.display_label}' it can "
-                f"reach. Enter the insert's front and back angles for {name} in the Tools tab."
-                + hint)
-        if tool_def.direction == ToolDirection.NEUTRAL and tool_def.nose_radius > 1e-4:
-            raise ValueError(
-                f"{name} ({role}) has no cutting hand (its Tools-tab type is not Turning "
-                f"RH/LH or Boring Bar), so its R{tool_def.nose_radius:.4f} nose can't be "
-                f"compensated and block '{block.display_label}' would cut tapers and arcs off "
-                f"size. Set {name}'s type in the Tools tab, or choose a turning / boring tool.")
-        if mode == "od" and (tool_def.tool_type == ToolType.BORING or q in ID_ORIENTATIONS):
-            raise ValueError(
-                f"{name} ({role}) is an inside/boring tool (Q{q}) but block "
-                f"'{block.display_label}' is an OD profile. Choose an OD turning tool.")
-        if mode == "id":
-            self._refuse_od_tool_in_bore(tool_def, block, "ID profile", role)
 
     def _require_tool(self, tool_number: int, block, role: str):
         """Resolve a tool from the Tools tab table or fail generation clearly."""

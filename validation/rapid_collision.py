@@ -208,7 +208,8 @@ def _replay(moves, tools, remaining, mode_of) -> List[RapidReport]:
             # so the other tools are checked against MORE material, never less.
             continue
         mode_id = mode_of(mv)
-        if t.nose_radius < 1e-4 and _wedge(t, mode_id) is None:
+        from validation.tool_policy import sweep_geometry_known
+        if not sweep_geometry_known(t):
             # A REAL tool with no nose radius and no edge angles sweeps a
             # hairline: its rapids could never collide. Fail closed, as
             # cut_regions.compute_sections does (PR #19 review).
@@ -260,38 +261,6 @@ def operator_findings(reports: List[RapidReport]):
         deep = max(r.hit_depth for r in brushes)
         notes.append(f"{len(brushes)} rapid(s) brush material up to {deep:.4f} deep (e.g. the "
                      f"nose-radius scallops on a free bar end) - harmless.")
-    return errors, notes
-
-
-def reference_tool_findings(tools: dict):
-    """(errors, notes) for the reference tools a program loads (feature F9).
-
-    A reference tool's moves are left out of the gouge / rapid checks (they
-    sweep nothing that can be modelled), so the operator is told which tool and
-    why. A tool marked as a reference that HAS a cutting geometry (nose radius
-    or edge angles) is an error: the mark would take a cutting tool out of the
-    checks."""
-    from models.tool import REFERENCE_TYPE, reference_insert_warning
-    errors, notes = [], []
-    for n in sorted(tools):
-        t = tools[n]
-        if getattr(t, "reference_insert_on_real_tool", False):
-            notes.append(reference_insert_warning(n))
-        if not t.is_reference:
-            continue
-        if t.nose_radius > 0.0 or t.front_angle != 0.0 or t.back_angle != 0.0:
-            errors.append(
-                f"T{n} is a {REFERENCE_TYPE} tool (its Tools-tab type) but the tool table gives "
-                f"it a cutting geometry (nose R{t.nose_radius:.4f}, edge angles "
-                f"{t.front_angle:.1f}/{t.back_angle:.1f}). Reference tools are not gouge- or "
-                f"rapid-checked, so a tool that cuts must not be one. Set T{n}'s real tool type "
-                f"in the Tools tab, or remove D, I and J from its tool table row.")
-        else:
-            notes.append(
-                f"T{n} is a reference tool (type '{REFERENCE_TYPE}'): it has no cutting "
-                f"edge, so its moves were NOT checked for gouges or rapids into material. "
-                f"Any other tool in the program was checked, as if T{n} had removed nothing. "
-                f"Make sure T{n}'s moves run clear of the part.")
     return errors, notes
 
 

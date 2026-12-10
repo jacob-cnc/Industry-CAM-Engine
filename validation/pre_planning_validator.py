@@ -11,7 +11,6 @@ from typing import List
 
 from models.profile import ClosedProfile, SegmentType, MachiningMode
 from models.stock import StockDef
-from models.tool import BLOCK_REFUSED_CARD_TYPES, OD_ORIENTATIONS, ToolType
 from models.validation import ValidationResult, Severity
 from models.constants import TOLERANCE
 from models.gcode_format import coord_format, printed
@@ -186,120 +185,6 @@ def validate_profile(profile: ClosedProfile, stock: StockDef) -> List[Validation
             ))
 
     return results
-
-
-def validate_id_block_tool(tool, block_label: str, operation: str,
-                           role: str) -> List[ValidationResult]:
-    """Gate 1 for an inside (ID) block: refuse an outside (OD) tool.
-
-    An OD orientation (Q1/Q2/Q6, models.tool.OD_ORIENTATIONS) points the
-    cutting corner at the centreline, so inside a bore the insert faces away
-    from the wall it has to cut and its body sits where that wall is. Owner
-    slip 2026-11-09 (a boring bar on an OD profile) added this for profiles;
-    F5 (2026-12-09) applies it to ID grooves and ID threads, which before were
-    caught only by the whole-program rapid check, late and with a message
-    about a rapid. Q5/Q7/Q9 (along Z, centre) are not refused.
-
-    operation: what the block is, for the message ("ID profile", "ID groove",
-    "ID thread"); role: what the tool does in it ("roughing", "grooving", ...).
-    """
-    q = int(getattr(tool.orientation, "value", tool.orientation) or 0)
-    if q not in OD_ORIENTATIONS:
-        return []
-    name = f"T{tool.tool_number}"
-    return [ValidationResult(
-        severity=Severity.ERROR,
-        category="safety",
-        message=(f"{name} ({role}) is an OD tool: its orientation Q{q} points the cutting "
-                 f"corner toward the centreline. Block '{block_label}' is an {operation}, "
-                 f"which needs an inside tool with the corner pointing at the bore wall "
-                 f"(orientation Q3, Q4 or Q8)."),
-        recommendation=(f"Choose an inside tool for block '{block_label}', or, if {name} "
-                        f"really is an inside tool, correct its orientation in the Tools tab."),
-    )]
-
-
-def validate_block_tool_type(tool, block_kind: str) -> List[ValidationResult]:
-    """Gate 1 for a groove or thread block: refuse a Tools-tab type that clearly
-    cannot do it (a drill, or the other side's grooving blade), per
-    models.tool.BLOCK_REFUSED_CARD_TYPES. block_kind: "OD thread", "ID thread",
-    "OD groove" or "ID groove". Any other type passes (no new blockers for
-    Custom / turning tools; gate 2026-12-09 review)."""
-    refused, needs = BLOCK_REFUSED_CARD_TYPES[block_kind]
-    card_type = getattr(tool, "card_type", "")
-    if card_type not in refused:
-        return []
-    return [ValidationResult(
-        severity=Severity.ERROR,
-        category="safety",
-        message=(f"T{tool.tool_number} is a {card_type} tool; an {block_kind} block needs "
-                 f"{needs} tool."),
-    )]
-
-
-def validate_grooving_tool(tool, block_label: str, internal: bool,
-                           groove_width: float) -> List[ValidationResult]:
-    """Gate 1 for a groove block: the tool, its blade and the groove width.
-
-    The planner programs the point the tool's Q names (a corner, or the blade
-    centreline) on the matching groove edge, using the tool table's blade
-    width (F18). So the block needs:
-    - a grooving tool (Tools-tab type Grooving/Parting or Grooving Internal):
-      no other tool type says which point of a blade it drives or how wide
-      the blade is (PR #28 review);
-    - a Q on the side being grooved: OD Q1/Q2/Q6, ID Q3/Q4/Q8 (an OD Q on an
-      ID groove is refused first, by validate_id_block_tool);
-    - a blade width, no wider than the groove: a narrower groove would be cut
-      past both of its edges.
-    groove_width: |Z start - Z end| of the block, inches.
-    """
-    from models.tool import ID_ORIENTATIONS
-    name = f"T{tool.tool_number}"
-    side, needed = ("ID", ID_ORIENTATIONS) if internal else ("OD", OD_ORIENTATIONS)
-    groover = "Grooving Internal" if internal else "Grooving/Parting"
-    if getattr(tool, "tool_type", None) != ToolType.GROOVING:
-        kind = getattr(getattr(tool, "tool_type", None), "value", "unknown")
-        return [ValidationResult(
-            severity=Severity.ERROR, category="safety",
-            message=(f"{name} is a {kind} tool (its Tools-tab type), not a grooving tool. "
-                     f"Block '{block_label}' is an {side} groove, which needs a "
-                     f"{groover} tool with a measured blade width, so the engine knows which "
-                     f"point of the blade it drives and how wide the blade is."),
-            recommendation=(f"Choose a {groover} tool for block '{block_label}', or set up "
-                            f"{name} as one in the Tools tab (type {groover}, Blade W, and "
-                            f"the corner you touch off)."),
-        )]
-    q = int(getattr(tool.orientation, "value", tool.orientation) or 0)
-    if q not in needed:
-        qs = ", ".join(f"Q{n}" for n in sorted(needed))
-        return [ValidationResult(
-            severity=Severity.ERROR, category="safety",
-            message=(f"{name} (grooving) has orientation Q{q}, which does not name a corner "
-                     f"or the centreline of a blade cutting an {side} groove. Block "
-                     f"'{block_label}' needs {qs}."),
-            recommendation=(f"Set {name}'s orientation in the Tools tab to the point you "
-                            f"touch off ({qs}), or choose a {groover} tool."),
-        )]
-    w = tool.blade_width
-    if not w > 0:
-        return [ValidationResult(
-            severity=Severity.ERROR, category="safety",
-            message=(f"{name} (grooving) has no blade width in the tool table, so the engine "
-                     f"can't place its Q{q} point on the edges of groove '{block_label}'."),
-            recommendation=(f"Measure the blade and enter its width as Blade W on {name}'s "
-                            f"card in the Tools tab."),
-        )]
-    from models.constants import TOLERANCE
-    if groove_width < w - TOLERANCE:
-        return [ValidationResult(
-            severity=Severity.ERROR, category="safety",
-            message=(f"Groove '{block_label}' is {groove_width:.4f} wide (Z start to Z end), "
-                     f"narrower than {name}'s {w:.4f} blade, so the blade would cut past both "
-                     f"edges of the groove."),
-            recommendation=(f"Widen the groove to at least {w:.4f}, or choose a grooving "
-                            f"tool with a blade no wider than {groove_width:.4f}."),
-        )]
-    return []
 
 
 def _show(value: float, d: int) -> str:
