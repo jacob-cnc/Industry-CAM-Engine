@@ -42,10 +42,14 @@ from pipeline.model_builder import build_from_fields, facing_orientations
 from pipeline.pipeline import execute
 from models.profile import MachiningMode
 
+# Real inserts with the shape and IC the card carries (the facing-only check
+# refuses a tool without them): a CNMG .500 and a CCMT .375 bar, 95/175.
 OD_TOOL = ToolDef(4, 0.016, 80.0, 0.5, ToolOrientation(2), ToolDirection.RIGHT,
-                  ToolType.TURNING, front_angle=95.0, back_angle=175.0)
+                  ToolType.TURNING, front_angle=95.0, back_angle=175.0,
+                  insert_shape="C", insert_ic=0.5)
 ID_TOOL = ToolDef(1, 0.0157, 80.0, 0.375, ToolOrientation(3), ToolDirection.RIGHT,
-                  ToolType.BORING, description="CCMT bar", front_angle=95.0, back_angle=175.0)
+                  ToolType.BORING, description="CCMT bar", front_angle=95.0, back_angle=175.0,
+                  insert_shape="C", insert_ic=0.375)
 OK = (PipelineStatus.SUCCESS, PipelineStatus.SUCCESS_WITH_WARNINGS)
 ROUGH_FEED, FINISH_FEED = 0.008, 0.003
 ZS = 0.05
@@ -135,7 +139,7 @@ def _body_refused(side, q, feed, xs):
     the reviewer's .0625-.375 C inserts are refused below)."""
     inside = xs != SIDES[side]["xs"][0]
     if side == "id" and q == 7:
-        return feed == FaceFeed.Z and not inside
+        return True        # body beyond X end (Feed in X) or rubbing (Feed in Z): X end 1.3
     return inside
 
 
@@ -151,8 +155,9 @@ def test_nose_stays_in_the_rectangle_and_finishes_it_exactly(side, q, feed, allo
         # only the insert-body refusals, only where they can happen
         assert _body_refused(side, q, feed, xs), [v.message for v in res.validations]
         msg = " ".join(v.message for v in res.validations if v.severity.value == "error")
-        assert f"T{tool.tool_number} (Q{q}" in msg
-        assert ("beyond X start" in msg) if inside else ("body" in msg)
+        assert f"T{tool.tool_number} (Q{q}" in msg and "body" in msg
+        if inside and not (side == "id" and q == 7):
+            assert "beyond X start" in msg
         return
     assert res.status in OK, [v.message for v in res.validations]
     plan = res.plan_result
@@ -235,7 +240,12 @@ def test_nose_stays_in_the_rectangle_and_finishes_it_exactly(side, q, feed, allo
 def test_only_facing_orientations_are_accepted(side, q):
     if q in facing_orientations(MachiningMode(side)):
         res, _t = _run(side, q)
-        assert res.status in OK
+        # accepted before planning; ID Q7 is then refused by the body check
+        # at this X end (1.3 < the stock OD)
+        if side == "id" and q == 7:
+            assert res.plan_result is None and "body" in _errors(res)
+        else:
+            assert res.status in OK
     else:
         with pytest.raises(ValueError, match=rf"T\d+ is Q{q}"):
             _run(side, q)
@@ -357,13 +367,14 @@ def _insert_tool(side, q, shape="C", ic=None):
                                insert_ic=(0.5 if side == "od" else 0.375) if ic is None else ic)
 
 
-def _run_tool(side, tool, feed=FaceFeed.X, xs=None, allow=0.010):
+def _run_tool(side, tool, feed=FaceFeed.X, xs=None, allow=0.010, xe=None):
     s = SIDES[side]
     xs = s["xs"][0] if xs is None else xs
     facing = FacingParams(face_roughing=True, finish_with_facing=False, stock_face_z=0.0,
                           face_limit_x=0.0, approach_x=0.0, approach_z=APPROACH_Z,
                           feed_direction=feed, profile=False, rect_x_start=xs,
-                          rect_x_end=s["xe"][0], rect_z_start=ZS, rect_z_end=0.0)
+                          rect_x_end=s["xe"][0] if xe is None else xe, rect_z_start=ZS,
+                          rect_z_end=0.0)
     profile, stock, roughing, finishing = build_from_fields(
         segments=[], stock_dia=s["stock"], x_start=0.0, z_start=0.0, z_end=0.0, mode=side,
         pilot_hole_dia=s["pilot"], doc_dia=0.04, feed=ROUGH_FEED, strategy="staircase",
@@ -394,7 +405,7 @@ def test_cnmg_with_x_start_inside_the_bar_is_refused(feed, allow):
 @pytest.mark.parametrize("ic", [0.0625, 0.125, 0.1875, 0.25, 0.375])
 @pytest.mark.parametrize("allow", [0.0, 0.010])
 def test_id_q7_feed_in_z_is_refused_for_every_insert_size(ic, allow):
-    """Reviewer probe 2: ID Q7 C insert, pilot / X start .4, X end 1.3, Feed in Z.
+    """Earlier probe: ID Q7 C insert, pilot / X start .4, X end 1.3, Feed in Z.
     The insert body leads into the uncut face beside the first column."""
     res = _run_tool("id", _insert_tool("id", 7, ic=ic), feed=FaceFeed.Z, allow=allow)
     assert res.plan_result is None
@@ -407,11 +418,57 @@ def test_id_q7_feed_in_z_is_refused_for_every_insert_size(ic, allow):
     ("od", 2, FaceFeed.X), ("od", 2, FaceFeed.Z),     # CNMG Q2, X start at the stock OD
     ("id", 3, FaceFeed.Z), ("id", 8, FaceFeed.Z),     # ID Q3 / Q8 Feed in Z
     ("id", 3, FaceFeed.X), ("id", 8, FaceFeed.X),
-    ("id", 7, FaceFeed.X),                            # ID Q7 Feed in X
+    ("id", 7, FaceFeed.X),                            # ID Q7 Feed in X, X end at the stock OD
 ])
 @pytest.mark.parametrize("allow", [0.0, 0.010])
 def test_real_inserts_still_face_at_the_bar_edge(side, q, feed, allow):
-    res = _run_tool(side, _insert_tool(side, q), feed=feed, allow=allow)
+    res = _run_tool(side, _insert_tool(side, q), feed=feed, allow=allow,
+                    xe=_must_pass_xe(side, q))
+    assert res.status in OK, _errors(res)
+
+
+def _must_pass_xe(side, q):
+    """ID Q7's body lies beyond X end, where the face is raw: it can face only
+    out to the stock OD (X end 1.5). Every other must-pass case keeps the
+    default X end."""
+    return SIDES["id"]["stock"] if (side, q) == ("id", 7) else None
+
+
+@pytest.mark.parametrize("feed", [FaceFeed.X, FaceFeed.Z])
+@pytest.mark.parametrize("xs", [0.4, 0.6])
+def test_id_q7_body_beyond_x_end_is_refused(feed, xs):
+    """Re-review probe 1: ID stock 1.5, pilot .4, X start .6 (and .4), X end 1.3,
+    Q7 C IC .375. Outside the rectangle the face is raw at Z start, and the
+    Q7 body runs over it beyond X end (or rubs the uncut face, Feed in Z)."""
+    res = _run_tool("id", _insert_tool("id", 7), feed=feed, xs=xs)
+    assert res.plan_result is None
+    msg = _errors(res)
+    assert "T1 (Q7, C IC 0.3750)" in msg and "body" in msg
+    if feed == FaceFeed.X or xs == 0.6:
+        assert "beyond X end" in msg and "Set X end to the stock OD" in msg
+
+
+@pytest.mark.parametrize("side,shape,ic", [
+    ("od", "", 0.0), ("od", "custom", 0.5), ("od", "C", 0.0),
+    ("id", "", 0.0), ("id", "C", 0.0),
+])
+def test_unknown_insert_size_is_refused_before_planning(side, shape, ic):
+    """Re-review probe 2: no nominal insert size. Q7 with IC 0 used to pass on a
+    nominal .500 body while the real .375 was refused."""
+    tool = dataclasses.replace(_tool(side, 7 if side == "id" else 2), insert_shape=shape,
+                               insert_ic=ic)
+    with pytest.raises(ValueError) as e:
+        _run_tool(side, tool, feed=FaceFeed.Z)
+    assert str(e.value) == (
+        f"T{tool.tool_number} has no insert shape/size on its tool card; the facing-only "
+        "check needs them to make sure the insert body clears the work. Enter the ISO code "
+        "or the insert shape and IC on the Tools tab.")
+
+
+def test_od_x_end_inside_the_bar_is_raw_beyond_it():
+    """OD X end > 0: the face from X end in to the centre is raw at Z start too;
+    a CNMG Q2 facing to X end .4 leaves it (the body stays on the X start side)."""
+    res = _run_tool("od", _insert_tool("od", 2), xe=0.4)
     assert res.status in OK, _errors(res)
 
 
@@ -444,7 +501,7 @@ def test_real_inserts_at_the_bar_edge_run_clean_in_linuxcnc(side, q, feed, allow
     from validation.cut_regions import compute_sections, run_rs274
     from validation.rapid_collision import check_rapids, operator_findings
     tool = _insert_tool(side, q)
-    res = _run_tool(side, tool, feed=feed, allow=allow)
+    res = _run_tool(side, tool, feed=feed, allow=allow, xe=_must_pass_xe(side, q))
     assert res.status in OK, _errors(res)
     plan = res.plan_result
     code = GCodeWriter().write(plan)
