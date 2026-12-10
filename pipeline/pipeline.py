@@ -699,29 +699,34 @@ def _execute_facing_only(profile: ClosedProfile, stock: StockDef, tool: ToolDef,
                          start_time: float) -> PipelineResult:
     """A facing-only block (Profile Off; owner ruling 2026-12-10, issue #26):
     the rectangle X start..X end by Z start..Z end (model_builder.
-    _facing_only_fields), no zones. One tool.
+    _facing_only_fields), no zones. One tool, uncompensated (G40).
 
-    - Clearance: Approach Z, raised to Z start + .050 when it is not at least
-      .010 in front of Z start. The tool comes in and leaves at it.
+    Everything is planned on the PHYSICAL NOSE (PR #33 re-review) and
+    programmed as the tool's imaginary tip for its orientation
+    (planners/face_planner.rect_tip): the nose circle never crosses X start,
+    X end or Z end, and below the clearance stays inside the rectangle.
+
+    - Clearance (the nose's lowest Z): Approach Z, raised to Z start + .050
+      when it is not at least .010 in front of Z start. Every pass comes in and
+      leaves at it.
     - Face roughing (FacePlanner.plan_rect): from X start toward X end, down
       to Z end + the allowance, the last level / column exactly on its limit.
-    - Finish face pass(es) at Z end (+ the remaining allowance), at the finish
-      feed, in the burr-free direction used by Finish with Facing: from X end
-      to X start (OD X- to X+, ID X+ to X-), then straight out to the
-      clearance. Uncompensated (a flat face is exact with tip programming and
-      the nose never crosses X end). At allowance 0 it runs at the roughing
-      F/S (owner ruling 2026-12-10).
+    - Finish face pass(es): the nose comes down at X end (tangent to it, which
+      also sweeps the roughing's nose scallops off the X end wall) to Z end +
+      the remaining allowance, the last exactly at Z end, and runs to X start
+      (OD X- to X+, ID X+ to X-), then straight out to the clearance. At the
+      finish F/S; at allowance 0 the roughing F/S (owner ruling 2026-12-10).
 
-    Every cutting move is checked to lie in the rectangle and every rapid to be
-    in front of Z start or in the rectangle (fail closed); rs274 runs the
-    program in CI like any other block.
+    Every move's nose is checked against the rectangle and the clearance
+    before output (fail closed); rs274 runs the program in CI.
     """
     from dataclasses import replace as _replace
     from models.stock import facing_rect
-    from planners.comp_contour import plan_comp_contour
+    from planners.face_planner import rect_nose, rect_nose_limits, rect_tip
     facing = stock.facing
     xs, xe, zs, ze = facing_rect(stock)
     is_id = profile.mode == MachiningMode.ID
+    R = tool.nose_radius
     validations: List[ValidationResult] = []
     z_clear = facing.approach_z if facing.approach_z >= zs + 0.010 else zs + 0.050
     edge = stock.pilot_hole_dia if is_id else stock.diameter
@@ -735,72 +740,59 @@ def _execute_facing_only(profile: ClosedProfile, stock: StockDef, tool: ToolDef,
             consequence="Some feed time is spent in air.",
         ))
     bar_lo = stock.pilot_hole_dia if is_id else 0.0
-    face_passes = (FacePlanner().plan_rect(roughing_params, profile.mode, facing.feed_direction,
-                                           xs, xe, zs, ze, z_clear, bar_lo, stock.diameter)
+    face_passes = (FacePlanner().plan_rect(tool, roughing_params, profile.mode,
+                                           facing.feed_direction, xs, xe, zs, ze, z_clear,
+                                           bar_lo, stock.diameter)
                    if facing.face_roughing else [])
 
+    c_xs, c_xe = rect_nose_limits(tool, profile.mode, xs, xe)
     fin_r = roughing_params.fin_allowance / 2.0
-    # The finish face pass always runs, at allowance 0 too (at the roughing
-    # F/S, owner ruling 2026-12-10): its feed down at X end sweeps the nose
-    # scallops the Feed in X levels leave on the X end wall (rs274, CI
-    # 48607275260: .0018 wide at R .016) and those the columns leave on the face.
+    feed = finishing_params.feed
+
+    def mv(kind, r, z, k):
+        x, zt = rect_tip(tool, r, z)
+        return ToolMove(move_type=kind, x=x, z=zt, pass_type=PassType.FINISH, pass_index=k,
+                        feed=feed if kind == MoveType.FEED else 0.0)
+
     finish_passes: List[TurningPass] = []
     n = finishing_params.passes
-    for k in range(n):
-        level = ze + fin_r * (n - 1 - k) / n           # the last one exactly at Z end
+    for k in range(n + int(finishing_params.spring_pass)):
+        level = ze + fin_r * max(n - 1 - k, 0) / n     # the last cut (and spring) at Z end
+        # Out at X start by a 45 deg pull-off back over the face just cut: straight
+        # up, the nose would rub up the X start wall through the cusp left between
+        # this pass and the roughing's last level there.
+        pull = min(0.010, abs(c_xs - c_xe))
+        back = c_xs + (pull if c_xe > c_xs else -pull)
+        moves = [mv(MoveType.RAPID, c_xe, z_clear + R, k), mv(MoveType.FEED, c_xe, level + R, k),
+                 mv(MoveType.FEED, c_xs, level + R, k),
+                 mv(MoveType.RAPID, back, level + R + pull, k),
+                 mv(MoveType.RAPID, back, z_clear + R, k)]
         finish_passes.append(TurningPass(
-            x_level=xe, z_start=level, z_end=level, pass_index=k, pass_type=PassType.FINISH,
-            moves=[ToolMove(move_type=MoveType.FEED, x=xs, z=level,
-                            feed=finishing_params.feed, pass_type=PassType.FINISH,
-                            pass_index=k)]))
-    if finishing_params.spring_pass:
-        last = finish_passes[-1]
-        finish_passes.append(_replace(
-            last, pass_index=n, is_spring_pass=True,
-            moves=[_replace(m, pass_index=n) for m in last.moves]))
-    exit_move = ToolMove(move_type=MoveType.RAPID, x=xs, z=z_clear, pass_type=PassType.TRANSITION)
-    planned = []
-    for k, p in enumerate(finish_passes):
-        label = ("Spring pass (repeat final contour)" if p.is_spring_pass
-                 else f"Finish face pass {k + 1}")
-        plan = plan_comp_contour(p.moves, (xe, p.z_start), tool, is_id, z_clear, False,
-                                 f"{label}: move", id_face_leg=is_id, uncompensated=True)
-        p = _replace(p, comp_contour=plan)
-        if planned:
-            p = _replace(p, approach_moves=(exit_move,))
-        planned.append(p)
-    if planned:
-        planned[-1] = _replace(planned[-1], retract_moves=(exit_move,))
-    finish_passes = planned
+            x_level=moves[1].x, z_start=moves[1].z, z_end=moves[1].z, pass_index=k,
+            pass_type=PassType.FINISH, moves=moves, is_spring_pass=k >= n,
+            retract_moves=(), approach_moves=()))
 
     tool_moves: List[ToolMove] = []
-    for p in face_passes:
+    for p in face_passes + finish_passes:
         tool_moves.extend(p.moves)
-    for p in finish_passes:
-        tool_moves.extend(p.approach_moves)
-        tool_moves.append(ToolMove(move_type=MoveType.RAPID, x=xe, z=p.comp_contour.z_clear,
-                                   pass_type=PassType.TRANSITION))
-        tool_moves.append(ToolMove(move_type=MoveType.FEED, x=xe, z=p.z_start,
-                                   feed=finishing_params.feed, pass_type=PassType.FINISH))
-        tool_moves.extend(p.moves)
-    if finish_passes:
-        tool_moves.extend(finish_passes[-1].retract_moves)
 
-    # Every cut inside the rectangle; every rapid in front of Z start or inside
-    # the rectangle's X range (the 45 deg pull-off included). Fail closed.
-    lo, hi = min(xs, xe), max(xs, xe)
-    slack = 0.021                                     # the pull-off (diameter)
+    # Fail closed: below the clearance every nose stays in the rectangle - a
+    # cut with its centre between the X start / X end limits and at or above
+    # Z end + R, a rapid either with its nose in front of Z start or in the
+    # same band (the pull-off included).
+    lo, hi = min(c_xs, c_xe), max(c_xs, c_xe)
     for m in tool_moves:
-        cut = m.move_type == MoveType.FEED
-        ok = (lo - 1e-9 <= m.x <= hi + 1e-9 and ze - 1e-9 <= m.z <= zs + 1e-9) if cut else (
-            m.z >= zs - 1e-9 or (lo - slack <= m.x <= hi + slack and m.z >= ze - 1e-9))
+        cr, cz = rect_nose(tool, m.x, m.z)
+        in_band = lo - 1e-9 <= cr <= hi + 1e-9 and cz >= ze + R - 1e-9
+        ok = in_band if m.move_type == MoveType.FEED else (cz - R >= zs - 1e-9 or in_band)
         if not ok:
             validations.append(ValidationResult(
                 severity=Severity.ERROR, category="planning",
-                message=(f"Facing block: a {'cut' if cut else 'rapid'} to X{m.x:.4f} "
-                         f"Z{m.z:.4f} leaves the rectangle X{lo:.4f}-X{hi:.4f}, "
-                         f"Z{ze:+.4f} to Z{zs:+.4f}. This is an engine fault - report it with "
-                         "this program's inputs."),
+                message=(f"Facing block: a {'cut' if m.move_type == MoveType.FEED else 'rapid'} "
+                         f"to X{m.x:.4f} Z{m.z:.4f} puts T{tool.tool_number}'s nose outside the "
+                         f"rectangle X{min(xs, xe):.4f}-X{max(xs, xe):.4f}, Z{ze:+.4f} to "
+                         f"Z{zs:+.4f}. This is an engine fault - report it with this program's "
+                         "inputs."),
                 recommendation="Nothing to change in the settings; report it.",
                 consequence="No program is generated.",
             ))

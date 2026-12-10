@@ -16,7 +16,7 @@ from models.profile import SegmentType, CornerBreakType
 from models.tool import ToolDef, ToolDirection
 from models.program import ThreadingParams, GroovingParams, DrillingParams
 from models.results import ThreadPlan
-from models.stock import stock_front_z
+from models.stock import stock_front_z, facing_rect
 from models.constants import TOLERANCE, CONTOUR_FEED_IN_DIA
 
 
@@ -419,7 +419,22 @@ class GCodeWriter:
             lines.append(self._optional_stop("before the finish pass - measure, adjust wear"))
             lines.append("; === FINISH PASS (profile contour) ===")
 
+            facing_only = facing_rect(pr.stock) is not None
             for pass_number, p in enumerate(pr.finish_passes):
+                if facing_only:
+                    # A facing-only block's finish face pass carries its whole
+                    # motion, planned on the nose and programmed as the tip, G40
+                    # (pipeline._execute_facing_only, issue #26).
+                    label = ("Spring pass (repeat final face pass)" if p.is_spring_pass
+                             else f"Finish face pass {pass_number + 1}")
+                    lines.append(f"; {label}")
+                    whats = ("clearance Z over X end", "feed down at X end",
+                             "face cut to X start", "45 deg pull-off", "clearance Z")
+                    for move, what in zip(p.moves, whats):
+                        line = self._emit_move(move, f"{label}: {what}")
+                        if line:
+                            lines.append(line)
+                    continue
                 if pass_number > 0:
                     if not p.approach_moves:
                         raise ValueError(

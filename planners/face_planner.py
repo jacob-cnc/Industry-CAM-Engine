@@ -12,7 +12,7 @@ from typing import List, TYPE_CHECKING
 
 from models.results import TurningPass, SweptRegion
 from models.moves import ToolMove, MoveType, PassType
-from models.tool import ToolDef
+from models.tool import ToolDef, nose_centre_offset
 from models.params import RoughingParams, FaceFeed
 from models.stock import StockDef, stock_front_z, face_inner_x
 from models.profile import MachiningMode
@@ -171,67 +171,94 @@ class FacePlanner:
                 z_levels.append(z_current)
         return z_levels
 
-    def plan_rect(self, params: RoughingParams, mode: MachiningMode, feed_direction: FaceFeed,
-                  x_start: float, x_end: float, z_start: float, z_end: float, z_clear: float,
-                  bar_lo: float, bar_hi: float) -> List[TurningPass]:
+    def plan_rect(self, tool: ToolDef, params: RoughingParams, mode: MachiningMode,
+                  feed_direction: FaceFeed, x_start: float, x_end: float, z_start: float,
+                  z_end: float, z_clear: float, bar_lo: float, bar_hi: float) -> List[TurningPass]:
         """Face roughing of a facing-only block's rectangle (owner ruling
         2026-12-10, issue #26): X start..X end (DIAMETER) by Z start..Z end,
-        down to Z end + the allowance. Pass order follows the side: from
-        X start toward X end (OD outside in, ID bore out).
+        down to Z end + the allowance, planned on the PHYSICAL NOSE (PR #33
+        re-review): the nose circle never crosses X start, X end, Z start (below
+        the clearance) or Z end, and each nose-centre position is programmed as
+        the tool's imaginary tip (``rect_tip``; uncompensated, G40). Pass order
+        follows the side: from X start toward X end (OD outside in, ID bore out).
 
-        Feed in X: levels step from Z start down to Z end + the allowance by
-        the DOC (radius), the last exactly on it. Each comes in at the
-        clearance Z over X start, down to the level above it (or just in
-        front of Z start), feeds down to its level at X start, cuts to X end,
-        pulls off 45 deg toward X start and leaves at the clearance Z.
-        Feed in Z: columns step from X start toward X end (self._columns), the
-        last exactly on X end, each from the clearance Z. Columns over no bar
-        (X start outside the stock) are dropped.
+        Feed in X: nose-bottom levels from Z start down to Z end + the
+        allowance by the DOC (radius), the last exactly on it. Each comes in at
+        the clearance over X start, rapids down over the level above (the first
+        .010 in front of Z start), feeds down at X start, cuts to X end, pulls
+        off 45 deg toward X start and leaves at the clearance.
+        Feed in Z: nose-centre columns from X start (the nose tangent to it)
+        toward X end by the DOC (radius), the last exactly on X end (tangent);
+        each plunges from the clearance to Z end + the allowance, pulls off 45
+        deg toward X start (straight up at X start itself) and leaves at the
+        clearance. A column whose nose is wholly outside the bar is dropped.
 
-        Uncompensated, like all roughing: the nose stays on the rectangle's
-        side of X end (it never cuts past X end). Every move of a pass is in
-        its ``moves``; the writer emits them as they are.
+        ``z_clear``: the clearance as the nose's lowest Z. ``bar_lo`` /
+        ``bar_hi``: the bar's radial extent (DIAMETER).
         """
-        doc_radius = params.doc_dia / 2.0
-        z_bottom = z_end + params.fin_allowance / 2.0
-        if z_start - z_bottom <= TOLERANCE:
+        R = tool.nose_radius
+        c_xs, c_xe = rect_nose_limits(tool, mode, x_start, x_end)
+        away = 1.0 if mode == MachiningMode.OD else -1.0      # toward X start
+        zb = z_end + params.fin_allowance / 2.0
+        if z_start - zb <= TOLERANCE:
             return []
-        lo, hi = min(x_start, x_end), max(x_start, x_end)
-        if feed_direction == FaceFeed.Z:
-            return self._columns(None, params, mode, x_start, x_end,
-                                 max(lo, bar_lo), min(hi, bar_hi), z_start, z_bottom,
-                                 z_clear=z_clear)
-        away = 1.0 if mode == MachiningMode.OD else -1.0     # toward X start
-        levels = self._levels(z_start, z_bottom, doc_radius, z_start + 1.0)
+        clr = z_clear + R
+
+        def mv(kind, r, z, i):
+            x, zt = rect_tip(tool, r, z)
+            return ToolMove(move_type=kind, x=x, z=zt, pass_type=PassType.FACE, pass_index=i,
+                            feed=params.feed if kind == MoveType.FEED else 0.0)
+
+        def pull_from(r):                       # toward X start, never past it
+            return min(_COLUMN_PULL, abs(c_xs - r))
+
         passes = []
+        if feed_direction == FaceFeed.Z:
+            step = params.doc_dia / 2.0
+            cols, k = [], 0
+            while True:
+                c = c_xs - away * k * step
+                if (c - c_xe) * away <= TOLERANCE:
+                    c = c_xe
+                air = (c - R >= bar_hi / 2.0 - 1e-9) if away > 0 else (c + R <= bar_lo / 2.0 + 1e-9)
+                if not air:
+                    cols.append(c)
+                if c == c_xe:
+                    break
+                k += 1
+            for i, c in enumerate(cols):
+                p = pull_from(c)
+                moves = [mv(MoveType.RAPID, c, clr, i), mv(MoveType.FEED, c, zb + R, i)]
+                if p > 1e-9:
+                    moves.append(mv(MoveType.RAPID, c + away * p, zb + R + p, i))
+                moves.append(mv(MoveType.RAPID, c + away * p, clr, i))
+                passes.append(self._rect_pass(moves, i, x_start, x_end, z_start, zb))
+            return passes
+
+        levels = self._levels(z_start, zb, params.doc_dia / 2.0, z_start + 1.0)
         for i, z in enumerate(levels):
             above = levels[i - 1] if i else min(z_start + _RECT_ENTRY, z_clear)
-            pull_x = max(0.0, x_end + away * 2.0 * _COLUMN_PULL)
-            moves = [
-                ToolMove(move_type=MoveType.RAPID, x=x_start, z=z_clear,
-                         pass_type=PassType.FACE, pass_index=i),
-                ToolMove(move_type=MoveType.RAPID, x=x_start, z=above,
-                         pass_type=PassType.FACE, pass_index=i),
-                ToolMove(move_type=MoveType.FEED, x=x_start, z=z, feed=params.feed,
-                         pass_type=PassType.FACE, pass_index=i),
-                ToolMove(move_type=MoveType.FEED, x=x_end, z=z, feed=params.feed,
-                         pass_type=PassType.FACE, pass_index=i),
-                ToolMove(move_type=MoveType.RAPID, x=pull_x, z=z + _COLUMN_PULL,
-                         pass_type=PassType.FACE, pass_index=i),
-                ToolMove(move_type=MoveType.RAPID, x=pull_x, z=z_clear,
-                         pass_type=PassType.FACE, pass_index=i),
-            ]
-            passes.append(TurningPass(
-                x_level=x_start, z_start=z_clear, z_end=z, pass_index=i,
-                pass_type=PassType.FACE, moves=moves,
-                swept_region=SweptRegion(x_min=lo, x_max=hi,
-                                         z_start=levels[i - 1] if i else z_start, z_end=z)))
+            p = pull_from(c_xe)
+            moves = [mv(MoveType.RAPID, c_xs, clr, i), mv(MoveType.RAPID, c_xs, above + R, i),
+                     mv(MoveType.FEED, c_xs, z + R, i), mv(MoveType.FEED, c_xe, z + R, i),
+                     mv(MoveType.RAPID, c_xe + away * p, z + R + p, i),
+                     mv(MoveType.RAPID, c_xe + away * p, clr, i)]
+            passes.append(self._rect_pass(moves, i, x_start, x_end,
+                                          levels[i - 1] if i else z_start, z))
         return passes
+
+    @staticmethod
+    def _rect_pass(moves, i, x_start, x_end, z_top, z_bottom) -> TurningPass:
+        return TurningPass(
+            x_level=moves[0].x, z_start=moves[0].z, z_end=min(m.z for m in moves),
+            pass_index=i, pass_type=PassType.FACE, moves=moves,
+            swept_region=SweptRegion(x_min=min(x_start, x_end), x_max=max(x_start, x_end),
+                                     z_start=z_top, z_end=z_bottom))
 
     @staticmethod
     def _columns(stock: StockDef, params: RoughingParams, mode: MachiningMode,
                  x_from_dia: float, x_to_dia: float, band_lo: float, band_hi: float,
-                 z_top: float, z_bottom: float, z_clear: float = None) -> List[TurningPass]:
+                 z_top: float, z_bottom: float) -> List[TurningPass]:
         """Feed in Z face roughing (issue #26): axial columns at constant X.
 
         Pass order is fixed by the side: OD columns progress X+ toward X- (the
@@ -252,8 +279,7 @@ class FacePlanner:
             return []
         step = params.doc_dia                      # DOC on the radius = doc_dia on X
         away = 1.0 if mode == MachiningMode.OD else -1.0   # toward the cleared side
-        if z_clear is None:
-            z_clear = z_top + _COLUMN_Z_CLEAR
+        z_clear = z_top + _COLUMN_Z_CLEAR
         columns = []
         prev = x_from_dia
         k = 1
@@ -289,3 +315,31 @@ class FacePlanner:
                                          z_start=z_top, z_end=z_bottom),
             ))
         return passes
+
+
+def rect_nose_limits(tool: ToolDef, mode: MachiningMode, x_start: float, x_end: float):
+    """(X start limit, X end limit) of a facing-only block as NOSE-CENTRE radii
+    (issue #26, PR #33 re-review): the nose circle tangent to X start and to
+    X end, never across them. An OD X end on the centreline is the exception:
+    the nose centre goes to the axis (the far side of it is the same face,
+    already cut), or it would leave a nib of the nose radius's height there."""
+    R = tool.nose_radius
+    xs_r, xe_r = x_start / 2.0, x_end / 2.0
+    if mode == MachiningMode.OD:
+        return xs_r - R, (0.0 if xe_r <= TOLERANCE / 2.0 else xe_r + R)
+    return xs_r + R, xe_r - R
+
+
+def rect_tip(tool: ToolDef, centre_r: float, centre_z: float):
+    """The programmed point (X DIAMETER, Z) that puts this tool's nose centre at
+    (centre_r, centre_z): the imaginary tip of its orientation, G40
+    (models.tool.nose_centre_offset - the rule the rapid check and the comp
+    planner use)."""
+    off_r, off_z = nose_centre_offset(tool)
+    return 2.0 * (centre_r - off_r), centre_z - off_z
+
+
+def rect_nose(tool: ToolDef, x_dia: float, z: float):
+    """The nose centre (radius, Z) of a programmed point (rect_tip's inverse)."""
+    off_r, off_z = nose_centre_offset(tool)
+    return x_dia / 2.0 + off_r, z + off_z

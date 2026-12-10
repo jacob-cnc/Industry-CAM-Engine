@@ -108,7 +108,7 @@ def build_from_fields(
         return _facing_only_fields(
             facing, machining_mode, stock_dia, pilot_hole_dia, stock_back_z, doc_dia, feed,
             roughing_strategy, fin_allowance, spindle_rpm, finish_passes, finish_feed,
-            finish_spring_pass, x_park, z_park)
+            finish_spring_pass, x_park, z_park, tool_def)
 
     profile = profile_from_fields(segments, mode, corner_breaks)
     from geometry.zone_builder import contour_z_end
@@ -183,7 +183,7 @@ FACING_ONLY_DEPTH = 0.25   # bar modelled behind Z end when no stock back face i
 
 def _facing_only_fields(facing, mode, stock_dia, pilot_hole_dia, stock_back_z, doc_dia, feed,
                         strategy, fin_allowance, spindle_rpm, finish_passes, finish_feed,
-                        finish_spring_pass, x_park, z_park):
+                        finish_spring_pass, x_park, z_park, tool):
     """A facing-only block (Profile Off; owner ruling 2026-12-10 on issue #26):
     no segments. It faces the rectangle X start..X end (diameter) by Z start
     (the raw face, where cutting begins) .. Z end (the finished face), starting
@@ -244,10 +244,14 @@ def _facing_only_fields(facing, mode, stock_dia, pilot_hole_dia, stock_back_z, d
     if not isfinite(back) or back >= ze - TOLERANCE:
         raise ValueError(
             f"The stock back face (Z{back:+.4f}) must be behind Z end ({ze:+.4f}).")
-    # The finished part: behind Z end, from the axis (OD) / out from the pilot
-    # (ID) to the far side of X start or the bar, whichever is further.
-    xm = min(xs, pilot_hole_dia) if is_id else max(xs, stock_dia)
-    pts = [(xe, ze), (xm, ze), (xm, back)]
+    _check_facing_tool(tool, mode, xs, xe)
+    # The finished part: the bar behind Z end, and (when X start is inside the
+    # bar) the ring beyond X start up to Z start, which this block leaves - the
+    # gouge check then sees a nose crossing X start (PR #33 re-review).
+    edge = pilot_hole_dia if is_id else stock_dia
+    beyond = (xs > edge + TOLERANCE) if is_id else (xs < edge - TOLERANCE)
+    pts = ([(xe, ze), (xs, ze), (xs, zs), (edge, zs), (edge, back)] if beyond
+           else [(xe, ze), (edge, ze), (edge, back)])
     profile = ClosedProfile(
         segments=[ProfileMove(segment_type=SegmentType.LINE, x=x, z=z) for x, z in pts],
         corner_breaks=[None] * (len(pts) - 1), mode=mode, z_start=ze, z_end=back)
@@ -263,6 +267,50 @@ def _facing_only_fields(facing, mode, stock_dia, pilot_hole_dia, stock_back_z, d
         doc_dia=FinishingParams.doc_from_allowance(fin_allowance, finish_passes),
         feed=finish_feed, spring_pass=finish_spring_pass)
     return profile, stock, roughing, finishing
+
+
+def facing_orientations(mode: MachiningMode) -> list:
+    """Orientations (Q) that can face a facing-only block (issue #26, PR #33
+    re-review), from models.tool.Q_TIP_DIRECTION: the cutting corner points
+    toward the chuck or straight in toward the part (tip direction Z <= 0) and
+    not away from this side (OD radial <= 0, ID >= 0), and there is a corner
+    (not Q9). A corner pointing toward the tailstock (OD Q1/Q5, ID Q4/Q5) puts
+    the insert behind the face it would cut."""
+    from models.tool import Q_TIP_DIRECTION
+    is_id = mode == MachiningMode.ID
+    return sorted(q for q, (dr, dz) in Q_TIP_DIRECTION.items()
+                  if dz <= 0 and (dr, dz) != (0, 0) and (dr >= 0 if is_id else dr <= 0))
+
+
+def _check_facing_tool(tool, mode: MachiningMode, x_start: float, x_end: float) -> None:
+    """Refuse, before planning, a tool a facing-only block can't face with:
+    an orientation outside facing_orientations, or a nose too wide for the
+    rectangle (its nose must fit between X start and X end without crossing
+    either)."""
+    from models.constants import TOLERANCE
+    from planners.face_planner import rect_nose_limits
+    q = int(getattr(tool.orientation, "value", tool.orientation) or 0)
+    ok = facing_orientations(mode)
+    side = "ID" if mode == MachiningMode.ID else "OD"
+    if q not in ok:
+        why = ("it has no orientation set" if q == 0 else
+               "a round / centre orientation, with no cutting corner" if q == 9 else
+               "its cutting corner points toward the tailstock (+Z), so its insert sits "
+               "behind the face it would cut" if q in (1, 4, 5) else
+               "its cutting corner points away from this side of the part")
+        raise ValueError(
+            f"T{tool.tool_number} is Q{q}: {why}. A facing-only {side} block faces with the "
+            f"corner pointing toward the chuck or straight in: Q{', Q'.join(map(str, ok))}. "
+            f"Choose a tool with one of those orientations.")
+    c_xs, c_xe = rect_nose_limits(tool, mode, x_start, x_end)
+    away = -1.0 if mode == MachiningMode.ID else 1.0
+    if (c_xs - c_xe) * away <= TOLERANCE:
+        raise ValueError(
+            f"X start \u00d8{x_start:.4f} to X end \u00d8{x_end:.4f} is too narrow for "
+            f"T{tool.tool_number}'s nose (R{tool.nose_radius:.4f}): the nose can't fit between "
+            f"them without crossing one (it needs more than Ø{4.0 * tool.nose_radius:.4f} "
+            "between them, or more than its own diameter from the centreline). Widen the "
+            "rectangle, or use a tool with a smaller nose radius.")
 
 
 def stock_in_front(facing: FacingParams, fin_allowance: float) -> bool:
