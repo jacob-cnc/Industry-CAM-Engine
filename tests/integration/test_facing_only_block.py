@@ -235,6 +235,21 @@ def test_nose_stays_in_the_rectangle_and_finishes_it_exactly(side, q, feed, allo
 
 
 @pytest.mark.parametrize("side", list(SIDES))
+@pytest.mark.parametrize("change", ["extra move", "missing move"])
+def test_writer_refuses_a_finish_face_pass_with_another_move_count(side, change):
+    """Audit 1.5: the writer labels a facing-only finish pass's 5 moves; a pass
+    with more or fewer is an engine fault, never a silently shortened program."""
+    res, _tool = _run(side)
+    plan = res.plan_result
+    p = plan.finish_passes[0]
+    moves = list(p.moves) + [p.moves[-1]] if change == "extra move" else list(p.moves)[:-1]
+    bad = dataclasses.replace(plan, finish_passes=[dataclasses.replace(p, moves=moves)]
+                              + list(plan.finish_passes[1:]))
+    with pytest.raises(ValueError, match=f"has {len(moves)} moves.*exactly 5.*engine fault"):
+        GCodeWriter().write(bad)
+
+
+@pytest.mark.parametrize("side", list(SIDES))
 @pytest.mark.parametrize("q", range(1, 10))
 def test_only_facing_orientations_are_accepted(side, q):
     if q in facing_orientations(MachiningMode(side)):
