@@ -241,8 +241,115 @@ def test_programs_saved_before_issue_26_read_as_they_meant(mode, xs, zs, first, 
     assert f.feed_direction == FaceFeed.X
 
 
+# --- Profile Off: a facing-only block (rev 3) --------------------------------
+
+def _facing_only(side, fr, feed, allow, doc=0.04, stock_face=None, face_limit=None, passes=1,
+                 spring=False):
+    s = SIDES[side]
+    facing = FacingParams(
+        face_roughing=fr, finish_with_facing=False,
+        stock_face_z=(STOCK_FACE if fr else allow / 2.0) if stock_face is None else stock_face,
+        face_limit_x=s["face_limit"] if face_limit is None else face_limit,
+        approach_x=0.0, approach_z=0.05, feed_direction=feed, profile=False)
+    profile, stock, roughing, finishing = build_from_fields(
+        segments=[], stock_dia=s["stock"], x_start=0.0, z_start=0.0, z_end=0.0, mode=side,
+        pilot_hole_dia=s["pilot"], doc_dia=doc, feed=ROUGH_FEED, strategy="staircase",
+        fin_allowance=allow, peck_enabled=False, peck_length=None, spindle_rpm=900,
+        finish_passes=passes, finish_doc_dia=max(allow, 0.002), finish_feed=FINISH_FEED,
+        finish_spring_pass=spring, tool_def=s["tool"], facing=facing, stock_back_z=-0.5)
+    return execute(profile, stock, s["tool"], roughing, finishing), facing
+
+
+def _facing_only_cases():
+    for side, (fr, feed), allow, passes in itertools.product(
+            SIDES, ((True, FaceFeed.X), (True, FaceFeed.Z), (False, FaceFeed.X)), ALLOWANCES, (1, 2)):
+        if allow == 0.0 and passes > 1:
+            continue
+        yield pytest.param(side, fr, feed, allow, passes,
+                           id=f"{side}-FR{int(fr)}-{feed.value}-{allow}-p{passes}")
+
+
+@pytest.mark.parametrize("side,fr,feed,allow,passes", list(_facing_only_cases()))
+def test_facing_only_block(side, fr, feed, allow, passes):
+    s = SIDES[side]
+    res, facing = _facing_only(side, fr, feed, allow, passes=passes)
+    assert res.status in OK, [v.message for v in res.validations]
+    plan = res.plan_result
+    fin_r = allow / 2.0
+    limit = facing.face_limit_x
+    edge = s["pilot"] if side == "id" else s["stock"]
+    away = 1.0 if side == "od" else -1.0
+    assert plan.roughing_passes == [] and plan.cleanup_passes == [] and plan.finish_tool is None
+    if fr:
+        assert plan.face_passes
+        last = plan.face_passes[-1]
+        if feed == FaceFeed.X:
+            assert last.moves[-1].z == fin_r and last.moves[-1].x == limit
+        else:
+            assert last.x_level == limit
+    else:
+        assert plan.face_passes == []
+    finishes = [p for p in plan.finish_passes if not p.is_spring_pass]
+    if allow == 0.0 and fr:
+        assert finishes == []                    # the last roughing level is Z0 (issue #31)
+    else:
+        assert len(finishes) == passes
+        assert finishes[-1].z_start == 0.0
+        levels = [p.z_start for p in finishes]
+        assert levels == sorted(levels, reverse=True)
+        for p in finishes:
+            # along the face from Face limit X: OD X- to X+, ID X+ to X-
+            assert (p.x_level, p.moves[-1].x) == (limit, edge)
+            assert (edge - limit) * away > 0
+            # finish feed; at allowance 0 the roughing feed (issue #31)
+            assert {m.feed for m in p.moves} == {ROUGH_FEED if allow == 0.0 else FINISH_FEED}
+            assert p.comp_contour.face_entry and p.comp_contour.start == (limit, p.z_start)
+    lo, hi = min(limit, edge), max(limit, edge)
+    for m in plan.tool_moves:
+        assert m.z >= -1e-9                                         # never behind Z0
+        if m.move_type == MoveType.FEED:
+            assert lo - 1e-9 <= m.x <= hi + 1e-9                    # never past the face
+    GCodeWriter().write(plan)
+
+
+@pytest.mark.parametrize("side,limit", [("od", 1.4), ("od", 1.6), ("id", 0.4), ("id", 0.3)])
+def test_facing_only_face_limit_on_the_wrong_side_is_refused(side, limit):
+    with pytest.raises(ValueError, match="Face limit X"):
+        _facing_only(side, True, FaceFeed.X, 0.010, face_limit=limit)
+
+
+def test_facing_only_stock_face_behind_z0_is_refused():
+    with pytest.raises(ValueError, match="behind Z0"):
+        _facing_only("od", True, FaceFeed.X, 0.010, stock_face=-0.01)
+
+
 needs_rs274 = pytest.mark.skipif(shutil.which("rs274") is None,
                                  reason="LinuxCNC rs274 not installed")
+
+
+@needs_rs274
+@pytest.mark.parametrize("side,fr,feed,allow,passes", list(_facing_only_cases()))
+def test_facing_only_block_runs_clean_in_linuxcnc(side, fr, feed, allow, passes):
+    from validation.cut_regions import compute_sections, run_rs274
+    from validation.rapid_collision import check_rapids, operator_findings
+
+    res, _facing = _facing_only(side, fr, feed, allow, passes=passes)
+    assert res.status in OK, [v.message for v in res.validations]
+    plan = res.plan_result
+    code = GCodeWriter().write(plan)
+    assert "PROGRAM_END" in run_rs274(code, [SIDES[side]["tool"]])
+    errors, _notes = operator_findings(check_rapids(code, plan))
+    assert errors == [], errors
+    sections = compute_sections(code, plan)
+    assert sections.gouge.is_empty, sections.notes
+    assert sections.not_removed.is_empty, sections.notes
+    assert sections.ok, sections.notes
+    # the face in front of Z0 inside the band is gone
+    from shapely.geometry import box
+    s = SIDES[side]
+    lo_r, hi_r = sorted((_facing.face_limit_x / 2.0, (s["pilot"] if side == "id" else s["stock"]) / 2.0))
+    left = sections.finished.intersection(box(lo_r + 0.03, 1e-4, hi_r - 0.03, 1.0))
+    assert left.area < 1e-6, left.bounds
 
 
 def _rs274_cases():
