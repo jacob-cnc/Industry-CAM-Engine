@@ -5,9 +5,15 @@ import shutil
 
 import pytest
 
-from validation.cycle_time import _cap, _trapezoid, estimate_for_machine, fmt_duration, prepare
+from hal.machine_config import REPO_INI, REPO_TOOL_TABLE
+from validation.cycle_time import _cap, _trapezoid, estimate, fmt_duration, prepare
 
 needs_rs274 = pytest.mark.skipif(shutil.which("rs274") is None, reason="LinuxCNC rs274 not installed")
+
+
+def estimate_for_machine(gcode):
+    """The offline estimate the GUI makes: the repo INI and tool table."""
+    return estimate(gcode, REPO_INI, REPO_TOOL_TABLE)
 
 
 def test_trapezoid_and_triangle_profiles():

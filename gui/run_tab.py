@@ -957,14 +957,21 @@ class RunTab(QWidget):
         self._status_time.setToolTip("")
         if not self._gcode_text:
             return
+        # The INI / tool table LinuxCNC runs (audit 1.4); never the repo's while online.
+        from hal.machine_config import active_machine_config
+        cfg = active_machine_config()
+        if not cfg.usable:
+            self._status_time.setText("Est. unavailable")
+            self._status_time.setToolTip(cfg.note())
+            return
         try:
-            from validation.cycle_time import details, estimate_for_machine
-            self._estimate = estimate_for_machine(self._gcode_text)
+            from validation.cycle_time import details, estimate
+            self._estimate = estimate(self._gcode_text, cfg.ini_path, cfg.tool_table_path)
         except Exception:
             logger.exception("cycle-time estimate failed")
             return
         self._status_time.setText(f"Est. {self._estimate.text()}")
-        self._status_time.setToolTip(details(self._estimate))
+        self._status_time.setToolTip(details(self._estimate) + "\n" + cfg.note())
 
     def _show_time_left(self, source_line_1based: int):
         est = getattr(self, "_estimate", None)

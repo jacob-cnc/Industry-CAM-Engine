@@ -1563,6 +1563,7 @@ class ProgramTab(QWidget):
             all_gcode_sections = []
             self._generate_notes = []
             self._thread_errors = []
+            self._machine_config = None        # resolved afresh for every Generate
             self._uncut_outlines = []
             self._section_inputs = []          # (standalone gcode, plan_result, uncut outlines) per profile block
             self._arc_split_notes = []
@@ -1646,7 +1647,8 @@ class ProgramTab(QWidget):
 
             stage = "sim_load"
             from gui.components.sim_viewer import build_sim_moves
-            sim_moves, sim_note = build_sim_moves(combined_gcode)
+            sim_moves, sim_note = build_sim_moves(combined_gcode,
+                                                  config=self._active_machine_config())
             self._sim_viewer.load(graph_data, combined_gcode, sim_moves, sim_note)
 
             if hasattr(self, '_profile_contour_segments') and self._profile_contour_segments:
@@ -1686,12 +1688,17 @@ class ProgramTab(QWidget):
                      f"{len(sim_moves)} moves")
             # Cycle-time estimate from the program as LinuxCNC runs it (validation/cycle_time.py)
             self._cycle_estimate = None
-            try:
-                from validation.cycle_time import estimate_for_machine
-                self._cycle_estimate = estimate_for_machine(combined_gcode)
-                ready += f" — {self._cycle_estimate.text()}"
-            except Exception:
-                logger.exception("cycle-time estimate failed")
+            cfg = self._active_machine_config()
+            if not cfg.usable:
+                ready += " — cycle time unavailable"      # reason: cfg.note() in the tooltip
+            else:
+                try:
+                    from validation.cycle_time import estimate
+                    self._cycle_estimate = estimate(combined_gcode, cfg.ini_path,
+                                                    cfg.tool_table_path)
+                    ready += f" — {self._cycle_estimate.text()}"
+                except Exception:
+                    logger.exception("cycle-time estimate failed")
             notes = getattr(self, "_generate_notes", [])
             if notes:
                 # Not an error: the program runs. The part differs from the
@@ -1727,11 +1734,17 @@ class ProgramTab(QWidget):
             self.set_state(ProgramState.READY)
 
     def _estimate_details(self) -> list:
+        """Tooltip lines: the cycle-time breakdown, then (once) which INI /
+        tool table the threading limits, preview and estimate used."""
+        out = []
         est = getattr(self, "_cycle_estimate", None)
-        if est is None:
-            return []
-        from validation.cycle_time import details
-        return [details(est)]
+        if est is not None:
+            from validation.cycle_time import details
+            out.append(details(est))
+        cfg = getattr(self, "_machine_config", None)
+        if cfg is not None:
+            out.append(cfg.note())
+        return out
 
     def _generate_profile_block(self, block, writer, first=True, last=True):
         """Generate a profile block through the full pipeline.
@@ -1910,14 +1923,27 @@ class ProgramTab(QWidget):
         self._refuse_wrong_tool_type(tool_def, "ID thread" if internal else "OD thread")
         if internal:
             self._refuse_od_tool_in_bore(tool_def, block, "ID thread", "threading")
+        # Z speed / acceleration limits from the INI LinuxCNC runs (audit 1.4):
+        # online the active INI or nothing (fail closed), offline the repo's.
+        cfg = self._active_machine_config()
+        not_generated = [f"; === THREADING ({params.designation}) NOT GENERATED - see the checks ==="]
+        if not cfg.usable:
+            self._thread_errors.append(
+                f"{block.display_label}: the threading speed can't be checked - {cfg.note()}")
+            return not_generated
         try:
-            lim = _limits(self._ini_path())
+            lim = _limits(cfg.ini_path)
         except OSError as exc:
             self._thread_errors.append(
-                f"{block.display_label}: can't read the Z limits from industry-cam.ini ({exc}) - "
+                f"{block.display_label}: can't read the Z limits from {cfg.ini_path} ({exc}) - "
                 f"the threading speed can't be checked")
-            return [f"; === THREADING ({params.designation}) NOT GENERATED - see the checks ==="]
+            return not_generated
         vz, az = lim.vz, lim.az
+        if not (vz < 1e9 and az < 1e9):          # _limits' default: no limit in the INI
+            self._thread_errors.append(
+                f"{block.display_label}: {cfg.ini_path} gives no Z speed / acceleration limit "
+                f"([AXIS_Z] or [TRAJ]) - the threading speed can't be checked")
+            return not_generated
         plan = ThreadingPlanner().plan_thread(params, vz, az, tool=tool_def)
         for w in plan.warnings:
             self._generate_notes.append(f"{block.display_label}: {w}")
@@ -1990,10 +2016,14 @@ class ProgramTab(QWidget):
             "park_x": park[0], "park_z": park[1],
         }
 
-    def _ini_path(self):
-        import os
-        return os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-                            "industry-cam.ini")
+    def _active_machine_config(self):
+        """The INI / tool table this Generate trusts (hal/machine_config),
+        resolved once per Generate."""
+        cfg = getattr(self, "_machine_config", None)
+        if cfg is None:
+            from hal.machine_config import active_machine_config
+            cfg = self._machine_config = active_machine_config()
+        return cfg
 
     def _generate_grooving_block(self, block, writer, clear_x=None, first=False,
                                  marker="", env=None):
