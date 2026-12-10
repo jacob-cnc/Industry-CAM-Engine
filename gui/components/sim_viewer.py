@@ -62,21 +62,32 @@ class SimMove:
 _PER_INCH = {"rapid": 20, "feed": 80, "arc": 80, "thread": 80}
 
 
-def build_sim_moves(gcode_text: str, tool_table: Optional[str] = None):
+def build_sim_moves(gcode_text: str, tool_table: Optional[str] = None, config=None):
     """(sim moves, note) for gcode_text as LinuxCNC will run it
     (validation/sim_path): cutter comp applied, G76 / G33 passes as LinuxCNC
     makes them, each move drawn with the tool it runs with (outline from the
     same tool table the interpreter read). note says what the sim can't show:
     the interpreter stopping early (path up to there), or - with no rs274
     installed (not the lathe) - that the path is the plain G-code, uncompensated.
+
+    INI and tool table: config (hal/machine_config.MachineConfig; default the
+    active one) - LinuxCNC's own files online, the repo's offline. Online with
+    an unreadable config the simulation is unavailable (plain G-code path,
+    said in the note), never the repo files. tool_table overrides the table.
     """
-    from validation.sim_path import REPO, interpreter_available, sim_path
-    import os
+    from validation.sim_path import interpreter_available, sim_path
+    if config is None:
+        from hal.machine_config import active_machine_config
+        config = active_machine_config()
+    if not config.usable:
+        return (parse_gcode_for_sim(gcode_text),
+                f"Simulation unavailable - {config.note()}. Path is the plain G-code, "
+                f"without cutter comp")
     if not interpreter_available():
         return (parse_gcode_for_sim(gcode_text),
                 "Approximate: LinuxCNC's interpreter is not installed - path without cutter comp")
-    tool_table = tool_table or os.path.join(REPO, "tool.tbl")
-    path = sim_path(gcode_text, os.path.join(REPO, "industry-cam.ini"), tool_table)
+    tool_table = tool_table or config.tool_table_path
+    path = sim_path(gcode_text, config.ini_path, tool_table)
     graphics = _sim_graphics(path.segments, tool_table)
     moves = []
     for seg in path.segments:

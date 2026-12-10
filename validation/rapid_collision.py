@@ -180,12 +180,14 @@ def program_material(plan_results, ops=()):
     return mat
 
 
-def check_program_rapids(gcode: str, tools: dict, material) -> List[RapidReport]:
+def check_program_rapids(gcode: str, tools: dict, material, ini_path: str | None = None,
+                         tool_table: str | None = None) -> List[RapidReport]:
     """Every rapid of the WHOLE (multi-block) program as LinuxCNC runs it, in
     order, against the material still there (debug campaign A4b/A4d): tool
     changes, block-to-block moves and thread / groove blocks included.
-    tools: {number: ToolDef} for every tool the program loads."""
-    moves = parse_canon(run_rs274(gcode, tools.values()))
+    tools: {number: ToolDef} for every tool the program loads.
+    ini_path / tool_table: the machine's files (cut_regions.run_rs274); None = offline."""
+    moves = parse_canon(run_rs274(gcode, tools.values(), ini_path, tool_table))
     unknown = sorted({mv.tool for mv in moves if mv.tool and mv.tool not in tools})
     if unknown:
         from validation.cut_regions import CutRegionsUnavailable
