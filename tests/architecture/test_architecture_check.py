@@ -5,12 +5,15 @@ and produces properly structured output.
 """
 
 import ast
+import sys
 from pathlib import Path
 
 import pytest
 
+from validation import architecture_check
 from validation.architecture_check import (
     ArchitectureViolation,
+    NothingScannedError,
     check_dependency_violations,
     check_dead_code,
     check_fallback_patterns,
@@ -234,3 +237,40 @@ class TestKernelFacadeRule:
     def test_planner_may_not_import_ocp_even_with_the_facade_rule(self, tmp_path):
         found = self._project(tmp_path, "from OCP.TopoDS import TopoDS\n")
         assert len(found) == 1 and "OCP" in found[0].message
+
+
+class TestScanScope:
+    """Audit 2.1 (2026-12-10): SKIP_DIRS applies inside the project only, and a
+    check that scanned nothing fails instead of passing."""
+
+    @staticmethod
+    def _project(root):
+        for pkg in ("models", "planners"):
+            (root / pkg).mkdir(parents=True)
+            (root / pkg / "__init__.py").write_text("")
+        (root / "planners" / "p.py").write_text("from OCP.TopoDS import TopoDS\n")
+        return root
+
+    @pytest.mark.parametrize("parent", [".kiro", "tests", "reference"])
+    def test_project_under_a_skipped_name_is_still_scanned(self, tmp_path, parent):
+        root = self._project(tmp_path / parent / "checkout")
+        found = [v for v in check_dependency_violations(root) if v.file_path.startswith("planners")]
+        assert len(found) == 1 and "OCP" in found[0].message
+
+    def test_skip_dirs_still_apply_inside_the_project(self, tmp_path):
+        root = self._project(tmp_path / "checkout")
+        (root / "planners" / "tests").mkdir()
+        (root / "planners" / "tests" / "t.py").write_text("import shapely\n")
+        found = [v for v in check_dependency_violations(root) if v.file_path.startswith("planners")]
+        assert [v.file_path.replace("\\", "/") for v in found] == ["planners/p.py"]
+
+    def test_zero_files_scanned_fails(self, tmp_path):
+        (tmp_path / "models").mkdir()            # looks like the project, holds no source
+        with pytest.raises(NothingScannedError, match="no Python source files"):
+            run_all_checks(tmp_path)
+
+    def test_cli_exits_non_zero_when_nothing_is_scanned(self, tmp_path, monkeypatch, capsys):
+        (tmp_path / "models").mkdir()
+        monkeypatch.setattr(sys, "argv", ["architecture_check", str(tmp_path)])
+        assert architecture_check.main() == 1
+        assert "no Python source files" in capsys.readouterr().err
