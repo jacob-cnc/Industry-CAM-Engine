@@ -31,7 +31,7 @@ from gui.components.numeric_field import NumericField, NumericFieldConfig
 from gui.components.orientation_graphic import OrientationGraphicWidget
 from models.tool import REFERENCE_INSERT, REFERENCE_TYPE
 from tools.tool_card_data import (ToolCardData, TOOL_TYPES, TYPE_ORIENTATIONS, TYPE_INSERTS,
-                                  GROOVING_TYPES, DRILL_TYPES)
+                                  GROOVING_TYPES, DRILL_TYPES, touch_off_hint)
 from tools.filter_cascade import get_valid_orientations, get_valid_inserts
 from tools.insert_geometry_lookup import get_angles
 
@@ -463,6 +463,11 @@ class ToolGeometryRow(QWidget):
         self._blade_width_field.setFixedWidth(90)
         self._blade_width_field.value_changed.connect(self._on_field_changed)
         blade_layout.addWidget(self._blade_width_field)
+        # Which corner the program drives for the chosen Q (F18)
+        self._touch_off_hint = QLabel("")
+        self._touch_off_hint.setStyleSheet(
+            f"color: {COLORS['text_secondary']}; background: transparent;")
+        blade_layout.addWidget(self._touch_off_hint)
         blade_layout.addStretch()
 
         self._blade_width_container.setVisible(False)
@@ -823,3 +828,4 @@ class ToolGeometryRow(QWidget):
             notes.append(reference_insert_warning(data.tool_number))
         self._orientation_graphic.set_spec(insert_spec(data))
         self._insert_note.setText("; ".join(notes))
+        self._touch_off_hint.setText(touch_off_hint(data))

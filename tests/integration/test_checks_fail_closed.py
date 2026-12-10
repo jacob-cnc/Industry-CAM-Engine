@@ -72,7 +72,7 @@ def test_groove_rapid_into_the_part_is_refused():
     """The groove says it starts at .7 but the part is .9 there: its rapid to
     'surface + clearance' (X.71) runs .1 into the part. Never checked before."""
     code, errors, crit = _generate([_profile(1, OD_SEGS),
-                                    _groove(2, tool=3, start_dia=0.7, z_start=-0.3,
+                                    _groove(2, tool=5, start_dia=0.7, z_start=-0.3,
                                             z_end=-0.35, depth=0.05)])
     assert code == ""
     assert crit == 1
@@ -87,7 +87,7 @@ def test_thread_on_unturned_stock_is_refused():
 
 
 def test_sensible_groove_and_thread_pass():
-    code, errors, crit = _generate([_profile(1, OD_SEGS), _groove(2, tool=3, start_dia=0.9),
+    code, errors, crit = _generate([_profile(1, OD_SEGS), _groove(2, tool=5, start_dia=0.9),
                                     _thread(3, tool=2)])
     assert code and not errors and crit == 0, errors
 
