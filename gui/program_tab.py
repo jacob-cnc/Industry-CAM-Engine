@@ -32,6 +32,7 @@ from pipeline.model_builder import build_from_fields
 from outputs.gcode_writer import GCodeWriter
 from outputs.graph_adapter import convert as graph_convert
 from outputs.gcode_parser import parse as parse_gcode
+from models.params import final_contour_tool
 from models.tool import ToolDef, ToolOrientation, ToolDirection, ToolType
 from models.validation import PipelineStatus
 
@@ -880,6 +881,10 @@ class ProgramTab(QWidget):
         self._cb_panel.remove_requested.connect(self._on_cb_remove)
         self._segment_list.segments_changed.connect(lambda *_: self._refresh_cb_state())
         self._segment_list.corner_breaks_changed.connect(lambda *_: self._refresh_cb_state())
+        # which tool cuts the final contour (and so its nose radius) follows these
+        self._rough_fin_allowance.value_changed.connect(lambda *_: self._refresh_cb_state())
+        self._rough_tool_num.valueChanged.connect(lambda *_: self._refresh_cb_state())
+        self._finish_tool_num.valueChanged.connect(lambda *_: self._refresh_cb_state())
         self._graph_widget.scene().sigMouseClicked.connect(self._on_graph_clicked_cb)
         # Vertex dots hide while a simulation plays and come back when it stops.
         self._sim_viewer.playing_changed.connect(lambda _playing: self._sync_cb_overlay())
@@ -1535,6 +1540,13 @@ class ProgramTab(QWidget):
         # Determine mode from block type
         mode = "id" if block.block_type == "id_profile" else "od"
 
+        # Finish allowance 0 (owner ruling 2026-12-09, issue #31): the final
+        # contour is cut with the ROUGHING tool at the roughing feed and speed.
+        # The finish panel's tool, feed and speed are not used, so they are not
+        # resolved, checked or required here: a stale or unsuitable finish tool
+        # saved in the block must not stop Generate (PR #32 review).
+        zero_allowance = float(roughing.get("fin_allowance", 0.010)) == 0.0
+
         profile, stock_def, roughing_params, finishing_params = build_from_fields(
             segments=segments,
             stock_dia=stock.get("diameter", 1.0),
@@ -1553,7 +1565,8 @@ class ProgramTab(QWidget):
             spindle_rpm=roughing.get("spindle_rpm", 1200.0),
             finish_passes=finishing.get("passes", 1),
             finish_doc_dia=finishing.get("doc_dia", 0.002),
-            finish_feed=finishing.get("feed", 0.003),
+            finish_feed=(roughing.get("feed", 0.005) if zero_allowance
+                         else finishing.get("feed", 0.003)),
             finish_spring_pass=bool(finishing.get("spring_pass", False)),
             tool_def=tool_def,
             x_park=stock.get("x_park", 3.0),
@@ -1564,7 +1577,12 @@ class ProgramTab(QWidget):
         # Resolve finish tool
         finish_tool_def = None
         finish_tool_num = finishing.get("tool_number", tool_num)
-        if finish_tool_num != tool_def.tool_number:
+        ignored_finish_tool = (finish_tool_num if zero_allowance
+                               and finish_tool_num != tool_def.tool_number else None)
+        # The same rule as the preview (_final_contour_nose_radius).
+        contour_tool_num = final_contour_tool(
+            float(roughing.get("fin_allowance", 0.010)), tool_def.tool_number, finish_tool_num)
+        if contour_tool_num != tool_def.tool_number:
             if self._tool_resolver:
                 finish_tool_def = self._require_tool(finish_tool_num, block, "finishing")
             if finish_tool_def is None:
@@ -1600,6 +1618,17 @@ class ProgramTab(QWidget):
             return None, None, None
 
         plan_result = pipeline_result.plan_result
+        # Allowance 0: one Generate note naming what of the finish panel is not
+        # used (the pipeline's note), plus a saved finish tool if there is one.
+        if zero_allowance:
+            note = next((v.message for v in pipeline_result.validations
+                         if v.severity.value == "warning"
+                         and v.message.startswith("Finish allowance 0")), None)
+            if note is not None:
+                if ignored_finish_tool is not None:
+                    note += (f" The finish tool saved in this block (T{ignored_finish_tool}) "
+                             f"is ignored; T{tool_def.tool_number} cuts the final contour.")
+                self._generate_notes.append(f"{block.display_label}: {note}")
         # Material the tool can't reach is left uncut (geometry/tool_reach.py):
         # tell the operator where, why and which insert would reach it.
         for v in pipeline_result.validations:
@@ -2401,24 +2430,32 @@ class ProgramTab(QWidget):
                          "badge": badge, "status": status, "message": msg})
         self._cb_panel.set_vertices(rows)
 
-    def _finish_nose_radius(self) -> float:
-        """Nose radius of the block's finishing tool (0 if unknown)."""
+    def _final_contour_tool_num(self) -> int:
+        """The tool that cuts the final contour, by the same rule as Generate
+        (models.params.final_contour_tool): the roughing tool at allowance 0."""
+        return final_contour_tool(self._rough_fin_allowance.value(),
+                                  self._rough_tool_num.value(), self._finish_tool_num.value())
+
+    def _final_contour_nose_radius(self) -> float:
+        """Nose radius of the tool that cuts the final contour (0 if unknown)."""
         if not self._tool_resolver:
             return 0.0
         try:
-            tool = self._tool_resolver(self._finish_tool_num.value())
+            tool = self._tool_resolver(self._final_contour_tool_num())
         except Exception:
             tool = None
         return float(getattr(tool, "nose_radius", 0.0) or 0.0)
 
     def _flag_fillets_within_nose_radius(self, result, reports: dict) -> None:
-        """Mark concave fillets the finishing tool cannot follow.
+        """Mark concave fillets the final-contour tool cannot follow (the
+        finishing tool; the roughing tool at allowance 0).
 
         The writer cuts a concave fillet with R <= the nose radius as a sharp
         corner (the nose leaves its own radius there); say so on the vertex
         before Generate. Reports are updated in place (status 'tool radius').
         """
-        tnr = self._finish_nose_radius()
+        tnr = self._final_contour_nose_radius()
+        tool_label = f"T{self._final_contour_tool_num()}"
         if result is None or tnr <= 0:
             return
         for i, rep in reports.items():
@@ -2429,8 +2466,9 @@ class ProgramTab(QWidget):
             radius = g.radius if g is not None and g.radius > 0 else rep.requested
             if radius > tnr + 0.0001:
                 continue
-            extra = (f"{rep.label}: concave R{radius:.4f} is not larger than the finishing "
-                     f"tool's nose radius ({tnr:.4f}). It will be cut as a sharp inside "
+            extra = (f"{rep.label}: concave R{radius:.4f} is not larger than the nose radius "
+                     f"({tnr:.4f}) of {tool_label}, the tool that cuts the final contour. "
+                     f"It will be cut as a sharp inside "
                      f"corner: the tool leaves R{tnr:.4f} there, not R{radius:.4f}.")
             rep.message = f"{rep.message}\n{extra}" if rep.message else extra
             rep.status = "tool radius"

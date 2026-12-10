@@ -80,6 +80,16 @@ class CleanupPlanner:
         if len(segments) < 2:
             return []
 
+        # The cleanup only runs ahead of a finish pass (issue #31): with no
+        # allowance the finish planner cuts the final contour itself, so a call
+        # here with allowance 0 is a pipeline fault, never a route to the part.
+        if not params.fin_allowance > 0:
+            raise RuntimeError(
+                f"Cleanup pass requested with a finish allowance of "
+                f"{params.fin_allowance!r}: with no allowance the finish pass cuts the "
+                "final contour. This is an engine fault - report it with this "
+                "program's inputs.")
+
         fin_allowance_radius = params.fin_allowance / 2.0
         fin_allowance_dia = params.fin_allowance
 

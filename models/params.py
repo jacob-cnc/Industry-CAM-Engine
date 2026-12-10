@@ -9,6 +9,19 @@ from math import isfinite
 from enum import Enum
 
 
+def final_contour_tool(fin_allowance, rough_tool, finish_tool):
+    """Which tool cuts the final contour (a tool number or a ToolDef, as passed).
+
+    Finish allowance 0 (owner ruling 2026-12-09, issue #31): the roughing tool,
+    whatever tool the finish panel holds. Otherwise the finish tool, or the
+    roughing tool when there is none. One rule for the Program tab's Generate
+    and its preview, so they cannot disagree on the tool.
+    """
+    if fin_allowance == 0 or finish_tool is None:
+        return rough_tool
+    return finish_tool
+
+
 class RoughingStrategy(Enum):
     """Roughing pass generation strategy."""
     STAIRCASE = "staircase"
