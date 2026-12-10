@@ -241,6 +241,96 @@ def test_programs_saved_before_issue_26_read_as_they_meant(mode, xs, zs, first, 
     assert f.feed_direction == FaceFeed.X
 
 
+# --- Finish with Facing on every finish pass (PR #33 review) -----------------
+
+def _multi(side, shape, passes, spring, allow=0.012, finish_tool=None):
+    s = SIDES[side]
+    facing = FacingParams(True, True, STOCK_FACE, s["face_limit"], s["approach_x"], 0.05)
+    profile, stock, roughing, finishing = build_from_fields(
+        segments=_rows(s["shapes"][shape]), stock_dia=s["stock"], x_start=0.0, z_start=0.0,
+        z_end=-0.6, mode=side, pilot_hole_dia=s["pilot"], doc_dia=0.04, feed=ROUGH_FEED,
+        strategy="staircase", fin_allowance=allow, peck_enabled=False, peck_length=None,
+        spindle_rpm=900, finish_passes=passes, finish_doc_dia=allow / passes,
+        finish_feed=FINISH_FEED, finish_spring_pass=spring, tool_def=s["tool"], facing=facing)
+    return execute(profile, stock, s["tool"], roughing, finishing, finish_tool=finish_tool), facing
+
+
+MULTI = [(n, spring) for n in (1, 2, 3) for spring in (False, True) if (n, spring) != (1, False)]
+
+
+@pytest.mark.parametrize("side", list(SIDES))
+@pytest.mark.parametrize("shape", ["wall", "chamfer"])
+@pytest.mark.parametrize("passes,spring", MULTI)
+def test_every_finish_pass_runs_along_the_face(side, shape, passes, spring):
+    """Each finish cutting pass starts on the face at its own offset (Z0 + its
+    remaining allowance / 2, Face limit X -/+ that allowance) and runs along it
+    into the profile with no lift; the spring pass repeats the final pass,
+    face leg included."""
+    res, facing = _multi(side, shape, passes, spring)
+    assert res.status in OK, [v.message for v in res.validations]
+    plan = res.plan_result
+    allow = 0.012
+    away = 1.0 if side == "od" else -1.0
+    cuts = [p for p in plan.finish_passes if not p.is_spring_pass]
+    assert len(cuts) == passes
+    for k, p in enumerate(cuts):
+        remaining = allow * (passes - k - 1) / passes
+        path = _path(p)
+        assert path[0] == pytest.approx((facing.face_limit_x + away * remaining, remaining / 2.0),
+                                        abs=1e-9), (k, path[:3])
+        assert path[1][1] == pytest.approx(remaining / 2.0, abs=1e-9)
+        assert (path[1][0] - path[0][0]) * away > 0
+        assert all(m.move_type != MoveType.RAPID for m in p.moves)
+        zs = [z for _, z in path]
+        assert all(b <= a + 1e-9 for a, b in zip(zs, zs[1:])), zs
+        assert p.comp_contour.face_entry and p.comp_contour.start == pytest.approx(path[0], abs=1e-9)
+        assert {m.feed for m in p.moves} == {FINISH_FEED}
+    levels = [_path(p)[0][1] for p in cuts]
+    assert levels == sorted(levels, reverse=True) and levels[-1] == 0.0
+    springs = [p for p in plan.finish_passes if p.is_spring_pass]
+    assert len(springs) == int(spring)
+    for sp in springs:
+        final = cuts[-1]
+        assert _path(sp) == _path(final)
+        assert sp.comp_contour.start == final.comp_contour.start and sp.comp_contour.face_entry
+    GCodeWriter().write(plan)
+
+
+def test_finish_only_face_stock_is_refused_without_face_roughing():
+    """The finish only takes the finish allowance on the face: with the
+    allowance covering the whole removal there is no cleanup, so face stock
+    beyond it is refused with both numbers when Face roughing is off."""
+    import dataclasses
+    s = SIDES["od"]
+    t5 = dataclasses.replace(OD_TOOL, tool_number=5)
+    for fr, ok in ((False, False), (True, True)):
+        facing = FacingParams(fr, True, 0.039, 0.4, 1.22, 0.05)
+        profile, stock, roughing, finishing = build_from_fields(
+            segments=_rows(s["shapes"]["wall"]), stock_dia=1.22, x_start=0.0, z_start=0.0,
+            z_end=-0.6, mode="od", pilot_hole_dia=0.0, doc_dia=0.06, feed=ROUGH_FEED,
+            strategy="staircase", fin_allowance=0.020, peck_enabled=False, peck_length=None,
+            spindle_rpm=900, finish_passes=1, finish_doc_dia=0.02, finish_feed=FINISH_FEED,
+            tool_def=OD_TOOL, facing=facing)
+        res = execute(profile, stock, OD_TOOL, roughing, finishing, finish_tool=t5)
+        if ok:
+            # Face roughing on: the face passes run first with the roughing tool,
+            # down to Z0 + the allowance, even in a finish-only schedule
+            assert res.status in OK, [v.message for v in res.validations]
+            plan = res.plan_result
+            assert plan.roughing_passes == [] and plan.cleanup_passes == []
+            assert plan.face_passes and plan.face_passes[-1].moves[-1].z == 0.010
+            assert all(m.feed == ROUGH_FEED for p in plan.face_passes for m in p.moves
+                       if m.move_type == MoveType.FEED)
+            code = GCodeWriter().write(plan)
+            assert code.index("T4 M6") < code.index("FACE PASSES") < code.index("T5 M6")
+        else:
+            assert res.plan_result is None
+            msg = " ".join(v.message + " " + v.recommendation for v in res.validations
+                           if v.severity.value == "error")
+            assert "0.0390" in msg and "0.0100" in msg
+            assert "Face roughing" in msg and "Stock face Z" in msg
+
+
 # --- Profile Off: a facing-only block (rev 3) --------------------------------
 
 def _facing_only(side, fr, feed, allow, doc=0.04, stock_face=None, face_limit=None, passes=1,
@@ -386,3 +476,59 @@ def test_facing_runs_clean_in_linuxcnc(side, shape, fr, fwf, feed, allow, doc):
         lo, hi = sorted((facing.face_limit_x / 2.0, first_r))
         left = sections.finished.intersection(box(lo + 0.03, 1e-4, hi - 0.03, 1.0))
         assert left.area < 1e-6, left.bounds
+
+
+@needs_rs274
+@pytest.mark.parametrize("side", list(SIDES))
+@pytest.mark.parametrize("shape", ["wall", "chamfer"])
+@pytest.mark.parametrize("passes,spring", MULTI)
+def test_every_finish_pass_on_the_face_runs_clean_in_linuxcnc(side, shape, passes, spring):
+    from shapely.geometry import box
+    from validation.cut_regions import compute_sections, run_rs274
+    from validation.rapid_collision import check_rapids, operator_findings
+
+    res, facing = _multi(side, shape, passes, spring)
+    assert res.status in OK, [v.message for v in res.validations]
+    plan = res.plan_result
+    code = GCodeWriter().write(plan)
+    assert "PROGRAM_END" in run_rs274(code, [SIDES[side]["tool"]])
+    errors, _notes = operator_findings(check_rapids(code, plan))
+    assert errors == [], errors
+    sections = compute_sections(code, plan)
+    assert sections.gouge.is_empty, sections.notes
+    assert sections.not_removed.is_empty, sections.notes
+    assert sections.ok, sections.notes
+    first_r = SIDES[side]["shapes"][shape][0][0] / 2.0
+    lo, hi = sorted((facing.face_limit_x / 2.0, first_r))
+    left = sections.finished.intersection(box(lo + 0.03, 1e-4, hi - 0.03, 1.0))
+    assert left.area < 1e-6, left.bounds                    # nothing left on the face
+
+
+@needs_rs274
+def test_finish_only_with_face_roughing_runs_clean_in_linuxcnc():
+    import dataclasses
+    from validation.cut_regions import compute_sections, run_rs274
+    from validation.rapid_collision import check_rapids, operator_findings
+    s = SIDES["od"]
+    t5 = dataclasses.replace(OD_TOOL, tool_number=5)
+    facing = FacingParams(True, True, 0.039, 0.4, 1.22, 0.05)
+    profile, stock, roughing, finishing = build_from_fields(
+        segments=_rows(s["shapes"]["wall"]), stock_dia=1.22, x_start=0.0, z_start=0.0,
+        z_end=-0.6, mode="od", pilot_hole_dia=0.0, doc_dia=0.06, feed=ROUGH_FEED,
+        strategy="staircase", fin_allowance=0.020, peck_enabled=False, peck_length=None,
+        spindle_rpm=900, finish_passes=1, finish_doc_dia=0.02, finish_feed=FINISH_FEED,
+        tool_def=OD_TOOL, facing=facing)
+    res = execute(profile, stock, OD_TOOL, roughing, finishing, finish_tool=t5)
+    assert res.status in OK, [v.message for v in res.validations]
+    plan = res.plan_result
+    code = GCodeWriter().write(plan)
+    assert "PROGRAM_END" in run_rs274(code, [OD_TOOL, t5])
+    errors, _notes = operator_findings(check_rapids(code, plan))
+    assert errors == [], errors
+    sections = compute_sections(code, plan)
+    assert sections.gouge.is_empty, sections.notes
+    assert sections.not_removed.is_empty, sections.notes
+    # the finish tool took only the allowance on the face: everything in front
+    # of Z0 + the allowance was removed by the face passes (roughing tool)
+    from shapely.geometry import box
+    assert sections.finish.intersection(box(0.21, 0.0101, 0.59, 1.0)).area < 1e-6
