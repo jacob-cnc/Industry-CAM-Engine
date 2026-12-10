@@ -21,11 +21,10 @@ from models.tool import ToolDef, ToolDirection, ToolOrientation, ToolType
 from outputs.gcode_writer import GCodeWriter
 from pipeline.model_builder import build_from_fields
 from pipeline.pipeline import execute
-from tests.fixture_paths import machine_file
+from tests.fixture_paths import machine_file, RS274
 
 _app = QApplication.instance() or QApplication([])
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-RS274 = shutil.which("rs274")
 CNMG = ToolDef(tool_number=4, nose_radius=0.016, tip_angle=80.0, edge_length=0.375,
                orientation=ToolOrientation(2), direction=ToolDirection.RIGHT,
                tool_type=ToolType.TURNING, description="CNMG")
@@ -78,7 +77,7 @@ def test_rough_arcs_are_canonical_short_pieces(radius):
     assert n > 0
 
 
-@pytest.mark.skipif(RS274 is None, reason="LinuxCNC rs274 not installed")
+@pytest.mark.needs_rs274
 def test_linuxcnc_never_runs_a_long_way_round_rough_arc(tmp_path):
     code = GCodeWriter().write(_plan(_step_with_concave_fillet(0.12)))
     for name in ("industry-cam.ini", "tool.tbl"):

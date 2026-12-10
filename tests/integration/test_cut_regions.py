@@ -6,7 +6,6 @@ import itertools
 import json
 import math
 import os
-import shutil
 from dataclasses import replace
 
 import pytest
@@ -18,7 +17,7 @@ from validation.cut_regions import (
 )
 from outputs.gcode_writer import GCodeWriter
 
-pytestmark = pytest.mark.skipif(shutil.which("rs274") is None, reason="LinuxCNC rs274 not installed")
+pytestmark = pytest.mark.needs_rs274
 _app = QApplication.instance() or QApplication([])
 FIX = os.path.join(os.path.dirname(__file__), "..", "fixtures", "arc_testbed")
 

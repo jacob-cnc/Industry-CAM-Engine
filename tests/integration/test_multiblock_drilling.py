@@ -36,8 +36,6 @@ from tests.integration.test_multiblock_program import (
 from tests.unit.test_write_drilling_block import moves_of
 
 _app = QApplication.instance() or QApplication([])
-needs_rs274 = pytest.mark.skipif(RS274 is None, reason="LinuxCNC rs274 not installed "
-                                 "(Generate fails closed without it)")
 
 # T6: a 1/4 118 deg twist drill (Q9, D = drill diameter); T7: a Custom tool
 # (Q9, no edge angles), added to a copy of the frozen fixture table. T7 has a
@@ -192,7 +190,7 @@ def drilling_problems(code, blocks):
     return probs
 
 
-@needs_rs274
+@pytest.mark.needs_rs274
 @pytest.mark.parametrize("case", sorted(CASES))
 def test_drilling_program_runs_to_the_end(case, tmp_path):
     blocks = CASES[case]
@@ -210,7 +208,7 @@ def test_drilling_program_runs_to_the_end(case, tmp_path):
     assert not probs, "\n".join(probs) + "\n\n--- program ---\n" + code
 
 
-@needs_rs274
+@pytest.mark.needs_rs274
 def test_a_drill_rapid_into_material_is_refused(tmp_path):
     """Z start set at Z-.2 on a bar faced at Z0: the rapid along the centreline
     to Z start runs into the bar. The whole-program rapid check refuses it."""

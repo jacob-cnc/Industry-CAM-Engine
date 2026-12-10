@@ -28,12 +28,11 @@ from outputs.gcode_parser import parse
 from outputs.gcode_writer import GCodeWriter
 from pipeline.model_builder import build_from_fields
 from pipeline.pipeline import execute
-from tests.fixture_paths import machine_file
+from tests.fixture_paths import machine_file, RS274
 
 _app = QApplication.instance() or QApplication([])
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-RS274 = shutil.which("rs274")
 
 CNMG = ToolDef(tool_number=4, nose_radius=0.016, tip_angle=80.0, edge_length=0.375,
                orientation=ToolOrientation(2), direction=ToolDirection.RIGHT,
@@ -174,7 +173,7 @@ def _rs274(tmp_path, code):
     return proc.stdout + proc.stderr, canon
 
 
-@pytest.mark.skipif(RS274 is None, reason="LinuxCNC rs274 not installed")
+@pytest.mark.needs_rs274
 @pytest.mark.parametrize("case", sorted(CASES))
 def test_linuxcnc_runs_every_arc(tmp_path, case):
     _, code = _generate(CASES[case]())
@@ -183,7 +182,7 @@ def test_linuxcnc_runs_every_arc(tmp_path, case):
     assert canon.count("ARC_FEED") >= len(re.findall(r"^N\d+ G0[23] ", code, re.M))
 
 
-@pytest.mark.skipif(RS274 is None, reason="LinuxCNC rs274 not installed")
+@pytest.mark.needs_rs274
 def test_linuxcnc_arc_matches_internal_geometry(tmp_path):
     """Without cutter comp, every ARC_FEED must have the planner's centre and
     sweep the same way (minor arc, same end) as the internal move."""
@@ -255,7 +254,7 @@ def test_concave_fillet_larger_than_nose_radius_keeps_its_arc():
     assert not w.notes
 
 
-@pytest.mark.skipif(RS274 is None, reason="LinuxCNC rs274 not installed")
+@pytest.mark.needs_rs274
 @pytest.mark.parametrize("radius", [0.010, 0.016, 0.030])
 def test_linuxcnc_runs_concave_fillet_around_nose_radius(tmp_path, radius):
     _, code = _generate(_od_step_with_concave_fillet(radius))

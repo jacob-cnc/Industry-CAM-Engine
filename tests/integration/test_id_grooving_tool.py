@@ -65,6 +65,7 @@ def _blade_z_spans(card, plunge_zs):
     return [(z + lo, z + hi) for z in plunge_zs]
 
 
+@pytest.mark.needs_rs274
 @pytest.mark.parametrize("q", TYPE_ORIENTATIONS["Grooving Internal"])
 def test_id_grooving_tool_cuts_the_requested_groove_with_each_offered_q(monkeypatch, tmp_path, q):
     """Every offered Q generates, runs to M2 in rs274, and the blade covers
@@ -103,6 +104,7 @@ def test_saved_grooving_internal_row_with_another_q_loads_unchanged_and_is_refus
     assert "programs the blade's tailstock-side corner" in msg and "Q4" in msg
 
 
+@pytest.mark.needs_rs274
 @pytest.mark.parametrize("q", TYPE_ORIENTATIONS["Grooving/Parting"])
 def test_od_grooving_motion_is_unchanged_for_every_od_q(monkeypatch, tmp_path, q):
     """The corner check is ID-only: an OD groove with each OD grooving Q still

@@ -20,7 +20,6 @@ gouge, nothing left to remove and no rapid into material.
 """
 
 import itertools
-import shutil
 
 import pytest
 
@@ -331,10 +330,6 @@ def test_finish_only_face_stock_is_refused_without_face_roughing():
             assert "Face roughing" in msg and "Stock face Z" in msg
 
 
-needs_rs274 = pytest.mark.skipif(shutil.which("rs274") is None,
-                                 reason="LinuxCNC rs274 not installed")
-
-
 def _rs274_cases():
     for side, shape, (fr, fwf, feed), allow, doc in itertools.product(
             SIDES, ("wall", "chamfer", "arc"), COMBOS, ALLOWANCES, (0.04, 0.06)):
@@ -342,7 +337,7 @@ def _rs274_cases():
                            id=f"{side}-{shape}-FR{int(fr)}-FwF{int(fwf)}-{feed.value}-{allow}-doc{doc}")
 
 
-@needs_rs274
+@pytest.mark.needs_rs274
 @pytest.mark.parametrize("side,shape,fr,fwf,feed,allow,doc", list(_rs274_cases()))
 def test_facing_runs_clean_in_linuxcnc(side, shape, fr, fwf, feed, allow, doc):
     """A working roughing DOC (.040 / .060 on the diameter: Feed in X faces the
@@ -371,7 +366,7 @@ def test_facing_runs_clean_in_linuxcnc(side, shape, fr, fwf, feed, allow, doc):
         assert left.area < 1e-6, left.bounds
 
 
-@needs_rs274
+@pytest.mark.needs_rs274
 @pytest.mark.parametrize("side", list(SIDES))
 @pytest.mark.parametrize("shape", ["wall", "chamfer"])
 @pytest.mark.parametrize("passes,spring", MULTI)
@@ -397,7 +392,7 @@ def test_every_finish_pass_on_the_face_runs_clean_in_linuxcnc(side, shape, passe
     assert left.area < 1e-6, left.bounds                    # nothing left on the face
 
 
-@needs_rs274
+@pytest.mark.needs_rs274
 def test_finish_only_with_face_roughing_runs_clean_in_linuxcnc():
     import dataclasses
     from validation.cut_regions import compute_sections, run_rs274

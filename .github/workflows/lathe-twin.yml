@@ -73,6 +73,32 @@ jobs:
       - name: Test suite (scripts/run_tests.sh)
         run: scripts/run_tests.sh tests --junitxml=lathe-twin-junit.xml
 
+      - name: rs274 tests ran (none skipped)
+        # Every test that needs LinuxCNC's rs274 carries @pytest.mark.needs_rs274
+        # (tests/conftest.py) and skips without it. rs274 is installed here, so
+        # any skip whose reason names rs274 means those tests did not run.
+        if: always()
+        run: |
+          python3 - <<'EOF'
+          import os, sys, xml.etree.ElementTree as ET
+          if not os.path.exists("lathe-twin-junit.xml"):
+              sys.exit("No test report (the suite did not run).")
+          skipped = []
+          for c in ET.parse("lathe-twin-junit.xml").getroot().iter("testcase"):
+              s = c.find("skipped")
+              if s is not None and "rs274" in ((s.get("message") or "") + (s.text or "")).lower():
+                  skipped.append(f"{c.get('classname')}::{c.get('name')}: {s.get('message')}")
+          summary = os.environ.get("GITHUB_STEP_SUMMARY")
+          if summary:
+              with open(summary, "a") as fh:
+                  fh.write(f"**rs274 tests skipped:** {len(skipped)}\n")
+          if skipped:
+              print(f"{len(skipped)} test(s) that need rs274 were skipped on CI, where rs274 is installed:")
+              print("\n".join(skipped[:50]))
+              sys.exit(1)
+          print("No rs274 test was skipped.")
+          EOF
+
       - name: Architecture check (no worse than the baseline)
         if: always()
         run: |

@@ -27,7 +27,6 @@ beyond an X start inside the stock), no rapid into material, nothing left.
 
 import dataclasses
 import itertools
-import shutil
 
 import pytest
 from shapely.geometry import LineString, Point, box
@@ -314,10 +313,6 @@ def test_face_roughing_off_skims_only_the_allowance():
     assert c[1][1] - tool.nose_radius == pytest.approx(0.0, abs=1e-12)
 
 
-needs_rs274 = pytest.mark.skipif(shutil.which("rs274") is None,
-                                 reason="LinuxCNC rs274 not installed")
-
-
 def _rs274_cases():
     for side in SIDES:
         for q, feed, allow, ze, xs in itertools.product(
@@ -330,7 +325,7 @@ def _rs274_cases():
                                    id=f"{side}-Q{q}-{feed.value}-fin{allow}-ze{ze}-xs{xs}-xe{xe}")
 
 
-@needs_rs274
+@pytest.mark.needs_rs274
 @pytest.mark.parametrize("side,q,feed,allow,ze,xs,xe", list(_rs274_cases()))
 def test_facing_only_block_runs_clean_in_linuxcnc(side, q, feed, allow, ze, xs, xe):
     from validation.cut_regions import compute_sections, run_rs274
@@ -491,7 +486,7 @@ def test_the_card_carries_the_insert_shape_and_ic():
     assert tool.insert_shape == "C"
 
 
-@needs_rs274
+@pytest.mark.needs_rs274
 @pytest.mark.parametrize("side,q,feed", [
     ("od", 2, FaceFeed.X), ("od", 2, FaceFeed.Z),
     ("id", 3, FaceFeed.Z), ("id", 8, FaceFeed.Z), ("id", 7, FaceFeed.X),

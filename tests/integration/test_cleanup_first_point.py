@@ -16,7 +16,6 @@ faced case (X start inside the first point) cuts. Under LinuxCNC's rs274 (CI):
 the program runs to the end, no rapid runs into material, the cut-region check
 finds no gouge and nothing left to remove.
 """
-import shutil
 
 import pytest
 
@@ -143,11 +142,7 @@ def test_faced_programs_are_untouched_by_the_inward_leg(shape, strategy):
     assert path[1][0] > path[0][0]
 
 
-needs_rs274 = pytest.mark.skipif(shutil.which("rs274") is None,
-                                 reason="LinuxCNC rs274 not installed")
-
-
-@needs_rs274
+@pytest.mark.needs_rs274
 @pytest.mark.parametrize("shape,where,allow,strategy", list(_cases()))
 def test_cleanup_first_point_runs_clean_in_linuxcnc(shape, where, allow, strategy):
     from validation.cut_regions import compute_sections, run_rs274

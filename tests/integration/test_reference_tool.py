@@ -14,7 +14,6 @@ cutting geometry out of the checks, and nothing LinuxCNC reads changes.
 import copy
 import dataclasses
 import os
-import shutil
 from unittest import mock
 
 import pytest
@@ -25,8 +24,6 @@ from tests.fixture_paths import TEST_TOOL_TABLE
 from tests.integration.test_multiblock_program import OD_SEGS, _groove, _profile
 
 _app = QApplication.instance() or QApplication([])
-RS274 = shutil.which("rs274")
-needs_rs274 = pytest.mark.skipif(RS274 is None, reason="LinuxCNC's rs274 is not installed")
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 
@@ -272,7 +269,7 @@ def test_reference_tool_with_a_cutting_geometry_is_refused():
     assert any("T99 is a Reference tool" in e for e in errors), errors
 
 
-@needs_rs274
+@pytest.mark.needs_rs274
 def test_test_run_program_reaches_edit_run_with_the_reference_note():
     """The saved reference program (T99 roughing and finishing) is handed on;
     Generate and the program say T99's moves were not checked."""
@@ -370,7 +367,7 @@ def test_test_run_program_passes_the_block_tool_checks():
     assert not any("reference tool" in e for e in errors), errors
 
 
-@needs_rs274
+@pytest.mark.needs_rs274
 def test_real_tool_rapid_into_material_is_refused_next_to_a_reference_tool():
     """T99 profile, then a T3 groove whose rapid runs .1 into the part: the
     groove's rapid is still checked and refuses the program."""

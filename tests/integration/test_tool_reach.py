@@ -265,11 +265,9 @@ def test_nx_part_60_deg_chamfer_suggests_the_right_inserts():
     assert "CNMG" not in chamfer.message.split("Cut it")[1]
 
 
+@pytest.mark.needs_rs274
 def test_neck_program_runs_in_linuxcnc(tmp_path):
     import shutil
-    rs274 = shutil.which("rs274")
-    if rs274 is None:
-        pytest.skip("LinuxCNC rs274 not installed")
     import sys
     repo = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     sys.path.insert(0, os.path.join(repo, "scripts", "arc_testbed"))

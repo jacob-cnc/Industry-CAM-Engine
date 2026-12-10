@@ -8,7 +8,6 @@ G76 makes. The depth comes from the standard and class, never typed.
 """
 import os
 import re
-import shutil
 
 import pytest
 
@@ -17,7 +16,6 @@ from planners.threading_planner import ThreadingPlanner, pass_depths
 from tests.fixture_paths import TEST_TOOL_TABLE
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-needs_rs274 = pytest.mark.skipif(shutil.which("rs274") is None, reason="LinuxCNC rs274 not installed")
 
 
 def _fields(**kw):
@@ -135,7 +133,7 @@ def _canon_moves(p, plan):
     return cuts, other
 
 
-@needs_rs274
+@pytest.mark.needs_rs274
 @pytest.mark.parametrize("internal", [False, True], ids=["external", "internal"])
 def test_linuxcnc_straight_thread_reaches_the_root_and_stays_clear(internal):
     if internal:
@@ -154,7 +152,7 @@ def test_linuxcnc_straight_thread_reaches_the_root_and_stays_clear(internal):
     assert min(z for _, z in cuts) == pytest.approx(p.end_z, abs=1e-4)      # pulls out at Z end
 
 
-@needs_rs274
+@pytest.mark.needs_rs274
 @pytest.mark.parametrize("internal", [False, True], ids=["external", "internal"])
 def test_linuxcnc_npt_taper(internal):
     p, plan = _npt(internal)
@@ -170,7 +168,7 @@ def test_linuxcnc_npt_taper(internal):
             assert x == pytest.approx(plan.retract_x, abs=2e-4), (x, z)   # canon prints radius .0001
 
 
-@needs_rs274
+@pytest.mark.needs_rs274
 def test_g33_passes_match_g76_for_a_straight_thread():
     """The taper path's pass maths (depth schedule, compound shift) equals what
     LinuxCNC's own G76 does: build the G33 passes for a straight thread and

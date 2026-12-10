@@ -17,7 +17,6 @@ material, the cut-region check finds no gouge and nothing left to remove.
 """
 import math
 import re
-import shutil
 
 import pytest
 
@@ -286,10 +285,6 @@ def test_comp_off_nose_offset_puts_the_nose_on_the_chamfer_start_x(q, dx):
     assert cc.face_entry == (dx > 0)       # then onto the chamfer start at its Z
 
 
-needs_rs274 = pytest.mark.skipif(shutil.which("rs274") is None,
-                                 reason="LinuxCNC rs274 not installed")
-
-
 def _runs_clean(res, tool):
     from validation.cut_regions import compute_sections, run_rs274
     from validation.rapid_collision import check_rapids, operator_findings
@@ -307,34 +302,34 @@ def _runs_clean(res, tool):
     assert sections.ok, sections.notes
 
 
-@needs_rs274
+@pytest.mark.needs_rs274
 @pytest.mark.parametrize("allow,strategy,z_start", list(_cases()))
 def test_chamfer_drop_entry_runs_clean_in_linuxcnc(allow, strategy, z_start):
     _runs_clean(*_generate(allow, strategy, z_start))
 
 
-@needs_rs274
+@pytest.mark.needs_rs274
 @pytest.mark.parametrize("angle", (30, 45, 60))
 @pytest.mark.parametrize("nose", (0.004, 0.016, 0.031))
 def test_chamfer_angles_run_clean_in_linuxcnc(angle, nose):
     _runs_clean(*_generate(0.010, "staircase", angle=angle, nose=nose))
 
 
-@needs_rs274
+@pytest.mark.needs_rs274
 @pytest.mark.parametrize("strategy", STRATEGIES)
 @pytest.mark.parametrize("allow", ALLOWANCES)
 def test_x_start_at_the_chamfer_start_runs_clean_in_linuxcnc(allow, strategy):
     _runs_clean(*_generate(allow, strategy, x_start=CHAMFER_X))
 
 
-@needs_rs274
+@pytest.mark.needs_rs274
 @pytest.mark.parametrize("allow", ALLOWANCES)
 def test_collinear_fallback_runs_clean_in_linuxcnc(allow):
     """R.031 at 60 deg (sliver .0028 >= .002): the collinear entry, any allowance."""
     _runs_clean(*_generate(allow, "offset_contour", angle=60, nose=0.031))
 
 
-@needs_rs274
+@pytest.mark.needs_rs274
 @pytest.mark.parametrize("angle,nose", [(75, 0.031), (84, 0.031), (80, 0.016)])
 @pytest.mark.parametrize("allow", ALLOWANCES)
 def test_steep_boundary_runs_clean_in_linuxcnc(angle, nose, allow):

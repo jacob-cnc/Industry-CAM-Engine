@@ -9,7 +9,6 @@ Found in F2 (PR #21): an OD with X start 0 and Z start at or below the allowance
 got face passes in the air with the roughing tool."""
 import itertools
 import os
-import shutil
 import sys
 
 import pytest
@@ -20,7 +19,6 @@ from validation.cut_regions import part_polygon, stock_polygon
 sys.path.insert(0, os.path.dirname(__file__))
 from test_tool_reach import BAR, CNMG, _rows  # noqa: E402
 
-RS274 = shutil.which("rs274") is not None
 
 OD_STEP = dict(mode="od", rows=_rows(0.6, (0.6, -0.4), (1.0, -0.4), (1.0, -1.0)),
                stock=1.4, pilot=0.0, tool=CNMG, x_starts=(0.0, 0.6, 1.0, 1.4, 1.6))
@@ -100,7 +98,7 @@ def test_stock_proud_of_z0_is_still_faced(shape, x_start):
     assert all(a > 1e-9 for a in _removed_per_pass(pr))
 
 
-@pytest.mark.skipif(not RS274, reason="LinuxCNC rs274 not installed")
+@pytest.mark.needs_rs274
 @pytest.mark.parametrize("shape,x_start,z_start", (
     (OD_STEP, 0.0, 0.0), (OD_STEP, 0.0, 0.005), (OD_STEP, 1.6, 0.1), (OD_STEP, 0.0, 0.1),
     (ID_BORE, 1.0, 0.0), (ID_BORE, 1.2, 0.1)))
