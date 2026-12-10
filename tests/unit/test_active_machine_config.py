@@ -209,7 +209,7 @@ def test_run_tab_estimate_unavailable_online_without_config(tmp_path, monkeypatc
 
 # ------------------------------------------- the gouge / rapid check (rs274)
 
-needs_rs274 = pytest.mark.skipif(shutil.which("rs274") is None, reason="LinuxCNC rs274 not installed")
+needs_rs274 = pytest.mark.needs_rs274      # the one rs274 marker (tests/conftest.py, audit 2.2)
 
 
 def _online(tmp_path, edit_table=None):

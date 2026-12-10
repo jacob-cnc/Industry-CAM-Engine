@@ -18,7 +18,7 @@ from tests.integration.test_id_grooving_tool import (GROOVE_T, _blade_z_spans, _
 from tests.unit.test_id_block_tool_side import _generate_expecting_refusal
 from tools.tool_card_data import ToolCardData
 
-needs_rs274 = pytest.mark.skipif(not mb.RS274, reason="rs274 (LinuxCNC) not installed; CI runs it")
+needs_rs274 = pytest.mark.needs_rs274      # the one rs274 marker (tests/conftest.py, audit 2.2)
 
 # T5 / T6 are the fixture table's grooving tools (F18); the test's own rows
 # go after them. GROOVE_T (T7) is test_id_grooving_tool's blade.
