@@ -342,11 +342,22 @@ def test_facing_off_leaves_the_face_alone():
     """X start at the stock OD = no facing: nothing in front of Z0 inside the
     first point is cut (owner: users often don't want the part faced). (Stock in
     front of Z0 with facing off is the open item-3 discussion.)"""
-    from shapely.geometry import box, LineString
+    # Issue #26: this program reads as Face roughing and Finish with Facing both
+    # off, so the face is at Z0 (Z is touched off on the faced end, owner
+    # 2026-12-10) and Z start .05 is only approach clearance: the stock model
+    # has nothing in front of Z0 (until #26 it drew the bar up to Z start).
+    from shapely.geometry import box
     res = _run(_rows(1.0, (1.0, -0.4), (1.2, -0.4), (1.2, -1.0)), CNMG, x_start=1.4)
-    s = _sections(res)
-    front = s.finished.intersection(box(-5, 1e-5, 5, 5))
-    assert LineString([(0.0, 0.0), (0.0, 1.0)]).intersection(front).length == pytest.approx(0.05, abs=1e-4)
+    assert res.plan_result.face_passes == []
+    s = _sections(res)                                       # (r, z)
+    assert s.finished.intersection(box(-5, 1e-5, 5, 5)).area < 1e-9
+    # nothing is cut in front of Z0 inside the first point (r .5, less a margin
+    # for the nose at the corner)
+    inside_front = box(-5, 1e-5, 0.5 - 0.02, 5)
+    for name in ("face", "rough", "cleanup", "finish"):
+        cut = getattr(s, name)
+        if cut is not None and not cut.is_empty:
+            assert cut.intersection(inside_front).area < 1e-6, (name,)
 
 
 @pytest.mark.parametrize("label,rows,kw", [

@@ -73,10 +73,12 @@ def _face_amount(side, fr, feed, allow):
     return abs(edge - s["face_limit"]) / 2.0, STOCK_FACE
 
 
-def _generate(side, shape, fr, fwf, feed, doc_vs, allow, stock_face=None, face_limit=None):
+def _generate(side, shape, fr, fwf, feed, doc_vs, allow, stock_face=None, face_limit=None,
+              doc=None):
     s = SIDES[side]
     amount, face_z = _face_amount(side, fr, feed, allow)
-    doc = 2.0 * amount * DOC_VS_FACE[doc_vs] if amount is not None else 0.06
+    if doc is None:
+        doc = 2.0 * amount * DOC_VS_FACE[doc_vs] if amount is not None else 0.06
     facing = FacingParams(
         face_roughing=fr, finish_with_facing=fwf,
         stock_face_z=face_z if stock_face is None else stock_face,
@@ -244,19 +246,21 @@ needs_rs274 = pytest.mark.skipif(shutil.which("rs274") is None,
 
 
 def _rs274_cases():
-    for side, shape, (fr, fwf, feed), allow in itertools.product(
-            SIDES, ("wall", "chamfer", "arc"), COMBOS, ALLOWANCES):
-        yield pytest.param(side, shape, fr, fwf, feed, "smaller" if fr else "equal", allow,
-                           id=f"{side}-{shape}-FR{int(fr)}-FwF{int(fwf)}-{feed.value}-{allow}")
+    for side, shape, (fr, fwf, feed), allow, doc in itertools.product(
+            SIDES, ("wall", "chamfer", "arc"), COMBOS, ALLOWANCES, (0.04, 0.06)):
+        yield pytest.param(side, shape, fr, fwf, feed, allow, doc,
+                           id=f"{side}-{shape}-FR{int(fr)}-FwF{int(fwf)}-{feed.value}-{allow}-doc{doc}")
 
 
 @needs_rs274
-@pytest.mark.parametrize("side,shape,fr,fwf,feed,doc_vs,allow", list(_rs274_cases()))
-def test_facing_runs_clean_in_linuxcnc(side, shape, fr, fwf, feed, doc_vs, allow):
+@pytest.mark.parametrize("side,shape,fr,fwf,feed,allow,doc", list(_rs274_cases()))
+def test_facing_runs_clean_in_linuxcnc(side, shape, fr, fwf, feed, allow, doc):
+    """A working roughing DOC (.040 / .060 on the diameter: Feed in X faces the
+    .050 in 2 or 3 levels, Feed in Z crosses the band in many columns)."""
     from validation.cut_regions import compute_sections, run_rs274
     from validation.rapid_collision import check_rapids, operator_findings
 
-    res, _facing, _doc = _generate(side, shape, fr, fwf, feed, doc_vs, allow)
+    res, _facing, _doc = _generate(side, shape, fr, fwf, feed, "equal", allow, doc=doc)
     assert res.status in OK, [v.message for v in res.validations]
     plan = res.plan_result
     code = GCodeWriter().write(plan)
