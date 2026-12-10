@@ -32,13 +32,13 @@ _app = QApplication.instance() or QApplication([])
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 RS274 = shutil.which("rs274")
 CNMG = ToolDef(tool_number=4, nose_radius=0.016, tip_angle=80.0, edge_length=0.375,
-               orientation=ToolOrientation(3), direction=ToolDirection.RIGHT,
-               tool_type=ToolType.TURNING, description="CNMG")
+               orientation=ToolOrientation(2), direction=ToolDirection.RIGHT,
+               tool_type=ToolType.TURNING, description="CNMG", front_angle=95, back_angle=175)
 # A 35 deg VNMG reaches the back flank of a bead (the CNMG's 80 deg would rub it).
 # T4 because rs274 needs a number that is in the machine tool table.
 VNMG = ToolDef(tool_number=4, nose_radius=0.016, tip_angle=35.0, edge_length=0.5,
-               orientation=ToolOrientation(3), direction=ToolDirection.RIGHT,
-               tool_type=ToolType.TURNING, description="VNMG")
+               orientation=ToolOrientation(2), direction=ToolDirection.RIGHT,
+               tool_type=ToolType.TURNING, description="VNMG", front_angle=72.5, back_angle=107.5)
 
 
 def _rows(*pts):

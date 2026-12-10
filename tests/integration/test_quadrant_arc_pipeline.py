@@ -42,6 +42,7 @@ def _od_tool() -> ToolDef:
         orientation=ToolOrientation.OD_FRONT_RIGHT,
         direction=ToolDirection.RIGHT,
         description="DNMG 55deg test",
+        front_angle=93, back_angle=148,
     )
 
 

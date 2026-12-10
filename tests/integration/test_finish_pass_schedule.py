@@ -164,6 +164,7 @@ def test_rounding_cannot_silently_turn_cutting_passes_into_spring_repeats():
     ("od", [dict(x=3, z=0), dict(type="arc", x=2, z=-.5, radius=.5), dict(x=2, z=-1)]),
     ("id", [dict(x=3, z=0), dict(type="arc", x=3.5, z=-.25, radius=-.25), dict(x=3.5, z=-1)]),
 ])
+@pytest.mark.usefixtures("full_reach")
 def test_kernel_offsets_preserve_steps_arcs_and_spring_geometry(mode, segments):
     fields = bore_fields(mode=mode, segments=segments, stock_back_z=-2,
         pilot_hole_dia=.5, x_start=segments[0]["x"], fin_allowance=.006,

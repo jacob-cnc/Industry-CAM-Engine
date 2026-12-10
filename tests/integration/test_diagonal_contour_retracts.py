@@ -60,6 +60,7 @@ def test_diagonal_is_checked_from_cut_endpoint_across_phase_boundary():
     assert any("GOUGE" in result.message for result in results)
 
 
+@pytest.mark.usefixtures("full_reach")
 def test_diagonal_that_crosses_od_shoulder_is_blocked():
     fields = bore_fields(mode="od", segments=[dict(x=3.117, z=0),
         dict(x=3.117, z=-.568), dict(x=2.995, z=-.568)])

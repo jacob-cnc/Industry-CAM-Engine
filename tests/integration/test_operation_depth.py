@@ -1,4 +1,6 @@
 """Operation depth is contour geometry, independent of physical stock length."""
+from dataclasses import replace
+
 import pytest
 from shapely.geometry import Point
 
@@ -19,8 +21,12 @@ def bore_fields(**changes):
         peck_enabled=False, peck_length=None, spindle_rpm=300,
         finish_passes=1, finish_doc_dia=0.002, finish_feed=0.002,
         tool_def=ToolDef(1, 0.008, 55, 0.25, ToolOrientation.ID_FRONT_RIGHT,
-                         ToolDirection.RIGHT, ToolType.BORING),
+                         ToolDirection.RIGHT, ToolType.BORING, front_angle=93, back_angle=148),
     )
+    if changes.get("mode") == "od" and "tool_def" not in changes:
+        # an OD block needs an OD tool (tool policy, audit 1.3): the same
+        # insert, typed as a turning tool instead of a boring bar
+        fields["tool_def"] = replace(fields["tool_def"], tool_type=ToolType.TURNING)
     fields.update(changes)
     return fields
 
@@ -86,7 +92,7 @@ def test_profile_ending_exactly_at_the_back_face_generates(strategy):
                          stock_dia=2.0, x_start=0.0, z_start=0.1, z_end=-1.5, stock_back_z=-1.5,
                          pilot_hole_dia=0.0, fin_allowance=0.005, doc_dia=0.05, feed=0.008,
                          tool_def=ToolDef(4, 0.016, 80, 0.5, ToolOrientation(2),
-                                          ToolDirection.RIGHT, ToolType.TURNING))
+                                          ToolDirection.RIGHT, ToolType.TURNING, front_angle=95, back_angle=175))
     profile, stock, roughing, finishing = build_from_fields(**fields)
     result = execute(profile, stock, fields["tool_def"], roughing, finishing)
     assert result.plan_result is not None, [v.message for v in result.validations][:3]

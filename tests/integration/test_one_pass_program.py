@@ -28,9 +28,9 @@ from pipeline.model_builder import build_from_fields
 from pipeline.pipeline import execute
 
 ID_TOOL = ToolDef(1, 0.008, 55.0, 0.10, ToolOrientation.ID_FRONT_RIGHT,
-                  ToolDirection.RIGHT, ToolType.BORING)
+                  ToolDirection.RIGHT, ToolType.BORING, front_angle=93, back_angle=148)
 OD_TOOL = ToolDef(1, 0.0156, 80.0, 0.5, ToolOrientation.OD_FRONT_RIGHT,
-                  ToolDirection.RIGHT, ToolType.TURNING)
+                  ToolDirection.RIGHT, ToolType.TURNING, front_angle=95, back_angle=175)
 
 OK = (PipelineStatus.SUCCESS, PipelineStatus.SUCCESS_WITH_WARNINGS)
 

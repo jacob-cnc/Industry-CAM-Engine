@@ -264,9 +264,10 @@ def _wedge(tool, mode_id: bool) -> Optional[Polygon]:
     two edges (front / back angle, tool frame) WEDGE_LEN long, convex. None when
     the edge angles are unknown."""
     from models.tool import ToolDirection
-    F, B = getattr(tool, "front_angle", 0.0), getattr(tool, "back_angle", 0.0)
-    if F == 0.0 and B == 0.0 or B <= F:
+    from models.tool_policy import edge_angles_known
+    if not edge_angles_known(tool):
         return None
+    F, B = tool.front_angle, tool.back_angle
     sr = -1.0 if mode_id else 1.0
     sz = -1.0 if tool.direction == ToolDirection.LEFT else 1.0
     R = tool.nose_radius
@@ -425,15 +426,16 @@ def compute_sections(gcode: str, plan_result, uncut_outlines=()) -> CutSections:
     ft = getattr(pr, "finish_tool", None)
     if ft is not None:
         tools[ft.tool_number] = ft
+    from models.tool_policy import sweep_geometry_known
     for t in tools.values():
-        if not t.is_reference and t.nose_radius < 1e-4 and _wedge(t, mode_id) is None:
+        if not t.is_reference and not sweep_geometry_known(t):
             from models.tool import no_cutting_geometry_hint
             raise CutRegionsUnavailable(
                 f"T{t.tool_number} has no nose radius or edge angles in the tool table, so the "
                 f"graph can't tell what it removes. " + no_cutting_geometry_hint(t.tool_number))
     moves = parse_canon(run_rs274(gcode, tools.values()))
     # A reference tool (F9, ToolDef.is_reference) has no edge to sweep: its moves
-    # are left out here and reported by rapid_collision.reference_tool_findings.
+    # are left out here and reported by tool_policy.reference_tool_findings.
     refs = sorted(n for n, t in tools.items() if t.is_reference)
     stock = stock_polygon(pr.stock, mode_id)
     ref_note = (f"GRAPH CHECK: T{', T'.join(map(str, refs))} is a reference tool, so what it "

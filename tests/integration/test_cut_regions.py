@@ -249,9 +249,13 @@ def test_tool_without_nose_or_angles_is_not_guessed():
     sweeps no area we can model: say so instead of painting it all as an error."""
     from validation.cut_regions import CutRegionsUnavailable
     bare = replace(CNMG, nose_radius=0.0, front_angle=0.0, back_angle=0.0)
-    res = _run(STEPPED, bare)
+    # The pipeline refuses such a tool before planning (tool policy, audit 1.3),
+    # so plan with a real one and give the check the bare tool: its own guard
+    # must still fail closed.
+    res = _run(STEPPED, CNMG)
+    code = GCodeWriter().write(res.plan_result)
     with pytest.raises(CutRegionsUnavailable, match="no nose radius or edge angles"):
-        _sections(res)
+        compute_sections(code, replace(res.plan_result, tool=bare), [])
 
 
 _REF = os.path.join(os.path.dirname(__file__), "..", "..", "reference", "CAD Reference", "Engine Output")

@@ -28,7 +28,7 @@ REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 RS274 = shutil.which("rs274")
 CNMG = ToolDef(tool_number=4, nose_radius=0.016, tip_angle=80.0, edge_length=0.375,
                orientation=ToolOrientation(2), direction=ToolDirection.RIGHT,
-               tool_type=ToolType.TURNING, description="CNMG")
+               tool_type=ToolType.TURNING, description="CNMG", front_angle=95, back_angle=175)
 
 
 def _step_with_concave_fillet(radius):

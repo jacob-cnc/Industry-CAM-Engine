@@ -34,10 +34,10 @@ RS274 = shutil.which("rs274")
 
 CNMG = ToolDef(tool_number=4, nose_radius=0.016, tip_angle=80.0, edge_length=0.375,
                orientation=ToolOrientation(2), direction=ToolDirection.RIGHT,
-               tool_type=ToolType.TURNING, description="CNMG")
+               tool_type=ToolType.TURNING, description="CNMG", front_angle=95, back_angle=175)
 BAR = ToolDef(tool_number=1, nose_radius=0.0157, tip_angle=80.0, edge_length=0.375,
               orientation=ToolOrientation(3), direction=ToolDirection.RIGHT,
-              tool_type=ToolType.BORING, description="CCMT bar")
+              tool_type=ToolType.BORING, description="CCMT bar", front_angle=95, back_angle=175)
 
 
 # ----------------------------------------------------------------------
@@ -112,6 +112,7 @@ def _through(pos, m, x_dia):
     return any(abs(2 * p[0] - x_dia) < 0.003 for p in pts)
 
 
+@pytest.mark.usefixtures("full_reach")
 def test_od_groove_cleanup_goes_into_the_groove():
     """Was: the 186 deg offset arc was cut the short way, over the top."""
     res = _plan("OD_groove_2x90")
@@ -122,6 +123,7 @@ def test_od_groove_cleanup_goes_into_the_groove():
     assert not any(_through(pos, m, 0.79) for pos, m in cleanup)    # never over the top
 
 
+@pytest.mark.usefixtures("full_reach")
 def test_id_bead_rapid_through_the_part_is_caught():
     """Was: the validator drew the 180 deg arc on the wrong side and passed a
     rapid that runs .007 inside the bead."""
@@ -149,6 +151,7 @@ def test_testbed_generates_with_canonical_arcs(name):
 @pytest.mark.skipif(RS274 is None, reason="LinuxCNC rs274 not installed")
 @pytest.mark.parametrize("name", ["OD_NX_arcs_noV1", "ID_NX_arcs_no_undercut",
                                   "OD_groove_2x90", "ID_groove_2x90", "OD_crest120_2x60"])
+@pytest.mark.usefixtures("full_reach")     # the arcs of the drawn contour, every one
 def test_linuxcnc_runs_testbed_without_long_way_arcs(tmp_path, name):
     import sys
     sys.path.insert(0, os.path.join(REPO, "scripts", "arc_testbed"))
