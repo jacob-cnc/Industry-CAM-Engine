@@ -269,6 +269,24 @@ class TestScanScope:
         with pytest.raises(NothingScannedError, match="no Python source files"):
             run_all_checks(tmp_path)
 
+    def test_a_project_of_only_unparseable_files_fails(self, tmp_path, monkeypatch, capsys):
+        """Re-review of PR #35: a file that does not parse was skipped, so a
+        project of only invalid Python returned [] and printed PASS."""
+        (tmp_path / "models").mkdir()
+        (tmp_path / "models" / "bad.py").write_text("x = 1\n\ndef broken(\n")
+        (tmp_path / "models" / "latin.py").write_bytes(b"s = '\xe9'\n")
+        found = run_all_checks(tmp_path)
+        assert {(v.category, v.severity) for v in found} == {("parse_error", "error")}
+        by_file = {v.file_path.replace("\\", "/"): v for v in found}
+        assert set(by_file) == {"models/bad.py", "models/latin.py"}
+        assert by_file["models/bad.py"].line_number == 3
+        assert "syntax error" in by_file["models/bad.py"].message
+        assert "not UTF-8" in by_file["models/latin.py"].message
+        monkeypatch.setattr(sys, "argv", ["architecture_check", str(tmp_path)])
+        assert architecture_check.main() == 1
+        out = capsys.readouterr().out
+        assert "models" in out and "bad.py:3" in out and "RESULT: FAIL" in out
+
     def test_cli_exits_non_zero_when_nothing_is_scanned(self, tmp_path, monkeypatch, capsys):
         (tmp_path / "models").mkdir()
         monkeypatch.setattr(sys, "argv", ["architecture_check", str(tmp_path)])
