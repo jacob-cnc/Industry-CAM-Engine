@@ -231,8 +231,20 @@ def plan_comp_contour(moves, start: Point, tool, is_id: bool, z_clear_stock: flo
             collinear = is_id or entry_x >= 0.0     # never past the centreline on OD
             if not collinear:
                 entry_x, entry_z = px, pz
-    if not collinear:
-        edge_sliver = 0.0       # no collinear entry here (as before): straight down
+    if edge_sliver > 0.0 and not collinear:
+        # Neither entry is acceptable: straight down leaves the sliver, and a
+        # first cut steeper than 75 deg from the Z axis (< 15 deg off radial)
+        # has no collinear entry. Fail closed (owner limit 2026-12-10).
+        deg = math.degrees(turn)
+        r_max = EDGE_SLIVER_LIMIT / entry_corner_sliver(1.0, turn)
+        name = label[:-len(": move")] if label.endswith(": move") else label.replace(" move", "")
+        raise ValueError(
+            f"{name}: the first cut from X{px:.4f} Z{pz:.4f} is {deg:.1f} deg from the Z "
+            f"axis. With nose R{r:.4f}, a straight-down comp entry onto it would leave a "
+            f"predicted {sliver:.5f} sliver at the face edge (the limit is "
+            f"{EDGE_SLIVER_LIMIT:.4f}), and a cut that steep has no in-line entry. Use a "
+            f"tool with a nose radius of {math.floor(r_max * 1e4) / 1e4:.4f} or less for "
+            "this angle, or make the first cut no steeper than 75 deg from the Z axis.")
 
     contour = merge_arc_pieces(moves[k:], (px, pz))
     if chamfer_drop:

@@ -180,6 +180,41 @@ def test_sliver_threshold_both_sides():
                and "\n" not in n for n in notes)
 
 
+@pytest.mark.parametrize("angle", (76, 80, 83))
+def test_steep_first_cut_with_a_large_sliver_is_refused(angle):
+    """Steeper than 75 deg from the Z axis there is no collinear entry; with a
+    predicted sliver >= .002 (R.031) the program is refused before output,
+    naming the pass, the angle, the nose, the sliver and the fixes (PR #30
+    review, 2026-12-10: fail closed)."""
+    with pytest.raises(ValueError) as exc:
+        _generate(0.010, "staircase", angle=angle, nose=0.031)
+    msg = str(exc.value)
+    assert msg.startswith("Cleanup: the first cut")
+    assert "deg from the Z axis" in msg and "R0.0310" in msg and "sliver" in msg
+    assert "no steeper than 75 deg" in msg
+    r_max = float(re.search(r"nose radius of (\d\.\d+) or less", msg).group(1))
+    turn = math.atan2(0.05, 0.05 / math.tan(math.radians(angle)))
+    assert entry_corner_sliver(r_max, turn) < EDGE_SLIVER_LIMIT
+    assert entry_corner_sliver(r_max + 0.0002, turn) >= EDGE_SLIVER_LIMIT - 1e-5
+
+
+@pytest.mark.parametrize("angle,nose,collinear", [
+    (75, 0.031, True),       # sliver .0029, collinear entry exists: falls back with notes
+    (84, 0.031, False),      # sliver .0018 < .002: straight down, no note
+    (86, 0.031, False),
+    (80, 0.016, False),      # sliver .0013 < .002: straight down, no note
+])
+def test_steep_boundary_posts(angle, nose, collinear):
+    res, _t = _generate(0.010, "staircase", angle=angle, nose=nose)
+    writer = GCodeWriter()
+    writer.write(res.plan_result)
+    for p in _contour_passes(res.plan_result):
+        assert p.comp_contour.collinear == collinear
+        assert (p.comp_contour.edge_sliver > 0.0) == collinear
+    notes = [n for n in writer.notes if "sliver at the face edge" in n]
+    assert len(notes) == (len(_contour_passes(res.plan_result)) if collinear else 0)
+
+
 @pytest.mark.parametrize("deg", (15, 30, 45, 60, 75))
 @pytest.mark.parametrize("nose", (0.008, 0.016, 0.031, 0.047))
 def test_entry_corner_sliver_matches_a_swept_nose(deg, nose):
@@ -297,3 +332,10 @@ def test_x_start_at_the_chamfer_start_runs_clean_in_linuxcnc(allow, strategy):
 def test_collinear_fallback_runs_clean_in_linuxcnc(allow):
     """R.031 at 60 deg (sliver .0028 >= .002): the collinear entry, any allowance."""
     _runs_clean(*_generate(allow, "offset_contour", angle=60, nose=0.031))
+
+
+@needs_rs274
+@pytest.mark.parametrize("angle,nose", [(75, 0.031), (84, 0.031), (80, 0.016)])
+@pytest.mark.parametrize("allow", ALLOWANCES)
+def test_steep_boundary_runs_clean_in_linuxcnc(angle, nose, allow):
+    _runs_clean(*_generate(allow, "staircase", angle=angle, nose=nose))
