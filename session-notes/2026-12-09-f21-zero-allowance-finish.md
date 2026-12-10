@@ -47,3 +47,23 @@ With a finish allowance of 0, roughing runs if it is needed. The finish planner 
 ## Rollback
 
 Revert the PR's merge into its base. There are no HAL, INI, tool table or offset changes.
+
+## 2026-12-10: F20's chamfer entry ruling merged in
+
+Merged `kiro/f20-cleanup-first-point` @ 66a5ac4 (owner ruling 2026-12-10,
+details in `session-notes/2026-12-09-f20-cleanup-first-point.md`): an OD face
+chamfer approached from an X start outside it is entered straight down from +Z
+at the chamfer start's X, then along the chamfer. The rule is in
+`planners/comp_contour.py`, which plans the allowance-0 finish pass too, so no
+F21 code changed. Verified on the twin, 45 deg example at allowance 0 (stock
+1.4, X start 1.4, T4 .016):
+
+- before (65bda75): `G00 X1.0160 Z.042`, G42, `G01 X1.1000 Z0` (collinear);
+- after: `G01 X1.1000 Z.05` (comp off), G42, `G01 X1.1000 Z0`, `X1.2000 Z-.05`.
+
+`tests/integration/test_chamfer_drop_entry.py` reads the final contour pass
+(the finish pass at allowance 0). Motion vs 65bda75 (emitted G-code, comments
+stripped): the same 200 of 576 sampled programs change as on F20 (OD face
+chamfer with X start outside it, and the allowance > 0 cleanup with X start
+exactly at it); the other 376 and the 21 saved programs in the repo are
+identical.
