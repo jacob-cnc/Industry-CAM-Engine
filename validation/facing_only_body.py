@@ -1,0 +1,126 @@
+"""Facing-only blocks: the whole insert, not just its nose (issue #26, PR #33
+re-review).
+
+Imports from: models/, geometry/, validation/
+"""
+
+from typing import List
+
+from models.constants import TOLERANCE
+from models.moves import MoveType
+from models.params import FaceFeed
+from models.stock import StockDef
+from models.tool import ToolDef
+from models.validation import ValidationResult, Severity
+
+
+def facing_only_body_check(tool_moves, tool: ToolDef, stock: StockDef,
+                            is_id: bool) -> List[ValidationResult]:
+    """The whole insert, not just its nose, on every facing-only move (PR #33
+    re-review). The true-scale insert (geometry/tool_outline, from the tool's
+    Q, nose radius, edge angles, shape and IC: models.tool.insert_spec_of) is
+    swept along the planned moves through the work - the whole bar, raw at
+    Z start everywhere (nothing outside the rectangle is known to be faced) -
+    with the material sweep the Run tab draws
+    (validation/material_sweep.run_material), material removed move by move.
+    Refused (ERROR, before output; the toolpath is not changed):
+
+    - a feed whose insert cuts the face outside the rectangle: the ring
+      beyond an X start inside the bar, or the face beyond X end (unless X end
+      is the centre, OD, or the stock OD, ID);
+    - a feed whose non-cutting insert body leads into material not cut yet
+      (a rub), or a rapid into material.
+    """
+    from shapely.geometry import box
+    from geometry.tool_outline import tool_outline
+    from models.stock import facing_rect
+    from models.tool import insert_spec_of
+    from validation.material_sweep import FEEDS, _hit, run_material
+    xs, xe, zs, ze = facing_rect(stock)
+    q = int(getattr(tool.orientation, "value", tool.orientation) or 0)
+    name = f"T{tool.tool_number} (Q{q}, {tool.insert_shape or 'insert'} IC {tool.insert_ic:.4f})"
+    try:
+        outline = tool_outline(insert_spec_of(tool))
+    except ValueError as exc:
+        return [ValidationResult(
+            severity=Severity.ERROR, category="planning",
+            message=(f"Facing block: {name}'s insert can't be drawn ({exc}), so its body can't "
+                     "be checked against the work."),
+            recommendation=f"Enter T{tool.tool_number}'s insert and edge angles in the Tools tab.",
+            consequence="No program is generated.",
+        )]
+    # The work as the block's inputs prove it (PR #33 re-review): the bar from
+    # the axis (OD) / pilot (ID) to the stock OD, raw at Z start everywhere.
+    # Only the rectangle is this block's to cut; outside it nothing is known
+    # to be faced, so the face there stands at Z start and must be left:
+    # beyond X start when X start is inside the bar, and beyond X end unless
+    # X end is the centre (OD) / the stock OD (ID).
+    r_in = stock.pilot_hole_dia / 2.0 if is_id else 0.0
+    R = stock.diameter / 2.0
+    work = box(r_in, stock.z_end, R, zs)
+    edge = stock.pilot_hole_dia if is_id else stock.diameter
+    keep = []        # (region, what, fixes)
+    if (xs > edge + TOLERANCE) if is_id else (xs < edge - TOLERANCE):
+        side = "pilot hole" if is_id else "stock OD"
+        keep.append((box(r_in, ze, xs / 2.0, zs) if is_id else box(xs / 2.0, ze, R, zs),
+                     f"beyond X start \u00d8{xs:.4f}. X start is inside the bar, so that ring "
+                     "is part to be left",
+                     f"Set X start to the {side} (\u00d8{edge:.4f}) so the face is cut to the "
+                     "edge, or use a tool whose end clearance clears the ring beyond X start."))
+    if (xe < stock.diameter - TOLERANCE) if is_id else (xe > TOLERANCE):
+        far = "stock OD" if is_id else "centre"
+        keep.append((box(xe / 2.0, ze, R, zs) if is_id else box(0.0, ze, xe / 2.0, zs),
+                     f"beyond X end \u00d8{xe:.4f}. Outside the rectangle the face is taken as "
+                     "raw at Z start",
+                     f"Set X end to the {far} (\u00d8{(stock.diameter if is_id else 0.0):.4f}) "
+                     "so the face is cut to it, or use a tool whose body clears the face beyond "
+                     "X end."))
+    pts = [(m.x / 2.0, m.z) for m in tool_moves]
+    items = [("feed" if m.move_type == MoveType.FEED else "rapid", outline, [a, b])
+             for a, b, m in zip(pts, pts[1:], tool_moves[1:])]
+    run = run_material(work, items)
+    feed_dir = "Feed in Z" if stock.facing.feed_direction == FaceFeed.Z else "Feed in X"
+    for k, cut in enumerate(run.cuts):
+        if cut is None:
+            continue
+        m = tool_moves[k + 1]
+        at = f"X{m.x:.4f} Z{m.z:.4f}"
+        if items[k][0] in FEEDS and not cut.removed.is_empty:
+            for region, what, fixes in keep:
+                hit = _hit(cut.removed, region)
+                if hit.is_empty:
+                    continue
+                b = hit.bounds
+                return [ValidationResult(
+                    severity=Severity.ERROR, category="planning",
+                    message=(f"Facing block: {name}'s insert cuts the face {what}, on the feed "
+                             f"to {at} (near X{2 * b[0]:.4f}-X{2 * b[2]:.4f} Z{b[1]:.4f}-"
+                             f"Z{b[3]:.4f}): the insert's body reaches past its nose there."),
+                    recommendation=fixes,
+                    consequence="No program is generated.",
+                )]
+        if not cut.rub.is_empty:
+            b = cut.rub.bounds
+            return [ValidationResult(
+                severity=Severity.ERROR, category="planning",
+                message=(f"Facing block: on the feed to {at}, {name}'s insert body (not its "
+                         f"cutting edge) runs into material not cut yet, near X{2 * b[0]:.4f}-"
+                         f"X{2 * b[2]:.4f} Z{b[1]:.4f}-Z{b[3]:.4f}: Q{q} can't face this way "
+                         f"with {feed_dir}."),
+                recommendation=(("Use Feed in X, or a tool with Q3 or Q8 for Feed in Z."
+                                 if feed_dir == "Feed in Z" else
+                                 "Use Feed in Z, or a tool with a different orientation.")
+                                + " The toolpath is not changed to dodge it."),
+                consequence="No program is generated.",
+            )]
+        if not cut.rapid_hit.is_empty:
+            b = cut.rapid_hit.bounds
+            return [ValidationResult(
+                severity=Severity.ERROR, category="planning",
+                message=(f"Facing block: the rapid to {at} runs {name}'s insert into material "
+                         f"near X{2 * b[0]:.4f}-X{2 * b[2]:.4f} Z{b[1]:.4f}-Z{b[3]:.4f}. This "
+                         "is an engine fault - report it with this program's inputs."),
+                recommendation="Nothing to change in the settings; report it.",
+                consequence="No program is generated.",
+            )]
+    return []

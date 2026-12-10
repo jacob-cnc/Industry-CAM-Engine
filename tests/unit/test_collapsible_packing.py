@@ -65,8 +65,8 @@ def test_program_tab_sections_pack(open_profile):
     _app.processEvents()
     try:
         pt = w.program_tab
-        inner = [pt._section_blocks, pt._section_stock, pt._section_roughing,
-                 pt._section_finishing]                  # inside Parameters
+        inner = [pt._section_blocks, pt._section_stock, pt._section_facing,
+                 pt._section_roughing, pt._section_finishing]   # inside Parameters
         params = pt._section_parameters
         for s in inner + [pt._section_profile]:
             s.set_expanded(False)

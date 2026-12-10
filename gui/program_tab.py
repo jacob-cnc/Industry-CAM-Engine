@@ -39,6 +39,29 @@ from models.validation import PipelineStatus
 logger = logging.getLogger(__name__)
 
 
+def _facing_params(facing, stock: dict):
+    """FacingParams from a block's saved "facing" settings, or None for a block
+    saved before issue #26 (build_from_fields then reads its X Start / Z Start
+    as they were meant: models.stock.legacy_facing)."""
+    if not isinstance(facing, dict):
+        return None
+    from models.params import FacingParams, FaceFeed
+    return FacingParams(
+        face_roughing=bool(facing.get("face_roughing", True)),
+        finish_with_facing=bool(facing.get("finish_with_facing", True)),
+        stock_face_z=float(facing.get("stock_face_z", 0.1)),
+        face_limit_x=float(facing.get("face_limit_x", 0.0)),
+        approach_x=float(stock.get("x_start", 0.0)),
+        approach_z=float(stock.get("z_start", 0.1)),
+        feed_direction=FaceFeed.Z if facing.get("feed_direction") == "z" else FaceFeed.X,
+        profile=bool(facing.get("profile", True)),
+        rect_x_start=float(facing.get("rect_x_start", 1.0)),
+        rect_x_end=float(facing.get("rect_x_end", 0.0)),
+        rect_z_start=float(facing.get("rect_z_start", 0.05)),
+        rect_z_end=float(facing.get("rect_z_end", 0.0)),
+    )
+
+
 def _profile_point_rows(profile, segments) -> list:
     """Program-tab row of every profile point. Normally one to one; a row the
     engine splits in two (a same-X arc, an arc past its own X extreme -
@@ -168,6 +191,7 @@ class ProgramTab(QWidget):
         self._cb_vertex_screen_cache = None
         self._setup_ui()
         self._connect_signals()
+        self._refresh_facing_rows()
         self._update_ui_for_state()
         self._refresh_finish_doc()
         # Start with a default OD Profile block in the block list
@@ -429,6 +453,11 @@ class ProgramTab(QWidget):
         self._build_stock_content(self._section_stock)
         params_layout.addWidget(self._section_stock)
 
+        # --- Facing section (profile blocks, issue #26) ---
+        self._section_facing = CollapsibleSection("Facing", expanded=False)
+        self._build_facing_content(self._section_facing)
+        params_layout.addWidget(self._section_facing)
+
         # --- Roughing section ---
         self._section_roughing = CollapsibleSection("Roughing", expanded=False)
         self._build_roughing_content(self._section_roughing)
@@ -551,17 +580,28 @@ class ProgramTab(QWidget):
         ))
         form.addRow("Diameter:", self._stock_diameter)
 
+        # Approach only (issue #26): where facing runs and stops is the Facing
+        # section's job. Saved as x_start / z_start, the keys X Start / Z Start
+        # had (a program saved before issue #26 is read by legacy_facing).
         self._stock_x_start = NumericField(NumericFieldConfig(
             min_value=0.0, max_value=20.0, decimals=4,
             default_value=0.0, suffix="dia",
         ))
-        form.addRow("X Start:", self._stock_x_start)
+        self._stock_x_start.setToolTip(
+            "Where the cleanup and finish come in when Finish with Facing is off: at or "
+            "outside the profile's first point (OD), at or inside it (ID).")
+        self._approach_x_label = QLabel("Approach X:")
+        form.addRow(self._approach_x_label, self._stock_x_start)
 
         self._stock_z_start = NumericField(NumericFieldConfig(
             min_value=0.0, max_value=5.0, decimals=4,
             default_value=0.1, suffix="in",
         ))
-        form.addRow("Z Start:", self._stock_z_start)
+        self._stock_z_start.setToolTip(
+            "Approach Z in front of the finished face (Z0). Never below Stock face Z when "
+            "the block faces; at or below the finish allowance it is raised to the "
+            "allowance + .050.")
+        form.addRow("Approach Z:", self._stock_z_start)
 
         self._stock_z_end = NumericField(NumericFieldConfig(
             min_value=-1000.0, max_value=0.0, decimals=4,
@@ -601,6 +641,176 @@ class ProgramTab(QWidget):
         self._stock_pilot_hole.setVisible(False)
 
         section.add_layout(form)
+
+    def _build_facing_content(self, section):
+        """Populate the Facing section (issue #26). Feed, speed and DOC come from
+        the block's Roughing / Finishing settings; the finished face is Z0."""
+        from PyQt5.QtWidgets import QFormLayout, QCheckBox
+        form = QFormLayout()
+        form.setContentsMargins(4, 2, 4, 2)
+        form.setSpacing(2)
+
+        self._face_profile = QCheckBox("Profile")
+        self._face_profile.setChecked(True)
+        self._face_profile.setToolTip(
+            "Off: a facing-only block. No profile segments; it faces the rectangle X start "
+            "to X end by Z start to Z end, starting at (X start, Z start), then finishes "
+            "the face at Z end at the finish feed and speed, with this block's tool.")
+        form.addRow(self._face_profile)
+
+        # Facing-only rectangle (Profile off; owner ruling 2026-12-10, issue #26)
+        def _rect_field(label, default, suffix, lo, hi, tip):
+            field = NumericField(NumericFieldConfig(
+                min_value=lo, max_value=hi, decimals=4, default_value=default, suffix=suffix))
+            field.setToolTip(tip)
+            lab = QLabel(label)
+            form.addRow(lab, field)
+            return lab, field
+        self._rect_xs_label, self._rect_xs = _rect_field(
+            "X start:", 1.0, "dia", 0.0, 20.0,
+            "Where the cut begins: OD the outside (usually the stock OD), ID the bore "
+            "(usually the pilot hole). OD: larger than X end; ID: smaller.")
+        self._rect_xe_label, self._rect_xe = _rect_field(
+            "X end:", 0.0, "dia", 0.0, 20.0,
+            "Where the face stops: OD the inner diameter (0 faces the whole end), ID the "
+            "outer diameter.")
+        self._rect_zs_label, self._rect_zs = _rect_field(
+            "Z start:", 0.05, "in", -5.0, 5.0, "The raw face, where cutting begins.")
+        self._rect_ze_label, self._rect_ze = _rect_field(
+            "Z end:", 0.0, "in", -5.0, 5.0,
+            "The finished face (normally 0; negative faces to a depth). The finish face "
+            "pass cuts here.")
+
+        self._face_roughing = QCheckBox("Face roughing")
+        self._face_roughing.setChecked(True)
+        self._face_roughing.setToolTip(
+            "Plan passes that remove the stock in front of the finished face (Z0), down "
+            "to Z0 + the finish allowance, at the roughing feed, speed and DOC.")
+        form.addRow(self._face_roughing)
+
+        self._face_feed = QComboBox()
+        self._face_feed.addItem("Feed in X")
+        self._face_feed.addItem("Feed in Z")
+        self._face_feed.setToolTip(
+            "Feed in X: levels at constant Z, stepping Z by the DOC. Feed in Z: columns "
+            "at constant X, stepping X by the DOC. OD passes go from the outside in, "
+            "ID passes from the bore out.")
+        self._face_feed_label = QLabel("Roughing feed:")
+        form.addRow(self._face_feed_label, self._face_feed)
+
+        self._face_stock_z = NumericField(NumericFieldConfig(
+            min_value=-1.0, max_value=5.0, decimals=4,
+            default_value=0.1, suffix="in",
+        ))
+        self._face_stock_z.setToolTip("Where the raw bar end is (+ is in front of Z0).")
+        self._face_stock_z_label = QLabel("Stock face Z:")
+        form.addRow(self._face_stock_z_label, self._face_stock_z)
+
+        self._face_limit_x = NumericField(NumericFieldConfig(
+            min_value=0.0, max_value=20.0, decimals=4,
+            default_value=0.0, suffix="dia",
+        ))
+        self._face_limit_x.setToolTip(
+            "Where facing stops: the face's inner diameter on an OD block (0 faces the "
+            "whole end), its outer diameter on an ID block.")
+        self._face_limit_x_label = QLabel("Face limit X:")
+        form.addRow(self._face_limit_x_label, self._face_limit_x)
+
+        self._finish_with_facing = QCheckBox("Finish with Facing")
+        self._finish_with_facing.setChecked(True)
+        self._finish_with_facing.setToolTip(
+            "The cleanup and finish start on the face at Face limit X and run along it "
+            "straight into the profile in one contour, with no lift (no burr at the "
+            "corner), at the finish feed and speed.")
+        form.addRow(self._finish_with_facing)
+
+        section.add_layout(form)
+
+    def get_facing_values(self) -> dict:
+        """Return current Facing field values as a dict (saved as "facing")."""
+        return {
+            "profile": self._face_profile.isChecked(),
+            "face_roughing": self._face_roughing.isChecked(),
+            "feed_direction": "z" if self._face_feed.currentIndex() == 1 else "x",
+            "stock_face_z": self._face_stock_z.value(),
+            "face_limit_x": self._face_limit_x.value(),
+            "finish_with_facing": self._finish_with_facing.isChecked(),
+            "rect_x_start": self._rect_xs.value(),
+            "rect_x_end": self._rect_xe.value(),
+            "rect_z_start": self._rect_zs.value(),
+            "rect_z_end": self._rect_ze.value(),
+        }
+
+    def _set_facing_values(self, facing: dict) -> None:
+        for box, key in ((self._face_profile, "profile"), (self._face_roughing, "face_roughing"),
+                         (self._finish_with_facing, "finish_with_facing")):
+            box.blockSignals(True)
+            box.setChecked(bool(facing.get(key, True)))
+            box.blockSignals(False)
+        self._face_feed.setCurrentIndex(1 if facing.get("feed_direction") == "z" else 0)
+        self._face_stock_z.set_value(facing.get("stock_face_z", self._face_stock_z._config.default_value))
+        self._face_limit_x.set_value(facing.get("face_limit_x", self._face_limit_x._config.default_value))
+        for field, key in ((self._rect_xs, "rect_x_start"), (self._rect_xe, "rect_x_end"),
+                           (self._rect_zs, "rect_z_start"), (self._rect_ze, "rect_z_end")):
+            field.set_value(facing.get(key, field._config.default_value))
+        self._refresh_facing_rows()
+
+    def _refresh_facing_rows(self, *_):
+        """Show only the rows the facing settings use."""
+        profile_on = self._face_profile.isChecked()
+        fr = self._face_roughing.isChecked()
+        # A facing-only block always finishes its face (Finish with Facing is implied).
+        fwf = self._finish_with_facing.isChecked() or not profile_on
+        self._finish_with_facing.setVisible(profile_on)
+        for w in (self._face_feed_label, self._face_feed):
+            w.setVisible(fr)
+        for w in (self._face_stock_z_label, self._face_stock_z,
+                  self._face_limit_x_label, self._face_limit_x):
+            w.setVisible(profile_on and (fr or fwf))
+        for w in (self._rect_xs_label, self._rect_xs, self._rect_xe_label, self._rect_xe,
+                  self._rect_zs_label, self._rect_zs, self._rect_ze_label, self._rect_ze):
+            w.setVisible(not profile_on)
+        for w in (self._approach_x_label, self._stock_x_start):
+            w.setVisible(not fwf)
+        # Profile Off: no segments to enter (only for a profile block, whose
+        # Facing section is shown).
+        if not self._section_facing.isHidden():
+            self._section_profile.setVisible(profile_on)
+
+    def _on_finish_with_facing_toggled(self, on: bool):
+        """Turning Finish with Facing off: the cleanup and finish now come in at
+        Approach X, which must be at or outside the first point (OD) / at or
+        inside it (ID). An Approach X on the face side is moved, visibly, to the
+        stock diameter (OD) or the pilot hole (ID)."""
+        if not on and self._get_machining_mode() == "od":
+            segments = self._segment_list.get_segments()
+            if segments:
+                from models.profile import MachiningMode
+                from models.stock import on_face_side
+                is_id = self._get_machining_mode() == "id"
+                first = float(segments[0].get("x", 0.0))
+                mode = MachiningMode.ID if is_id else MachiningMode.OD
+                if on_face_side(mode, self._stock_x_start.value(), first):
+                    self._stock_x_start.set_value(
+                        self._stock_pilot_hole.value() if is_id else self._stock_diameter.value())
+        self._refresh_facing_rows()
+        self._on_field_changed()
+
+    def _legacy_facing_dict(self, stock: dict, roughing: dict, segments: list, is_id: bool) -> dict:
+        """The Facing settings a block saved before issue #26 meant, from its X
+        Start / Z Start (models.stock.legacy_facing, the same rule Generate
+        uses for a block it has not shown), so it generates the same G-code."""
+        from models.profile import MachiningMode
+        from models.stock import legacy_facing
+        fac = legacy_facing(
+            MachiningMode.ID if is_id else MachiningMode.OD,
+            float(stock.get("x_start", 0.0)), float(stock.get("z_start", 0.1)),
+            float(roughing.get("fin_allowance", 0.010)), float(stock.get("diameter", 1.0)),
+            float(stock.get("pilot_hole_dia", 0.0)),
+            float(segments[0].get("x", 0.0)) if segments else 0.0)
+        return {"face_roughing": fac.face_roughing, "feed_direction": fac.feed_direction.value,
+                "stock_face_z": fac.stock_face_z, "face_limit_x": fac.face_limit_x,
+                "finish_with_facing": fac.finish_with_facing}
 
     def _build_roughing_content(self, section):
         """Populate the Roughing section."""
@@ -845,6 +1055,18 @@ class ProgramTab(QWidget):
         self._stock_z_park.value_changed.connect(self._on_field_changed)
         self._stock_pilot_hole.value_changed.connect(self._on_field_changed)
 
+        # Facing fields (issue #26)
+        self._face_profile.toggled.connect(self._refresh_facing_rows)
+        self._face_profile.toggled.connect(self._on_field_changed)
+        self._face_roughing.toggled.connect(self._refresh_facing_rows)
+        self._face_roughing.toggled.connect(self._on_field_changed)
+        self._finish_with_facing.toggled.connect(self._on_finish_with_facing_toggled)
+        self._face_feed.currentIndexChanged.connect(self._on_field_changed)
+        self._face_stock_z.value_changed.connect(self._on_field_changed)
+        self._face_limit_x.value_changed.connect(self._on_field_changed)
+        for field in (self._rect_xs, self._rect_xe, self._rect_zs, self._rect_ze):
+            field.value_changed.connect(self._on_field_changed)
+
         # Roughing fields
         self._rough_doc.value_changed.connect(self._on_field_changed)
         self._rough_feed.value_changed.connect(self._on_field_changed)
@@ -914,6 +1136,7 @@ class ProgramTab(QWidget):
 
         # Show/hide profile-specific sections
         self._section_stock.setVisible(is_profile)
+        self._section_facing.setVisible(is_profile)
         self._section_roughing.setVisible(is_profile)
         self._section_finishing.setVisible(is_profile)
         self._section_profile.setVisible(is_profile)
@@ -928,6 +1151,7 @@ class ProgramTab(QWidget):
         # Drilling has no entry in this legacy combo; a combo change is never a
         # drilling selection, so the drilling section is always hidden here.
         self._section_drilling.setVisible(False)
+        self._refresh_facing_rows()
 
         self._on_field_changed()
 
@@ -978,6 +1202,7 @@ class ProgramTab(QWidget):
         self._pilot_hole_label.setVisible(is_id)
         self._stock_pilot_hole.setVisible(is_id)
         self._section_stock.setVisible(is_profile)
+        self._section_facing.setVisible(is_profile)
         self._section_roughing.setVisible(is_profile)
         self._section_finishing.setVisible(is_profile)
         self._section_profile.setVisible(is_profile)
@@ -1004,6 +1229,7 @@ class ProgramTab(QWidget):
                 "finishing": self.get_finishing_values(),
                 "segments": self.get_segments(),
                 "corner_breaks": self.get_corner_breaks(),
+                "facing": self.get_facing_values(),
             }
             # list label shows the roughing tool (tool changes follow the
             # writer's loaded tool, not this number - campaign A2a)
@@ -1077,6 +1303,17 @@ class ProgramTab(QWidget):
             self._refresh_operation_z_end(segments)
             self._finish_spring_pass.setChecked(bool(finishing.get("spring_pass", False)))
             self._refresh_finish_doc()
+            facing = data.get("facing")
+            if not isinstance(facing, dict):
+                # Saved before issue #26: what its X Start / Z Start meant, read
+                # from the fields as just restored (they are what Generate uses).
+                facing = self._legacy_facing_dict(
+                    {"x_start": self._stock_x_start.value(), "z_start": self._stock_z_start.value(),
+                     "diameter": self._stock_diameter.value(),
+                     "pilot_hole_dia": self._stock_pilot_hole.value()},
+                    {"fin_allowance": self._rough_fin_allowance.value()},
+                    segments, block.block_type == "id_profile")
+            self._set_facing_values(facing)
 
         elif block.is_threading:
             self._threading_panel.set_values(data, block.block_type == "threading_id")
@@ -1505,7 +1742,9 @@ class ProgramTab(QWidget):
         the block as a complete program of its own, for the per-block checks.
         """
         data = block.params_data
-        if not data or not data.get("segments"):
+        facing_only = bool(data) and isinstance(data.get("facing"), dict) \
+            and not data["facing"].get("profile", True)
+        if not data or (not data.get("segments") and not facing_only):
             self._status_label.setText(f"Error: Block '{block.display_label}' has no segments")
             self._status_label.setStyleSheet(
                 f"color: {COLORS['status_error']}; font-size: {FONTS['small_size']}pt;"
@@ -1572,6 +1811,7 @@ class ProgramTab(QWidget):
             x_park=stock.get("x_park", 3.0),
             z_park=stock.get("z_park", 3.0),
             corner_breaks=corner_breaks,
+            facing=_facing_params(data.get("facing"), stock),
         )
 
         # Resolve finish tool
@@ -1582,7 +1822,8 @@ class ProgramTab(QWidget):
         # The same rule as the preview (_final_contour_nose_radius).
         contour_tool_num = final_contour_tool(
             float(roughing.get("fin_allowance", 0.010)), tool_def.tool_number, finish_tool_num)
-        if contour_tool_num != tool_def.tool_number:
+        # A facing-only block cuts with its one tool (issue #26 rev 3).
+        if contour_tool_num != tool_def.tool_number and not facing_only:
             if self._tool_resolver:
                 finish_tool_def = self._require_tool(finish_tool_num, block, "finishing")
             if finish_tool_def is None:
@@ -1967,11 +2208,18 @@ class ProgramTab(QWidget):
             self._stock_diameter, self._stock_x_start,
             self._stock_z_start, self._stock_z_end, self._stock_back_z,
             self._stock_x_park, self._stock_z_park,
+            self._face_stock_z, self._face_limit_x,
             self._rough_doc, self._rough_feed, self._rough_fin_allowance,
             self._rough_rpm,
             self._finish_passes, self._finish_doc, self._finish_feed,
             self._finish_rpm,
         ]
+
+        # A facing-only block has no contour, so no Operation Z End; it has its
+        # rectangle instead (issue #26)
+        if not self._face_profile.isChecked():
+            numeric_fields.remove(self._stock_z_end)
+            numeric_fields += [self._rect_xs, self._rect_xe, self._rect_zs, self._rect_ze]
 
         # Include pilot hole if in ID mode
         if self._block_type_combo.currentIndex() == 1:
@@ -1985,9 +2233,9 @@ class ProgramTab(QWidget):
             if not field.is_valid():
                 return False
 
-        # Must have at least one profile segment
+        # Must have at least one profile segment (not a facing-only block)
         segments = self._segment_list.get_segments()
-        if len(segments) < 1:
+        if len(segments) < 1 and self._face_profile.isChecked():
             return False
 
         return True
@@ -2756,7 +3004,12 @@ class ProgramTab(QWidget):
 
         try:
             stock_dia = self._stock_diameter.value()
-            z_start = self._stock_z_start.value()
+            # The bar's front: Stock face Z when the block faces it, else Z0 (the
+            # face is already there; issue #26).
+            faces = self._face_roughing.isChecked() or self._finish_with_facing.isChecked()
+            z_start = max(self._face_stock_z.value(), 0.0) if faces else 0.0
+            if not self._face_profile.isChecked():          # facing-only: Z start
+                z_start = max(self._rect_zs.value(), 0.0)
             z_end = self._stock_back_z.value()
             stock_r = stock_dia / 2.0
 
@@ -2901,7 +3154,9 @@ class ProgramTab(QWidget):
         # Ordered list of (field, label) for validation
         field_labels = [
             (self._stock_diameter, "Stock Diameter"),
-            (self._stock_z_start, "Z Start"),
+            (self._stock_z_start, "Approach Z"),
+            (self._face_stock_z, "Stock face Z"),
+            (self._face_limit_x, "Face limit X"),
             (self._stock_z_end, "Operation Z End"),
             (self._stock_back_z, "Stock Back Face"),
             (self._rough_doc, "Roughing DOC"),

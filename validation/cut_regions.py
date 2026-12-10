@@ -368,8 +368,17 @@ def _thick(g):
 def stock_polygon(stock, mode_id: bool):
     """The bar this block cuts, (r, z): from the axis (OD) or pilot hole (ID) to
     the stock radius, from the stock front (Z start) to Z end."""
-    from models.stock import stock_front_z
+    from models.stock import stock_front_z, facing_rect
     r_in = stock.pilot_hole_dia / 2.0 if mode_id else 0.0
+    rect = facing_rect(stock)
+    if rect is not None:
+        # A facing-only block (issue #26): the bar behind Z end, and up to
+        # Z start from X end out to the stock OD (OD) / from the pilot out to
+        # X end (ID). Beyond X end the face is taken as at Z end or open.
+        _xs, xe, zs, ze = rect
+        R = stock.diameter / 2.0
+        front = (box(r_in, ze, xe / 2.0, zs) if mode_id else box(xe / 2.0, ze, R, zs))
+        return unary_union([box(r_in, stock.z_end, R, ze), front])
     # Z start <= allowance means the face is already at Z0; the model then raises
     # z_start for approach clearance only (StockDef.face_at_z0) - no stock there.
     return box(r_in, stock.z_end, stock.diameter / 2.0, stock_front_z(stock))
@@ -470,7 +479,12 @@ def compute_sections(gcode: str, plan_result, uncut_outlines=()) -> CutSections:
     # it, passes end there and leave nose scallops on that artificial edge) and of
     # the contour's start point (with the face left on, that corner is concave).
     margin = 1.6 * tnr + THIN
-    judged = box(-10.0, pr.stock.z_end + margin, 10.0, 0.0)
+    from models.stock import facing_rect
+    rect = facing_rect(pr.stock)
+    # A facing-only block (issue #26) is judged over its whole rectangle, up to
+    # Z start: that is the material it is there to remove.
+    judged = box(-10.0, pr.stock.z_end + margin, 10.0,
+                 max(0.0, rect[2]) if rect is not None else 0.0)
     from geometry.tool_reach import densify_coords
     from geometry.zone_builder import profile_to_radius_coords
     start = densify_coords(profile_to_radius_coords(pr.profile))[0][0]

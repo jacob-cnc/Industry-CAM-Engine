@@ -16,7 +16,7 @@ from models.profile import SegmentType, CornerBreakType
 from models.tool import ToolDef, ToolDirection
 from models.program import ThreadingParams, GroovingParams, DrillingParams
 from models.results import ThreadPlan
-from models.stock import stock_front_z
+from models.stock import stock_front_z, facing_rect
 from models.constants import TOLERANCE, CONTOUR_FEED_IN_DIA
 
 
@@ -272,7 +272,30 @@ class GCodeWriter:
         lines.append("")
 
         # === FACE PASSES ===
-        if pr.face_passes:
+        facing = getattr(pr.stock, "facing", None)
+        if pr.face_passes and facing is not None and (facing.feed_direction.value == "z"
+                                                      or not facing.profile):
+            # Feed in Z columns and facing-only blocks (issue #26): each pass
+            # carries its whole motion (in from the clearance, the cut, 45 deg
+            # pull-off, back out), as planned and validated by the pipeline.
+            lines.append(f"; === FACE PASSES ({len(pr.face_passes)} passes, "
+                         f"feed in {facing.feed_direction.value.upper()}) ===")
+            for i, p in enumerate(pr.face_passes):
+                for move in p.moves:
+                    if move.move_type != MoveType.RAPID:
+                        what = (f"feed Z to {move.z:.4f}" if abs(move.x - self._x) < 1e-9
+                                else f"face cut to X{move.x:.4f}")
+                    elif move.z >= p.z_start - 1e-9:
+                        what = "clearance Z"
+                    elif abs(move.x - self._x) > 1e-9 and abs(move.z - self._z) > 1e-9:
+                        what = "45 deg pull-off"
+                    else:
+                        what = "rapid down in the cleared cut"
+                    line = self._emit_move(move, f"Face pass {i+1}: {what}")
+                    if line:
+                        lines.append(line)
+            lines.append("")
+        elif pr.face_passes:
             lines.append(f"; === FACE PASSES ({len(pr.face_passes)} passes) ===")
             lines.append(self._rapid(safe_x, pr.stock.z_start, f"Approach: {'Pilot hole' if is_id else 'Stock OD'}, Z_start"))
             self._x = safe_x
@@ -396,7 +419,22 @@ class GCodeWriter:
             lines.append(self._optional_stop("before the finish pass - measure, adjust wear"))
             lines.append("; === FINISH PASS (profile contour) ===")
 
+            facing_only = facing_rect(pr.stock) is not None
             for pass_number, p in enumerate(pr.finish_passes):
+                if facing_only:
+                    # A facing-only block's finish face pass carries its whole
+                    # motion, planned on the nose and programmed as the tip, G40
+                    # (pipeline._execute_facing_only, issue #26).
+                    label = ("Spring pass (repeat final face pass)" if p.is_spring_pass
+                             else f"Finish face pass {pass_number + 1}")
+                    lines.append(f"; {label}")
+                    whats = ("clearance Z over X end", "feed down at X end",
+                             "face cut to X start", "45 deg pull-off", "clearance Z")
+                    for move, what in zip(p.moves, whats):
+                        line = self._emit_move(move, f"{label}: {what}")
+                        if line:
+                            lines.append(line)
+                    continue
                 if pass_number > 0:
                     if not p.approach_moves:
                         raise ValueError(

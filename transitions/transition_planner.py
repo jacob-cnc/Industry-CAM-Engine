@@ -91,7 +91,16 @@ class TransitionPlanner:
             # We need to approach the first edge's START — which is where cutting begins.
             # For cleanup/finish, the pass start position is (x_level or first move X, z_start).
             # Use z_start as the Z approach (top of contour) and the first move's X as X target.
-            if to_pass.moves:
+            if (to_pass.moves and from_pass.pass_type == PassType.FINISH
+                    and to_pass.pass_type == PassType.FINISH
+                    and abs(to_pass.x_level - to_pass.moves[0].x) > TOLERANCE):
+                # A later finish pass that starts on the face (Finish with
+                # Facing, issue #26): link to above its face start at the
+                # approach clearance. The writer comes down from there to the
+                # comp entry; a link along the face level would run through
+                # the face allowance this pass is about to cut.
+                end_pos = (to_pass.x_level, stock.z_start)
+            elif to_pass.moves:
                 # The first move goes TO the first edge endpoint.
                 # The contour starts at z_start at the same X level.
                 first_move = to_pass.moves[0]

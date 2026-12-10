@@ -230,6 +230,7 @@ def tool_card_to_tool_def(card: ToolCardData) -> ToolDef:
         tip_angle = card.point_angle
     else:
         tip_angle = _tip_angle_from_angles(card.front_angle, card.back_angle)
+    spec = insert_spec(card)                # the insert's shape and IC
     return ToolDef(
         tool_number=card.tool_number,
         nose_radius=card.nose_radius,
@@ -249,6 +250,8 @@ def tool_card_to_tool_def(card: ToolCardData) -> ToolDef:
         is_reference=is_reference_card(card),
         reference_insert_on_real_tool=reference_insert_on_real_tool(card),
         card_type=card.tool_type,
+        insert_shape=spec.shape,
+        insert_ic=spec.ic,
     )
 
 

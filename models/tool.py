@@ -116,6 +116,37 @@ class ToolDef:
     # tools.tool_card_data.tool_card_to_tool_def; "" when the tool did not come
     # from a card. Read by BLOCK_REFUSED_CARD_TYPES (below).
     card_type: str = ""
+    # The insert's body shape (INSERT_SHAPES) and inscribed circle (inches) as
+    # the Tools tab knows them (tools.tool_card_data.insert_spec); "" / 0 when
+    # unknown (geometry/tool_outline then draws a nominal size). Read by the
+    # facing-only insert-body check (pipeline._facing_only_body_check).
+    insert_shape: str = ""
+    insert_ic: float = 0.0
+
+
+def insert_size_known(tool) -> bool:
+    """Does the tool card give the insert's body shape and IC? ("custom" is the
+    card's "shape not known" value, tools/insert_geometry_lookup.INSERT_SHAPE.)"""
+    return tool.insert_shape not in ("", "custom") and tool.insert_ic > 0.0
+
+
+def insert_size_refusal(tool) -> str:
+    """The plain refusal for a whole-insert check without a known insert."""
+    return (f"T{tool.tool_number} has no insert shape/size on its tool card; the "
+            "facing-only check needs them to make sure the insert body clears the work. "
+            "Enter the ISO code or the insert shape and IC on the Tools tab.")
+
+
+def insert_spec_of(tool) -> "InsertSpec":
+    """The true-scale insert of a ToolDef (geometry/tool_outline input): its
+    Q, nose radius, edge angles, and the card's shape and IC. No nominal
+    fallback (PR #33 re-review): an unknown shape or IC raises ValueError."""
+    if not insert_size_known(tool):
+        raise ValueError(insert_size_refusal(tool))
+    q = int(getattr(tool.orientation, "value", tool.orientation) or 0)
+    return InsertSpec(orientation=q, nose_radius=tool.nose_radius,
+                      front_angle=tool.front_angle, back_angle=tool.back_angle,
+                      shape=tool.insert_shape, ic=tool.insert_ic)
 
 
 # Tools-tab types of the on-center axial hole-making tools (F1, drilling).
