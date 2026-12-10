@@ -55,6 +55,10 @@ def _facing_params(facing, stock: dict):
         approach_z=float(stock.get("z_start", 0.1)),
         feed_direction=FaceFeed.Z if facing.get("feed_direction") == "z" else FaceFeed.X,
         profile=bool(facing.get("profile", True)),
+        rect_x_start=float(facing.get("rect_x_start", 1.0)),
+        rect_x_end=float(facing.get("rect_x_end", 0.0)),
+        rect_z_start=float(facing.get("rect_z_start", 0.05)),
+        rect_z_end=float(facing.get("rect_z_end", 0.0)),
     )
 
 
@@ -649,10 +653,33 @@ class ProgramTab(QWidget):
         self._face_profile = QCheckBox("Profile")
         self._face_profile.setChecked(True)
         self._face_profile.setToolTip(
-            "Off: a facing-only block. No profile segments; it faces from the stock OD "
-            "in (OD) or the pilot hole out (ID) to Face limit X, then finishes the face at "
-            "Z0 at the finish feed and speed, with this block's tool.")
+            "Off: a facing-only block. No profile segments; it faces the rectangle X start "
+            "to X end by Z start to Z end, starting at (X start, Z start), then finishes "
+            "the face at Z end at the finish feed and speed, with this block's tool.")
         form.addRow(self._face_profile)
+
+        # Facing-only rectangle (Profile off; owner ruling 2026-12-10, issue #26)
+        def _rect_field(label, default, suffix, lo, hi, tip):
+            field = NumericField(NumericFieldConfig(
+                min_value=lo, max_value=hi, decimals=4, default_value=default, suffix=suffix))
+            field.setToolTip(tip)
+            lab = QLabel(label)
+            form.addRow(lab, field)
+            return lab, field
+        self._rect_xs_label, self._rect_xs = _rect_field(
+            "X start:", 1.0, "dia", 0.0, 20.0,
+            "Where the cut begins: OD the outside (usually the stock OD), ID the bore "
+            "(usually the pilot hole). OD: larger than X end; ID: smaller.")
+        self._rect_xe_label, self._rect_xe = _rect_field(
+            "X end:", 0.0, "dia", 0.0, 20.0,
+            "Where the face stops: OD the inner diameter (0 faces the whole end), ID the "
+            "outer diameter.")
+        self._rect_zs_label, self._rect_zs = _rect_field(
+            "Z start:", 0.05, "in", -5.0, 5.0, "The raw face, where cutting begins.")
+        self._rect_ze_label, self._rect_ze = _rect_field(
+            "Z end:", 0.0, "in", -5.0, 5.0,
+            "The finished face (normally 0; negative faces to a depth). The finish face "
+            "pass cuts here.")
 
         self._face_roughing = QCheckBox("Face roughing")
         self._face_roughing.setChecked(True)
@@ -708,6 +735,10 @@ class ProgramTab(QWidget):
             "stock_face_z": self._face_stock_z.value(),
             "face_limit_x": self._face_limit_x.value(),
             "finish_with_facing": self._finish_with_facing.isChecked(),
+            "rect_x_start": self._rect_xs.value(),
+            "rect_x_end": self._rect_xe.value(),
+            "rect_z_start": self._rect_zs.value(),
+            "rect_z_end": self._rect_ze.value(),
         }
 
     def _set_facing_values(self, facing: dict) -> None:
@@ -719,6 +750,9 @@ class ProgramTab(QWidget):
         self._face_feed.setCurrentIndex(1 if facing.get("feed_direction") == "z" else 0)
         self._face_stock_z.set_value(facing.get("stock_face_z", self._face_stock_z._config.default_value))
         self._face_limit_x.set_value(facing.get("face_limit_x", self._face_limit_x._config.default_value))
+        for field, key in ((self._rect_xs, "rect_x_start"), (self._rect_xe, "rect_x_end"),
+                           (self._rect_zs, "rect_z_start"), (self._rect_ze, "rect_z_end")):
+            field.set_value(facing.get(key, field._config.default_value))
         self._refresh_facing_rows()
 
     def _refresh_facing_rows(self, *_):
@@ -732,7 +766,10 @@ class ProgramTab(QWidget):
             w.setVisible(fr)
         for w in (self._face_stock_z_label, self._face_stock_z,
                   self._face_limit_x_label, self._face_limit_x):
-            w.setVisible(fr or fwf)
+            w.setVisible(profile_on and (fr or fwf))
+        for w in (self._rect_xs_label, self._rect_xs, self._rect_xe_label, self._rect_xe,
+                  self._rect_zs_label, self._rect_zs, self._rect_ze_label, self._rect_ze):
+            w.setVisible(not profile_on)
         for w in (self._approach_x_label, self._stock_x_start):
             w.setVisible(not fwf)
         # Profile Off: no segments to enter (only for a profile block, whose
@@ -1027,6 +1064,8 @@ class ProgramTab(QWidget):
         self._face_feed.currentIndexChanged.connect(self._on_field_changed)
         self._face_stock_z.value_changed.connect(self._on_field_changed)
         self._face_limit_x.value_changed.connect(self._on_field_changed)
+        for field in (self._rect_xs, self._rect_xe, self._rect_zs, self._rect_ze):
+            field.value_changed.connect(self._on_field_changed)
 
         # Roughing fields
         self._rough_doc.value_changed.connect(self._on_field_changed)
@@ -2176,9 +2215,11 @@ class ProgramTab(QWidget):
             self._finish_rpm,
         ]
 
-        # A facing-only block has no contour, so no Operation Z End (issue #26)
+        # A facing-only block has no contour, so no Operation Z End; it has its
+        # rectangle instead (issue #26)
         if not self._face_profile.isChecked():
             numeric_fields.remove(self._stock_z_end)
+            numeric_fields += [self._rect_xs, self._rect_xe, self._rect_zs, self._rect_ze]
 
         # Include pilot hole if in ID mode
         if self._block_type_combo.currentIndex() == 1:
@@ -2967,6 +3008,8 @@ class ProgramTab(QWidget):
             # face is already there; issue #26).
             faces = self._face_roughing.isChecked() or self._finish_with_facing.isChecked()
             z_start = max(self._face_stock_z.value(), 0.0) if faces else 0.0
+            if not self._face_profile.isChecked():          # facing-only: Z start
+                z_start = max(self._rect_zs.value(), 0.0)
             z_end = self._stock_back_z.value()
             stock_r = stock_dia / 2.0
 
