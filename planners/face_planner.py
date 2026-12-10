@@ -106,7 +106,10 @@ class FacePlanner:
         z_current = z_top
         while z_current - z_bottom > TOLERANCE:
             z_current -= doc_radius
-            if z_current < z_bottom:
+            # The last level lands exactly on Z0 + the allowance (issue #26),
+            # never past it: one a hair above it (DOC dividing the depth in
+            # floating point) is that level, not a sliver left on the face.
+            if z_current < z_bottom + TOLERANCE:
                 z_current = z_bottom
             if z_current < z_front - TOLERANCE:
                 z_levels.append(z_current)
