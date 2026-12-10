@@ -530,5 +530,8 @@ def test_finish_only_with_face_roughing_runs_clean_in_linuxcnc():
     assert sections.not_removed.is_empty, sections.notes
     # the finish tool took only the allowance on the face: everything in front
     # of Z0 + the allowance was removed by the face passes (roughing tool)
+    # (judged from .001 above it: CI 48599638478 saw 1.8e-6 sq in of sweep noise
+    # right at the face passes' level; the defect being guarded took .029)
     from shapely.geometry import box
-    assert sections.finish.intersection(box(0.21, 0.0101, 0.59, 1.0)).area < 1e-6
+    above = sections.finish.intersection(box(0.21, 0.011, 0.59, 1.0))
+    assert above.area < 1e-6, (above.area, above.bounds)
