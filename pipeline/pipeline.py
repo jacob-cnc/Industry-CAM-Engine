@@ -709,10 +709,8 @@ def _execute_facing_only(profile: ClosedProfile, stock: StockDef, tool: ToolDef,
       feed, in the burr-free direction used by Finish with Facing: from X end
       to X start (OD X- to X+, ID X+ to X-), then straight out to the
       clearance. Uncompensated (a flat face is exact with tip programming and
-      the nose never crosses X end). At allowance 0 the last Feed in X level is
-      Z end and there is no finish pass (issue #31); with Feed in Z (its
-      columns leave nose scallops) or Face roughing off, one pass at Z end at
-      the roughing feed.
+      the nose never crosses X end). At allowance 0 it runs at the roughing
+      F/S (owner ruling 2026-12-10).
 
     Every cutting move is checked to lie in the rectangle and every rapid to be
     in front of Z start or in the rectangle (fail closed); rs274 runs the
@@ -742,22 +740,24 @@ def _execute_facing_only(profile: ClosedProfile, stock: StockDef, tool: ToolDef,
                    if facing.face_roughing else [])
 
     fin_r = roughing_params.fin_allowance / 2.0
+    # The finish face pass always runs, at allowance 0 too (at the roughing
+    # F/S, owner ruling 2026-12-10): its feed down at X end sweeps the nose
+    # scallops the Feed in X levels leave on the X end wall (rs274, CI
+    # 48607275260: .0018 wide at R .016) and those the columns leave on the face.
     finish_passes: List[TurningPass] = []
-    if (roughing_params.fin_allowance > 0 or not facing.face_roughing
-            or facing.feed_direction == FaceFeed.Z):
-        n = finishing_params.passes
-        for k in range(n):
-            level = ze + fin_r * (n - 1 - k) / n           # the last one exactly at Z end
-            finish_passes.append(TurningPass(
-                x_level=xe, z_start=level, z_end=level, pass_index=k, pass_type=PassType.FINISH,
-                moves=[ToolMove(move_type=MoveType.FEED, x=xs, z=level,
-                                feed=finishing_params.feed, pass_type=PassType.FINISH,
-                                pass_index=k)]))
-        if finishing_params.spring_pass:
-            last = finish_passes[-1]
-            finish_passes.append(_replace(
-                last, pass_index=n, is_spring_pass=True,
-                moves=[_replace(m, pass_index=n) for m in last.moves]))
+    n = finishing_params.passes
+    for k in range(n):
+        level = ze + fin_r * (n - 1 - k) / n           # the last one exactly at Z end
+        finish_passes.append(TurningPass(
+            x_level=xe, z_start=level, z_end=level, pass_index=k, pass_type=PassType.FINISH,
+            moves=[ToolMove(move_type=MoveType.FEED, x=xs, z=level,
+                            feed=finishing_params.feed, pass_type=PassType.FINISH,
+                            pass_index=k)]))
+    if finishing_params.spring_pass:
+        last = finish_passes[-1]
+        finish_passes.append(_replace(
+            last, pass_index=n, is_spring_pass=True,
+            moves=[_replace(m, pass_index=n) for m in last.moves]))
     exit_move = ToolMove(move_type=MoveType.RAPID, x=xs, z=z_clear, pass_type=PassType.TRANSITION)
     planned = []
     for k, p in enumerate(finish_passes):

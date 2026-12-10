@@ -150,26 +150,24 @@ def test_rectangle_invariants(side, feed, allow, ze, xe, doc_vs, passes, spring)
 
     # --- finish face passes: X end to X start, last at Z end, out to the clearance
     cuts = [p for p in plan.finish_passes if not p.is_spring_pass]
-    if allow == 0.0 and feed == FaceFeed.X:
-        assert cuts == []                       # the last level is Z end (issue #31)
-    else:
-        assert len(cuts) == passes
-        for k, p in enumerate(cuts):
-            level = ze + fin_r * (passes - 1 - k) / passes
-            assert p.z_start == pytest.approx(level, abs=1e-12)
-            assert (p.x_level, p.moves[-1].x) == (xe, xs)
-            assert (xs - xe) * away > 0                                  # OD X- to X+, ID X+ to X-
-            assert {m.feed for m in p.moves} == {ROUGH_FEED if allow == 0.0 else FINISH_FEED}
-            cc = p.comp_contour
-            assert cc.comp_code == "G40" and cc.start == (xe, level)
-            assert cc.z_clear == pytest.approx(z_clear)
-        assert cuts[-1].z_start == ze
-        springs = [p for p in plan.finish_passes if p.is_spring_pass]
-        assert len(springs) == int(spring)
-        for sp in springs:
-            assert [(m.x, m.z) for m in sp.moves] == [(m.x, m.z) for m in cuts[-1].moves]
-        last = plan.finish_passes[-1]
-        assert [(m.x, m.z) for m in last.retract_moves] == [(xs, z_clear)]
+    # always, allowance 0 too (owner ruling 2026-12-10)
+    assert len(cuts) == passes
+    for k, p in enumerate(cuts):
+        level = ze + fin_r * (passes - 1 - k) / passes
+        assert p.z_start == pytest.approx(level, abs=1e-12)
+        assert (p.x_level, p.moves[-1].x) == (xe, xs)
+        assert (xs - xe) * away > 0                                  # OD X- to X+, ID X+ to X-
+        assert {m.feed for m in p.moves} == {ROUGH_FEED if allow == 0.0 else FINISH_FEED}
+        cc = p.comp_contour
+        assert cc.comp_code == "G40" and cc.start == (xe, level)
+        assert cc.z_clear == pytest.approx(z_clear)
+    assert cuts[-1].z_start == ze
+    springs = [p for p in plan.finish_passes if p.is_spring_pass]
+    assert len(springs) == int(spring)
+    for sp in springs:
+        assert [(m.x, m.z) for m in sp.moves] == [(m.x, m.z) for m in cuts[-1].moves]
+    last = plan.finish_passes[-1]
+    assert [(m.x, m.z) for m in last.retract_moves] == [(xs, z_clear)]
     for m in plan.tool_moves:
         if m.move_type == MoveType.FEED:
             assert lo - 1e-9 <= m.x <= hi + 1e-9 and ze - 1e-9 <= m.z <= ZS + 1e-9, m
