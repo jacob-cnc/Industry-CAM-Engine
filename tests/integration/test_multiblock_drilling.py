@@ -53,10 +53,19 @@ PARK = (3.0, 3.0)
 
 
 def _table_path(d):
+    """The fixture table with EXTRA_TOOLS in place of any fixture row of the
+    same number (F18 put grooving tools at T5/T6), in tool-number order:
+    rs274's CHANGE_TOOL(n) reports the table row, and the checks compare it
+    with the tool number."""
     os.makedirs(d, exist_ok=True)
     path = os.path.join(d, "tool.tbl")
-    with open(TEST_TOOL_TABLE) as src, open(path, "w") as dst:
-        dst.write(src.read().rstrip("\n") + "\n" + EXTRA_TOOLS)
+    extra = EXTRA_TOOLS.splitlines()
+    numbers = {ln.split()[0] for ln in extra}
+    with open(TEST_TOOL_TABLE) as src:
+        rows = [ln for ln in src.read().splitlines() if ln.strip() and ln.split()[0] not in numbers]
+    rows = sorted(rows + extra, key=lambda ln: int(ln.split()[0][1:]))
+    with open(path, "w") as dst:
+        dst.write("\n".join(rows) + "\n")
     return path
 
 

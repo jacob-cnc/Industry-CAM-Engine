@@ -330,7 +330,9 @@ def test_reference_tool_is_refused_on_groove_and_thread_blocks(kind, monkeypatch
 
     def _no_planning(*a, **k):
         raise AssertionError("planned before the reference tool was refused")
-    monkeypatch.setattr(GroovingPlanner, "compute_plunge_positions", _no_planning)
+    # Generate plans a groove through corner_plunge_positions (F18); the
+    # groove panel's plunge count preview calls compute_plunge_positions.
+    monkeypatch.setattr(GroovingPlanner, "corner_plunge_positions", _no_planning)
     monkeypatch.setattr(ThreadingPlanner, "plan_thread", _no_planning)
     assert _resolver()(99).is_reference
     code, _errors, _notes, exceptions = _generate(_reference_blocks(kind), _resolver())
@@ -372,11 +374,12 @@ def test_test_run_program_passes_the_block_tool_checks():
 
 @needs_rs274
 def test_real_tool_rapid_into_material_is_refused_next_to_a_reference_tool():
-    """T99 profile, then a T3 groove whose rapid runs .1 into the part: the
-    groove's rapid is still checked and refuses the program."""
+    """T99 profile, then a T5 groove whose rapid runs .1 into the part: the
+    groove's rapid is still checked and refuses the program. (T5 is the
+    fixture's Grooving/Parting tool: since F18 a groove needs a grooving tool.)"""
     code, errors, notes, _raised = _generate(
         [_profile(1, OD_SEGS, tool=99),
-         _groove(2, tool=3, start_dia=0.7, z_start=-0.3, z_end=-0.35, depth=0.05)],
+         _groove(2, tool=5, start_dia=0.7, z_start=-0.3, z_end=-0.35, depth=0.05)],
         _resolver())
     assert code == ""
     assert any("grooving_od" in e and "into material" in e for e in errors), errors
