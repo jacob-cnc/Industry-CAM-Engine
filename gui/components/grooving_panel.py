@@ -58,6 +58,21 @@ class GroovingPanel(QWidget):
             min_value=0.1, max_value=8.0, decimals=4, default_value=1.000, suffix='"'))
         form1.addRow("Start Dia:", self._start_diameter)
 
+        # ID grooves only (F6, #16): the Z of the bottom of the pilot hole the
+        # groove is cut in. Blank = drilled through the stock.
+        self._pilot_depth = NumericField(NumericFieldConfig(
+            min_value=-12.0, max_value=0.0, decimals=4, default_value=-1.0, suffix='"',
+            placeholder="through", allow_blank=True))
+        self._pilot_depth.set_value(None)
+        self._pilot_depth.setToolTip(
+            "Z of the bottom of the pilot hole (full diameter, not the drill point). "
+            "Blank = drilled through the stock. A groove that reaches below it is refused.")
+        self._pilot_depth_label = QLabel("Pilot Depth:")
+        form1.addRow(self._pilot_depth_label, self._pilot_depth)
+        self._internal = False
+        self._pilot_depth_label.setVisible(False)
+        self._pilot_depth.setVisible(False)
+
         self._bottom_dia_label = QLabel("0.9000")
         self._bottom_dia_label.setStyleSheet(
             f"color: {COLORS['text_secondary']}; font-family: 'JetBrains Mono';"
@@ -140,6 +155,8 @@ class GroovingPanel(QWidget):
                       self._start_diameter, self._peck_depth, self._peck_retract,
                       self._feed, self._rpm]:
             field.value_changed.connect(self._on_field_changed)
+        self._pilot_depth.value_changed.connect(lambda _: self.params_changed.emit())
+        self._pilot_depth.cleared.connect(self.params_changed.emit)
         self._peck_check.toggled.connect(lambda _: self.params_changed.emit())
         self._tool_num.valueChanged.connect(lambda _: self._on_field_changed())
 
@@ -196,9 +213,19 @@ class GroovingPanel(QWidget):
     # Public data access
     # ------------------------------------------------------------------
 
+    def set_internal(self, internal: bool):
+        """ID groove (block type grooving_id) or OD: Pilot Depth is ID-only."""
+        self._internal = bool(internal)
+        self._pilot_depth_label.setVisible(self._internal)
+        self._pilot_depth.setVisible(self._internal)
+
     def get_values(self) -> dict:
-        """Return all field values as a dict for GroovingParams construction."""
-        return {
+        """Return all field values as a dict for GroovingParams construction.
+
+        "pilot_depth" is written only for an ID groove with a Pilot Depth; a
+        blank one (through) leaves the key out, so a program saved before F6
+        saves back byte-identical."""
+        values = {
             "groove_type": "parting" if self._is_parting else "single",
             "z_start": self._z_start.value(),
             "z_end": self._z_end.value(),
@@ -213,9 +240,14 @@ class GroovingPanel(QWidget):
             **({} if self._saved_blade_width is None
                else {"blade_width": self._saved_blade_width}),
         }
+        if self._internal and self._pilot_depth.value() is not None:
+            values["pilot_depth"] = self._pilot_depth.value()
+        return values
 
     def set_values(self, data: dict):
-        """Populate fields from a dict (for file load)."""
+        """Populate fields from a dict (for file load). A missing pilot_depth
+        (OD, through, or saved before F6) is blank, never the last block's."""
+        self._pilot_depth.set_value(data.get("pilot_depth"))
         if "z_start" in data:
             self._z_start.set_value(data["z_start"])
         if "z_end" in data:

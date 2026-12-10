@@ -100,6 +100,14 @@ checks pending, listed in the plan.
   tool is a grooving type with a blade width no wider than the groove; the
   groove panel shows that tool-table width read-only. R-015 closed; R-016
   (blade width not swept by the rapid check) open.
+- ID groove and ID thread blocks have a Pilot Depth (the Z of the pilot's
+  bottom; blank = drilled through, as every program saved before F6 loads). A
+  block whose deepest Z, as the G-code prints it, is below its Pilot Depth is
+  refused before it is planned (F6, `validate_id_pilot_depth`; equal passes;
+  software-verified only). An ID groove is measured on the same groove result
+  the writer emits (`planners.grooving_planner.groove_plunges`: the blade's
+  interval at each plunge for the Q's point; audit 1.1). Open: R-017 (ID
+  profiles and the rapid check still treat the pilot as through).
 - Runtime: non-blocking MDI (long moves no longer aborted - sim), red-button
   watcher thread, failures and LinuxCNC errors shown, Tuning tab reads HAL pins
   in-process (no halcmd storm), watchdog in the E-stop latch, override knobs live

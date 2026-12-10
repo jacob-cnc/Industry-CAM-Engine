@@ -62,6 +62,9 @@ class ToolOutline:
     ic: float                                # size drawn
     size_known: bool                         # False: drawn at a nominal size
     notes: List[str] = field(default_factory=list)
+    # Lowest Z of the insert body, from the kernel shape's bounding box (not
+    # the sampled outline); None for the groove / round outlines.
+    z_min: Optional[float] = None
 
     def translated(self, r: float, z: float) -> "ToolOutline":
         """The same outline with its controlled point at (r, z)."""
@@ -69,7 +72,8 @@ class ToolOutline:
             return (p[0] + r, p[1] + z)
         return ToolOutline([mv(p) for p in self.outline], mv(self.nose_centre),
                            self.nose_radius, [[mv(p) for p in e] for e in self.cutting_edges],
-                           self.ic, self.size_known, list(self.notes))
+                           self.ic, self.size_known, list(self.notes),
+                           None if self.z_min is None else self.z_min + z)
 
 
 # ---------------------------------------------------------------------------
@@ -211,7 +215,20 @@ def tool_outline(spec: InsertSpec) -> ToolOutline:
         outline.append(outline[0])
 
     cutting = _cutting_edges(edges, centre, r)
-    return ToolOutline(outline, centre, r, cutting, ic, size_known, notes)
+    z_min = placed.bounding_box().min.X            # kernel X = machine Z
+    return ToolOutline(outline, centre, r, cutting, ic, size_known, notes, z_min)
+
+
+def insert_reach_toward_chuck(spec: InsertSpec) -> Optional[float]:
+    """How far the insert body reaches toward the chuck (-Z) past its
+    controlled point, inches (>= 0), from the kernel shape (F6, PR #29
+    review). None when the tool table does not give the insert's size (IC 0:
+    the outline would be a nominal guess) or the shape has no kernel body.
+    Raises ValueError, as tool_outline does, for an insert it cannot build."""
+    outline = tool_outline(spec)
+    if not outline.size_known or outline.z_min is None:
+        return None
+    return max(0.0, -outline.z_min)
 
 
 def _cutting_edges(edges, centre: Point, r: float) -> List[List[Point]]:

@@ -9,10 +9,31 @@ Imports from: models/
 
 from typing import List
 
-from models.program import GroovingParams
+from models.program import GroovePlunges, GroovingParams
 from models.stock import StockDef
 from models.moves import ToolMove, MoveType, PassType
 from models.constants import TOLERANCE
+
+
+def groove_plunges(params: GroovingParams, tool) -> GroovePlunges:
+    """The ONE groove result for a groove block cut with a grooving tool
+    (audit 2026-12-10 item 1.1): the tool table's blade width
+    (ToolDef.blade_width, F18), the point the tool's Q names, the programmed
+    Z of each plunge (that point, GroovingPlanner.corner_plunge_positions)
+    and the blade's reach toward the chuck past it, from which
+    GroovePlunges.blade_at gives the physical blade interval. The writer
+    emits it and the pilot-depth check (F6) measures it.
+
+    Call only after validation.pre_planning_validator.validate_grooving_tool
+    passed: a grooving tool, a Q on the side being grooved, a blade width
+    and a groove at least one blade wide."""
+    from models.tool import groove_corner, groove_corner_z
+    w = float(tool.blade_width)
+    q = int(getattr(tool.orientation, "value", tool.orientation))
+    positions = GroovingPlanner().corner_plunge_positions(params.z_start, params.z_end, w, q)
+    return GroovePlunges(blade_width=w, orientation=q, corner=groove_corner(q),
+                         positions=tuple(positions),
+                         chuck_reach=w + groove_corner_z(q, w))
 
 
 class GroovingPlanner:

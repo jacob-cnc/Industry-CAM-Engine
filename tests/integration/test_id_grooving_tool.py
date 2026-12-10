@@ -32,12 +32,13 @@ def _groove_card(tool_type, q, blade=BLADE):
                         x_wear=0.0, z_wear=0.0, blade_width=blade)
 
 
-def _with_groove_tool(monkeypatch, tmp_path, card):
-    """Fixture table + the grooving tool, for the Program tab and for rs274."""
+def _with_groove_tool(monkeypatch, tmp_path, card, *more):
+    """Fixture table + the grooving tool (and any `more` cards), for the
+    Program tab and for rs274."""
     # In tool-number order: rs274's CHANGE_TOOL(n) reports the table row
     # (T5 after T99 would read back as 6), and the checks compare numbers.
     rows = [ln for ln in open(mb.TEST_TOOL_TABLE).read().splitlines() if ln.strip()]
-    rows.append(serialize_tool(card))
+    rows.extend(serialize_tool(c) for c in (card, *more))
     rows.sort(key=lambda ln: int(ln.split()[0][1:]))
     table = tmp_path / "with_groove.tbl"
     table.write_text("\n".join(rows) + "\n")

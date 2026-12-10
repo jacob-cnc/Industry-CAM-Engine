@@ -119,6 +119,39 @@ class GroovingParams:
 
 
 @dataclass(frozen=True)
+class GroovePlunges:
+    """The ONE groove result (audit 2026-12-10 item 1.1), made by
+    planners.grooving_planner.groove_plunges and consumed by the writer
+    (outputs/gcode_writer.write_grooving_block), the Generate note and the
+    pilot-depth check (validation.pre_planning_validator.
+    validate_id_groove_pilot_depth). Nobody recomputes any of it.
+
+    blade_width: the tool table's blade width, inches (F18).
+    orientation: the tool's Q; it names the programmed point (LinuxCNC).
+    corner: models.tool.groove_corner(orientation): "tailstock-side",
+        "chuck-side" or "centre".
+    positions: the programmed Z of each plunge (that point), inches.
+    chuck_reach: how far the blade extends toward the chuck (-Z) past the
+        programmed point, inches: the blade width for a tailstock-side
+        corner, 0 for a chuck-side corner, half of it for the centreline.
+    """
+    blade_width: float
+    orientation: int
+    corner: str
+    positions: tuple
+    chuck_reach: float
+
+    def blade_at(self, z: float) -> tuple:
+        """(z_min, z_max) of the blade when its programmed point is at z."""
+        return (z - self.chuck_reach, z - self.chuck_reach + self.blade_width)
+
+    @property
+    def blade_intervals(self) -> tuple:
+        """The blade's physical Z interval at each plunge, in plunge order."""
+        return tuple(self.blade_at(z) for z in self.positions)
+
+
+@dataclass(frozen=True)
 class DrillingParams:
     """A single on-center axial drilling operation (owner rulings 2026-12-09, PR #20).
 

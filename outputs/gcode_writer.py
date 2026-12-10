@@ -14,10 +14,11 @@ from models.results import PlanResult
 from models.moves import ToolMove, MoveType
 from models.profile import SegmentType, CornerBreakType
 from models.tool import ToolDef, ToolDirection
-from models.program import ThreadingParams, GroovingParams, DrillingParams
+from models.program import ThreadingParams, GroovingParams, GroovePlunges, DrillingParams
 from models.results import ThreadPlan
 from models.stock import stock_front_z, facing_rect
 from models.constants import TOLERANCE, CONTOUR_FEED_IN_DIA
+from models.gcode_format import coord_format
 
 
 class GCodeWriter:
@@ -39,8 +40,9 @@ class GCodeWriter:
         self._last_x_move: Optional[str] = None   # "rapid" / "feed" / "arc": last move that changed X
         self._n: int = 10
         self._metric: bool = False
-        self._conv: float = 1.0
-        self._fmt: str = "z.4f"   # z: never print -0.0000 (signed zero after rounding)
+        # models.gcode_format is the one print rule; write() and every
+        # write_*_block entry point reset these for their unit mode.
+        self._conv, self._fmt = coord_format("inch")
         self._ocode: int = 9000
         # Tool LinuxCNC has loaded at this point of the program (set by every
         # T M6 this writer emits). Multi-block programs decide tool changes
@@ -86,8 +88,7 @@ class GCodeWriter:
         # cannot follow). The Program tab shows them after Generate.
         self.notes: List[str] = []
         self._metric = unit_mode == "metric"
-        self._conv = 25.4 if self._metric else 1.0
-        self._fmt = "z.3f" if self._metric else "z.4f"
+        self._conv, self._fmt = coord_format(unit_mode)
         lines = []
 
         pr = plan_result
@@ -827,8 +828,7 @@ class GCodeWriter:
         """
         if plan.errors:
             raise ValueError("Threading plan has errors: " + "; ".join(plan.errors))
-        conv = 25.4 if unit_mode == "metric" else 1.0
-        fmt = "z.3f" if unit_mode == "metric" else "z.4f"
+        conv, fmt = coord_format(unit_mode)
 
         def n(v):
             return f"{v * conv:{fmt}}"
@@ -890,7 +890,7 @@ class GCodeWriter:
     # ------------------------------------------------------------------
 
     def write_grooving_block(
-        self, params: GroovingParams, plunge_positions: List[float], tool: ToolDef, stock_dia: float,
+        self, params: GroovingParams, plunges: GroovePlunges, tool: ToolDef, stock_dia: float,
         park_x: float = 3.0, park_z: float = 3.0, unit_mode: str = "inch",
         clear_x: Optional[float] = None,
     ) -> List[str]:
@@ -901,8 +901,9 @@ class GCodeWriter:
 
         Args:
             params: Grooving parameters.
-            plunge_positions: Z of each plunge from
-                 GroovingPlanner.compute_plunge_positions(...) (the writer only emits).
+            plunges: the groove result from planners.grooving_planner.
+                 groove_plunges (blade width, Q point, programmed plunge Z);
+                 the writer only emits it.
             tool: Grooving tool definition.
             stock_dia: Stock OD for safe retract.
             park_x: Park X position (diameter).
@@ -912,8 +913,7 @@ class GCodeWriter:
         Returns:
             List of G-code lines (strings).
         """
-        conv = 25.4 if unit_mode == "metric" else 1.0
-        fmt = "z.3f" if unit_mode == "metric" else "z.4f"
+        conv, fmt = coord_format(unit_mode)
 
         lines = []
         is_id = params.is_internal
@@ -933,14 +933,13 @@ class GCodeWriter:
         mode_str = "ID" if is_id else "OD"
         lines.append(f"; === {op_type} ({mode_str}, Z={params.z_start:{fmt}} to Z={params.z_end:{fmt}}) ===")
         lines.append(f"; Width: {groove_width * conv:{fmt}}, Depth: {params.groove_depth * conv:{fmt}}")
-        lines.append(f"; Blade: {params.blade_width * conv:{fmt}}")
-        from models.tool import ToolType, groove_point, groove_touch_off
-        if getattr(tool, "tool_type", None) == ToolType.GROOVING:
-            q = int(getattr(tool.orientation, "value", tool.orientation))
-            lines.append(f"; Programmed point: T{tool.tool_number} Q{q} {groove_point(q)} "
-                         f"of the blade - {groove_touch_off(q)}")
-            lines.append("; (since 2026-12-09 the point the Q names is programmed; before, "
-                         "every Q was programmed on the blade's +Z edge)")
+        lines.append(f"; Blade: {plunges.blade_width * conv:{fmt}}")
+        from models.tool import groove_point, groove_touch_off
+        q = plunges.orientation
+        lines.append(f"; Programmed point: T{tool.tool_number} Q{q} {groove_point(q)} "
+                     f"of the blade - {groove_touch_off(q)}")
+        lines.append("; (since 2026-12-09 the point the Q names is programmed; before, "
+                     "every Q was programmed on the blade's +Z edge)")
         lines.append(f"; Start Dia: {params.start_diameter * conv:{fmt}}, Bottom Dia: {params.bottom_diameter * conv:{fmt}}")
         if params.peck_enabled:
             lines.append(f"; Peck: {params.peck_depth * conv:{fmt}} depth, {params.peck_retract * conv:{fmt}} retract")
@@ -952,7 +951,7 @@ class GCodeWriter:
         # Spindle
         lines.append(self._line(f"S{params.spindle_rpm:.0f} M3", f"Grooving speed {params.spindle_rpm:.0f} RPM"))
 
-        positions = list(plunge_positions)
+        positions = list(plunges.positions)
         if clear_x is not None and positions:
             lines.extend(self.approach_via_clear_line(
                 safe_x, safe_x, positions[0], "Groove approach"))
@@ -1062,8 +1061,7 @@ class GCodeWriter:
             )
         # Match write(): the move helpers below format with self._conv / self._fmt.
         self._metric = unit_mode == "metric"
-        self._conv = 25.4 if self._metric else 1.0
-        self._fmt = "z.3f" if self._metric else "z.4f"
+        self._conv, self._fmt = coord_format(unit_mode)
         conv, fmt = self._conv, self._fmt
         unit = "mm" if self._metric else "in"
 
@@ -1194,8 +1192,7 @@ class GCodeWriter:
         self._feed, self._last_x_move = None, None
         self.notes = []
         self._metric = unit_mode == "metric"
-        self._conv = 25.4 if self._metric else 1.0
-        self._fmt = "z.3f" if self._metric else "z.4f"
+        self._conv, self._fmt = coord_format(unit_mode)
         unit_code = "G21" if self._metric else "G20"
         from outputs.engine_version import header_line
         lines = ["%", "", "; Industry CAM Engine - Generated Program", header_line(),
