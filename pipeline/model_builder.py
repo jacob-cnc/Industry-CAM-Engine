@@ -34,7 +34,6 @@ def build_from_fields(
     peck_length: Optional[float],
     spindle_rpm: float,
     finish_passes: int,
-    finish_doc_dia: float,
     finish_feed: float,
     tool_def: ToolDef,
     x_park: float = 3.0,
@@ -63,7 +62,6 @@ def build_from_fields(
         peck_length: Peck interval (inches) or None
         spindle_rpm: Spindle speed
         finish_passes: Number of finish passes
-        finish_doc_dia: Finish DOC (diameter)
         finish_feed: Finish feed rate
         tool_def: ToolDef from tool table
         x_park: X park position (diameter)

@@ -5,7 +5,6 @@ Renders the real Program tab offscreen and reads pixel colours: at high zoom,
 side and the cleanup/finish colour on the other, for OD and ID. That is the
 check the earlier shading never had (it drew the right data the wrong way)."""
 import os
-import shutil
 import sys
 
 import pytest
@@ -15,7 +14,7 @@ from PyQt5.QtWidgets import QApplication
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "integration"))
 from test_tool_reach import BAR, CNMG  # noqa: E402
 
-pytestmark = pytest.mark.skipif(shutil.which("rs274") is None, reason="LinuxCNC rs274 not installed")
+pytestmark = pytest.mark.needs_rs274
 _app = QApplication.instance() or QApplication([])
 
 

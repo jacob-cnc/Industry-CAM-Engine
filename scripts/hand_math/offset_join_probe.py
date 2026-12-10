@@ -38,7 +38,7 @@ def probe(path):
         z_start=st.get("z_start", 0.1), z_end=st["z_end"], stock_back_z=st["z_end"], mode="od",
         pilot_hole_dia=0.0, doc_dia=ro["doc_dia"], feed=ro["feed"], strategy="offset_contour",
         fin_allowance=ro["fin_allowance"], peck_enabled=False, peck_length=None, spindle_rpm=1000,
-        finish_passes=1, finish_doc_dia=0.002, finish_feed=0.003, finish_spring_pass=False,
+        finish_passes=1, finish_feed=0.003, finish_spring_pass=False,
         tool_def=tool, x_park=3, z_park=1, corner_breaks=[])
     zones = build_zones(p, s, tool, r)
     face = zones.finished_part

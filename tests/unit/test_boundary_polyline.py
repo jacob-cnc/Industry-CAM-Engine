@@ -32,7 +32,7 @@ def _zones(segments, z_end):
         segments=segments, stock_dia=2.0, x_start=0.0, z_start=0.1, z_end=z_end, stock_back_z=None,
         mode="od", pilot_hole_dia=0.0, doc_dia=0.05, feed=0.008, strategy="staircase",
         fin_allowance=0.01, peck_enabled=False, peck_length=None, spindle_rpm=1000, finish_passes=1,
-        finish_doc_dia=0.002, finish_feed=0.003, finish_spring_pass=False, tool_def=CNMG,
+        finish_feed=0.003, finish_spring_pass=False, tool_def=CNMG,
         x_park=3, z_park=1, corner_breaks=[])
     zones = build_zones(p, s, CNMG, r)
     return zones, ZoneQueryAPI(zones)

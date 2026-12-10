@@ -412,7 +412,6 @@ class TestModelBuilderQParsing:
             peck_length=None,
             spindle_rpm=1200.0,
             finish_passes=1,
-            finish_doc_dia=0.002,
             finish_feed=0.003,
             tool_def=_od_tool(),
         )
@@ -454,7 +453,6 @@ class TestModelBuilderQParsing:
             peck_length=None,
             spindle_rpm=1200.0,
             finish_passes=1,
-            finish_doc_dia=0.002,
             finish_feed=0.003,
             tool_def=_od_tool(),
         )

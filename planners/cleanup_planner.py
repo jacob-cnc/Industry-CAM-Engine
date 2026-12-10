@@ -249,21 +249,6 @@ class CleanupPlanner:
 
         return [cleanup_pass]
 
-        if not moves:
-            return []
-
-        cleanup_pass = TurningPass(
-            x_level=x_start_fin_dia,
-            z_start=stock.z_start,
-            z_end=min(m.z for m in moves),
-            pass_index=0,
-            pass_type=PassType.CLEANUP,
-            moves=moves,
-            swept_region=None,
-        )
-
-        return [cleanup_pass]
-
     @staticmethod
     def _face_level_extension(edge, z_face, x_min_dia, x_max_dia=None):
         """(X dia, Z) where the first cut, run backward along its start direction,

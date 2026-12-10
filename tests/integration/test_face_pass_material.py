@@ -9,7 +9,6 @@ Found in F2 (PR #21): an OD with X start 0 and Z start at or below the allowance
 got face passes in the air with the roughing tool."""
 import itertools
 import os
-import shutil
 import sys
 
 import pytest
@@ -20,7 +19,6 @@ from validation.cut_regions import part_polygon, stock_polygon
 sys.path.insert(0, os.path.dirname(__file__))
 from test_tool_reach import BAR, CNMG, _rows  # noqa: E402
 
-RS274 = shutil.which("rs274") is not None
 
 OD_STEP = dict(mode="od", rows=_rows(0.6, (0.6, -0.4), (1.0, -0.4), (1.0, -1.0)),
                stock=1.4, pilot=0.0, tool=CNMG, x_starts=(0.0, 0.6, 1.0, 1.4, 1.6))
@@ -38,7 +36,7 @@ def _run(shape, x_start, z_start, fin, strategy="staircase"):
         z_end=min(x["z"] for x in shape["rows"]), stock_back_z=None, mode=shape["mode"],
         pilot_hole_dia=shape["pilot"], doc_dia=0.06, feed=0.008, strategy=strategy,
         fin_allowance=fin, peck_enabled=False, peck_length=None, spindle_rpm=1000.0,
-        finish_passes=1, finish_doc_dia=0.002, finish_feed=0.003, finish_spring_pass=False,
+        finish_passes=1, finish_feed=0.003, finish_spring_pass=False,
         tool_def=shape["tool"], x_park=3.0, z_park=1.0, corner_breaks=[])
     res = execute(p, s, shape["tool"], r, f)
     assert res.plan_result is not None, [v.message for v in res.validations]
@@ -100,7 +98,7 @@ def test_stock_proud_of_z0_is_still_faced(shape, x_start):
     assert all(a > 1e-9 for a in _removed_per_pass(pr))
 
 
-@pytest.mark.skipif(not RS274, reason="LinuxCNC rs274 not installed")
+@pytest.mark.needs_rs274
 @pytest.mark.parametrize("shape,x_start,z_start", (
     (OD_STEP, 0.0, 0.0), (OD_STEP, 0.0, 0.005), (OD_STEP, 1.6, 0.1), (OD_STEP, 0.0, 0.1),
     (ID_BORE, 1.0, 0.0), (ID_BORE, 1.2, 0.1)))

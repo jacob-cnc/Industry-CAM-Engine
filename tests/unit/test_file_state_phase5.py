@@ -55,6 +55,7 @@ def _generate(tab):
         tab._on_generate_clicked()
 
 
+@pytest.mark.needs_rs274
 def test_save_after_generate_writes_that_program(program_tab, tmp_path):
     _generate(program_tab)
     assert program_tab._last_gcode_text
@@ -64,6 +65,7 @@ def test_save_after_generate_writes_that_program(program_tab, tmp_path):
     assert not list(tmp_path.glob(".*.tmp"))
 
 
+@pytest.mark.needs_rs274
 def test_edit_after_generate_then_save_moves_old_ngc_aside(program_tab, tmp_path):
     _generate(program_tab)
     path = str(tmp_path / "part.json")
@@ -79,6 +81,7 @@ def test_edit_after_generate_then_save_moves_old_ngc_aside(program_tab, tmp_path
     assert "renamed" in warn.call_args[0][2]
 
 
+@pytest.mark.needs_rs274
 def test_blocked_generate_leaves_no_program_to_save(program_tab, tmp_path):
     _generate(program_tab)
     assert program_tab._last_gcode_text
@@ -92,6 +95,7 @@ def test_blocked_generate_leaves_no_program_to_save(program_tab, tmp_path):
     assert not (tmp_path / "new.ngc").exists()
 
 
+@pytest.mark.needs_rs274
 def test_resave_unchanged_program_keeps_its_ngc(program_tab, tmp_path):
     _generate(program_tab)
     path = str(tmp_path / "part.json")

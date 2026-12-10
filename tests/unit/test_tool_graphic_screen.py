@@ -141,7 +141,7 @@ def _sim_table(tmp_path):
     return path
 
 
-@pytest.mark.skipif(__import__("shutil").which("rs274") is None, reason="rs274 not installed")
+@pytest.mark.needs_rs274
 def test_sim_draws_each_move_with_its_own_tool(tmp_path):
     from gui.components.sim_viewer import SimViewerWidget, build_sim_moves
     from outputs.gcode_parser import parse as parse_gcode
@@ -162,7 +162,7 @@ def test_sim_draws_each_move_with_its_own_tool(tmp_path):
         assert gt.outline is moves[i].graphic[0] and gt.position() == pytest.approx((r, z))
 
 
-@pytest.mark.skipif(__import__("shutil").which("rs274") is None, reason="rs274 not installed")
+@pytest.mark.needs_rs274
 def test_sim_without_g43_shows_the_dot_with_the_reason(tmp_path):
     from gui.components.sim_viewer import build_sim_moves
     prog = _SIM_PROG.replace("T4 M6 G43", "T4 M6")
@@ -170,7 +170,7 @@ def test_sim_without_g43_shows_the_dot_with_the_reason(tmp_path):
     assert moves[0].graphic[0] is None and "G43" in moves[0].graphic[1]
 
 
-@pytest.mark.skipif(__import__("shutil").which("rs274") is None, reason="rs274 not installed")
+@pytest.mark.needs_rs274
 def test_sim_interpreter_error_is_shown(tmp_path):
     from gui.components.sim_viewer import build_sim_moves
     moves, note = build_sim_moves(_SIM_PROG.replace("G1 Z-0.3", "G2 Z-0.3"), _sim_table(tmp_path))
@@ -204,7 +204,7 @@ def _loaded_viewer(tmp_path, prog=_MAT_PROG):
     return v, moves
 
 
-@pytest.mark.skipif(__import__("shutil").which("rs274") is None, reason="rs274 not installed")
+@pytest.mark.needs_rs274
 def test_sim_material_steps_through_the_cut(tmp_path):
     v, moves = _loaded_viewer(tmp_path)
     run = v._material
@@ -221,7 +221,7 @@ def test_sim_material_steps_through_the_cut(tmp_path):
     assert stock - run.after[-1].area == pytest.approx(0.05 * 0.5, abs=3e-4)
 
 
-@pytest.mark.skipif(__import__("shutil").which("rs274") is None, reason="rs274 not installed")
+@pytest.mark.needs_rs274
 def test_sim_material_needs_the_header_stock(tmp_path):
     from gui.components.sim_viewer import SimViewerWidget, build_sim_moves
     from outputs.gcode_parser import parse as parse_gcode
@@ -233,7 +233,7 @@ def test_sim_material_needs_the_header_stock(tmp_path):
     assert v._material_worker is None and "no stock" in v.material_note()
 
 
-@pytest.mark.skipif(__import__("shutil").which("rs274") is None, reason="rs274 not installed")
+@pytest.mark.needs_rs274
 def test_live_material_only_while_cutting(tmp_path):
     v, moves = _loaded_viewer(tmp_path)
     c = _card(iso_code="CNMG431")

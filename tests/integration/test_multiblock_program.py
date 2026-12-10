@@ -30,10 +30,9 @@ import subprocess
 import pytest
 from PyQt5.QtWidgets import QApplication
 
-from tests.fixture_paths import TEST_TOOL_TABLE, machine_file
+from tests.fixture_paths import TEST_TOOL_TABLE, machine_file, RS274
 
 _app = QApplication.instance() or QApplication([])
-RS274 = shutil.which("rs274")
 
 # --------------------------------------------------------------------------
 # Block builders (the saved-program JSON format, version 2)
@@ -233,19 +232,23 @@ def stray_rapids(code, stock_dia, pilot_dia, face_z=0.0):
 def _check_all(code, tmp_path, expect_tools, stock_dia=1.0, pilot_dia=0.0):
     probs = structure_problems(code)
     probs += [f"stray rapid: {r}" for r in stray_rapids(code, stock_dia, pilot_dia)]
-    if RS274:
-        run, canon = rs274(code, tmp_path)
-        if "PROGRAM_END" not in canon:
-            tail = (run.stdout + run.stderr).strip().splitlines()[-2:]
-            probs.append(f"rs274 did not reach the program end: {tail}")
-        if tool_changes(canon) != expect_tools:
-            probs.append(f"LinuxCNC tool changes {tool_changes(canon)}, expected {expect_tools}")
+    assert RS274, "_check_all runs the program in rs274: mark the test @pytest.mark.needs_rs274"
+    run, canon = rs274(code, tmp_path)
+    if "PROGRAM_END" not in canon:
+        tail = (run.stdout + run.stderr).strip().splitlines()[-2:]
+        probs.append(f"rs274 did not reach the program end: {tail}")
+    if tool_changes(canon) != expect_tools:
+        probs.append(f"LinuxCNC tool changes {tool_changes(canon)}, expected {expect_tools}")
     assert not probs, "\n".join(probs) + "\n\n--- program ---\n" + code
 
 
 # --------------------------------------------------------------------------
-# Tests
+# Tests (every one generates through the Program tab, which fails closed
+# without rs274, and runs the program in rs274)
 # --------------------------------------------------------------------------
+
+pytestmark = pytest.mark.needs_rs274
+
 
 def test_two_profile_blocks_run_to_the_end(tmp_path):
     """A1a/A1d: the 2nd profile's % no longer ends the program; unique N/O."""

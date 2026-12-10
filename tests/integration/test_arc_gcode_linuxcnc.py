@@ -28,12 +28,11 @@ from outputs.gcode_parser import parse
 from outputs.gcode_writer import GCodeWriter
 from pipeline.model_builder import build_from_fields
 from pipeline.pipeline import execute
-from tests.fixture_paths import machine_file
+from tests.fixture_paths import machine_file, RS274
 
 _app = QApplication.instance() or QApplication([])
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-RS274 = shutil.which("rs274")
 
 CNMG = ToolDef(tool_number=4, nose_radius=0.016, tip_angle=80.0, edge_length=0.375,
                orientation=ToolOrientation(2), direction=ToolDirection.RIGHT,
@@ -49,7 +48,7 @@ def _fields(segments, corner_breaks, mode, stock_dia, z_end, pilot=0.0, x_start=
              z_end=z_end, stock_back_z=None, mode=mode, pilot_hole_dia=pilot,
              doc_dia=0.04, feed=0.006, strategy="staircase", fin_allowance=0.01,
              peck_enabled=False, peck_length=None, spindle_rpm=1000.0, finish_passes=1,
-             finish_doc_dia=0.002, finish_feed=0.003, finish_spring_pass=False,
+             finish_feed=0.003, finish_spring_pass=False,
              tool_def=CNMG if mode == "od" else BAR, x_park=2.0, z_park=1.0,
              corner_breaks=corner_breaks)
     f.update(over)
@@ -83,7 +82,7 @@ def _id_gch_fillet():
     return _fields(segs, breaks, "id", 4.0, -0.56, pilot=2.95, x_start=2.95,
                    z_start=0.1, stock_back_z=-1.0, doc_dia=0.035, feed=0.01,
                    fin_allowance=0.003, spindle_rpm=64.0, finish_passes=2,
-                   finish_doc_dia=0.0015, finish_feed=0.008, x_park=2.5)
+                   finish_feed=0.008, x_park=2.5)
 
 
 CASES = {"od_nx_part": _od_nx_part, "id_gch_fillet": _id_gch_fillet}
@@ -174,7 +173,7 @@ def _rs274(tmp_path, code):
     return proc.stdout + proc.stderr, canon
 
 
-@pytest.mark.skipif(RS274 is None, reason="LinuxCNC rs274 not installed")
+@pytest.mark.needs_rs274
 @pytest.mark.parametrize("case", sorted(CASES))
 def test_linuxcnc_runs_every_arc(tmp_path, case):
     _, code = _generate(CASES[case]())
@@ -183,7 +182,7 @@ def test_linuxcnc_runs_every_arc(tmp_path, case):
     assert canon.count("ARC_FEED") >= len(re.findall(r"^N\d+ G0[23] ", code, re.M))
 
 
-@pytest.mark.skipif(RS274 is None, reason="LinuxCNC rs274 not installed")
+@pytest.mark.needs_rs274
 def test_linuxcnc_arc_matches_internal_geometry(tmp_path):
     """Without cutter comp, every ARC_FEED must have the planner's centre and
     sweep the same way (minor arc, same end) as the internal move."""
@@ -255,7 +254,7 @@ def test_concave_fillet_larger_than_nose_radius_keeps_its_arc():
     assert not w.notes
 
 
-@pytest.mark.skipif(RS274 is None, reason="LinuxCNC rs274 not installed")
+@pytest.mark.needs_rs274
 @pytest.mark.parametrize("radius", [0.010, 0.016, 0.030])
 def test_linuxcnc_runs_concave_fillet_around_nose_radius(tmp_path, radius):
     _, code = _generate(_od_step_with_concave_fillet(radius))
