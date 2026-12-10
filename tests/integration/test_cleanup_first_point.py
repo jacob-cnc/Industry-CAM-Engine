@@ -6,8 +6,8 @@ used to run from X start straight to the contour's SECOND point: a face chamfer
 was cut as a shallower bevel (the finish pass took the rest), and with no
 finish allowance the pass was a cone (PR #21 refused those). It now feeds
 inward along the face level to the first point; comp treats that leg as air
-and enters at the contour start the usual way (straight down the wall, or
-collinear with a sloped first cut).
+and enters at the contour start straight down: the wall line, or onto a face
+chamfer's start (owner 2026-12-10, tests/integration/test_chamfer_drop_entry.py).
 
 Invariant, for any X start inside / at / outside the first point: the cleanup
 tip path passes through the contour start and from there IS the contour the

@@ -10,7 +10,9 @@ writer's, unchanged (each one's history is in its comment):
     face leads, an OD drop onto the face, a lead over an already-finished face);
   * comp entry: straight down the wall line; for an OD contour starting with
     a face (or at the centre) one nose radius before the start (+.002 past
-    centre); collinear with a sloped first cut;
+    centre); collinear with a sloped first cut, except an OD face chamfer
+    approached from an X start outside it: straight down onto its start
+    (owner 2026-12-10);
   * a sliver first move is protected by ending the entry higher, in air;
   * arc pieces are re-joined (the kernel splits arcs <= 90 deg);
   * concave arcs no larger than the nose radius are cut as sharp corners;
@@ -35,7 +37,7 @@ from geometry.kernel import line_intersection, short_sweep
 from models.constants import CONTOUR_FEED_IN_DIA  # noqa: F401  (documented: the writer's feed-in)
 from models.moves import MoveType
 from models.results import CompContour, SharpenedCorner
-from models.tool import ToolDirection
+from models.tool import ToolDirection, nose_centre_offset
 
 Point = Tuple[float, float]
 
@@ -84,6 +86,7 @@ def plan_comp_contour(moves, start: Point, tool, is_id: bool, z_clear_stock: flo
 
     # Contour start: skip approach artefacts at the head of the pass.
     k, px, pz = 0, sx, sz
+    od_air_lead = False          # an OD inward lead from X start was skipped as air
     while k < len(moves) and moves[k].move_type in (MoveType.FEED, MoveType.RAPID):
         mv = moves[k]
         if abs(mv.x - px) < 1e-9 and abs(mv.z - pz) < 1e-9:   # zero length
@@ -127,6 +130,7 @@ def plan_comp_contour(moves, start: Point, tool, is_id: bool, z_clear_stock: flo
         if not is_id and mostly_radial and mv.x < px - 1e-9 and (face_at_z0 or in_front):
             px, pz = mv.x, mv.z
             k += 1
+            od_air_lead = True
             continue
         tiny_axial = abs(mv.x - px) < 1e-9 and 0 < abs(mv.z - pz) < max(2.0 * r, 0.005)
         nxt_radial = (k + 1 < len(moves) and abs(moves[k + 1].z - mv.z) < 1e-9)
@@ -184,7 +188,24 @@ def plan_comp_contour(moves, start: Point, tool, is_id: bool, z_clear_stock: flo
     # lead (a face move .001 off level) would be extended almost flat and
     # far out - that sent an entry to X18.2 (caught 2026-11-11, never released).
     collinear = False
-    if (comp_code != "G40" and not od_face_entry and first is not None
+    # OD X start outside a face chamfer's start (the lead in from X start was
+    # skipped as air above): owner 2026-12-10, come down at the chamfer start's
+    # X from +Z, straight -Z onto it, then along the chamfer - whether or not a
+    # facing pass ran before. With comp on the programmed entry X is the
+    # contour point; LinuxCNC makes the -Z-to-chamfer corner an inside corner,
+    # which needs only R*tan(angle/2) of the entry (<= R up to a 90 deg turn;
+    # the entry is >= 2R + COMP_ENTRY_MARGIN, checked below). Replaces the
+    # collinear entry there; X start at or inside the chamfer start is unchanged.
+    chamfer_drop = (not is_id and od_air_lead and not od_face_entry and first is not None
+                    and first.move_type == MoveType.FEED
+                    and first.x > px + 1e-9 and first.z < pz - 1e-9)
+    if chamfer_drop and comp_code == "G40" and r > 0.0:
+        # Comp off: LinuxCNC drives the imaginary tip. Put the nose's lowest X
+        # on the chamfer start's X (nose centre one R outside it); for the OD
+        # corners Q1/Q2/Q6 that tip X IS the chamfer start's X.
+        entry_x = px + 2.0 * (r - nose_centre_offset(tool)[0])
+        od_face_entry = abs(entry_x - px) > 1e-9   # then step onto the chamfer start
+    if (comp_code != "G40" and not od_face_entry and not chamfer_drop and first is not None
             and first.move_type == MoveType.FEED
             and abs(first.x - px) > 1e-9 and first.z < pz - 1e-9):
         ur, uz = (first.x - px) / 2.0, first.z - pz
@@ -198,6 +219,16 @@ def plan_comp_contour(moves, start: Point, tool, is_id: bool, z_clear_stock: flo
                 entry_x, entry_z = px, pz
 
     contour = merge_arc_pieces(moves[k:], (px, pz))
+    if chamfer_drop:
+        # The cleanup's chamfer can arrive in two collinear pieces (the
+        # face-level extension, then the offset edge). LinuxCNC ends the entry
+        # R*tan(angle/2) along the chamfer; a first piece shorter than that
+        # would be run backwards after the corner. Cut it as one line.
+        while (len(contour) > 1 and contour[0].move_type == MoveType.FEED
+               and contour[1].move_type == MoveType.FEED
+               and abs(contour[1].feed - contour[0].feed) < 1e-12
+               and _collinear_on((px, pz), contour[0], contour[1])):
+            contour = contour[1:]
     sharpened: List[SharpenedCorner] = []
     if comp_code != "G40":
         contour, sharpened = sharpen_small_concave_arcs(contour, (px, pz), r, comp_code, label)
@@ -233,6 +264,17 @@ def plan_comp_contour(moves, start: Point, tool, is_id: bool, z_clear_stock: flo
                        start=(px, pz), entry=(entry_x, entry_z), z_clear=z_clear,
                        collinear=collinear, face_entry=od_face_entry,
                        contour=tuple(contour), sharpened=tuple(sharpened), lead_out=lead)
+
+
+def _collinear_on(start: Point, a, b, tol: float = 1e-6) -> bool:
+    """Do the lines start->a and a->b run on one line, the same way?"""
+    d1 = ((a.x - start[0]) / 2.0, a.z - start[1])
+    d2 = ((b.x - a.x) / 2.0, b.z - a.z)
+    l1, l2 = math.hypot(*d1), math.hypot(*d2)
+    if l1 < 1e-9 or l2 < 1e-9:
+        return False
+    cross = (d1[0] * d2[1] - d1[1] * d2[0]) / (l1 * l2)
+    return abs(cross) < tol and d1[0] * d2[0] + d1[1] * d2[1] > 0.0
 
 
 def merge_arc_pieces(moves, start: Point, tol: float = 1e-6) -> list:
