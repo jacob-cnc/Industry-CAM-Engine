@@ -315,17 +315,126 @@ def test_run_rs274_refuses_a_table_the_tool_check_rejects(tmp_path, monkeypatch)
         run_rs274("M2\n", [_t4()], cfg.ini_path, str(tmp_path / "gone.tbl"))
 
 
+# ----------------------------- tool offsets in the replay (PR #34 review blocker)
+
+def _canon_two_tools(ox, oz):
+    """The reviewer's probe, rs274's format: T4 (zero offset) cuts and goes to
+    park X3 Z3 (r 1.5); T1 M6 G43 with offset (ox, oz); first rapid to X1.2 Z.1."""
+    return "\n".join([
+        "    1 N..... USE_LENGTH_UNITS(CANON_UNITS_INCHES)",
+        "    2 N00002 SELECT_TOOL(4)",
+        "    3 N00002 CHANGE_TOOL(4)",
+        "    4 N00002 USE_TOOL_LENGTH_OFFSET(0.0000 0.0000 0.0000, 0.0000 0.0000 0.0000, 0.0000 0.0000 0.0000)",
+        "    5 N00003 STRAIGHT_TRAVERSE(0.6000, 0.0000, 0.1000, 0.0000, 0.0000, 0.0000)",
+        "    6 N00004 STRAIGHT_FEED(0.6000, 0.0000, -0.5000, 0.0000, 0.0000, 0.0000)",
+        "    7 N00005 STRAIGHT_TRAVERSE(1.5000, 0.0000, 3.0000, 0.0000, 0.0000, 0.0000)",
+        "    8 N00006 SELECT_TOOL(1)",
+        "    9 N00006 CHANGE_TOOL(1)",
+        f"   10 N00007 USE_TOOL_LENGTH_OFFSET({ox:.4f} 0.0000 {oz:.4f}, 0.0000 0.0000 0.0000, "
+        "0.0000 0.0000 0.0000)",
+        "   11 N00008 STRAIGHT_TRAVERSE(0.6000, 0.0000, 0.1000, 0.0000, 0.0000, 0.0000)",
+        "   12 N00009 STRAIGHT_TRAVERSE(1.5000, 0.0000, 3.0000, 0.0000, 0.0000, 0.0000)",
+        "   13 N00010 PROGRAM_END()"])
+
+
+def _first_after_change(moves, tool):
+    return next(mv for mv in moves if mv.tool == tool)
+
+
+@pytest.mark.parametrize("ox,oz", [(0.0, 0.0), (0.15, 0.4), (-0.05, -0.3)])
+def test_replay_starts_the_first_rapid_where_the_new_tools_tip_is(ox, oz):
+    """G43 moves the controlled point by (old - new) with the slides still
+    (interp_convert.cc convert_tool_length_offset): the first rapid after the
+    change starts at park - offset, and every programmed endpoint is unchanged."""
+    from validation.cut_regions import parse_canon
+    moves = parse_canon(_canon_two_tools(ox, oz))
+    first = _first_after_change(moves, 1)
+    assert first.rapid and first.pts[0] == pytest.approx((1.5 - ox, 3.0 - oz))
+    assert first.pts[-1] == pytest.approx((0.6, 0.1))                  # programmed tip, unchanged
+    zero = parse_canon(_canon_two_tools(0.0, 0.0))
+    assert [mv.pts[-1] for mv in moves] == [mv.pts[-1] for mv in zero]
+    assert [mv.pts for mv in moves if mv.tool == 4] == [mv.pts for mv in zero if mv.tool == 4]
+
+
+def test_replay_zero_offsets_are_unchanged():
+    """Offline the table has zero offsets: the replay is the plain endpoint chain."""
+    from validation.cut_regions import parse_canon
+    moves = parse_canon(_canon_two_tools(0.0, 0.0))
+    chain = [((0.6, 0.1), (0.6, -0.5)), ((0.6, -0.5), (1.5, 3.0)), ((1.5, 3.0), (0.6, 0.1)),
+             ((0.6, 0.1), (1.5, 3.0))]
+    assert [(mv.pts[0], mv.pts[-1]) for mv in moves] == chain
+
+
+def _collision_canon(monkeypatch, ox, oz):
+    import validation.rapid_collision as rc  # imports run_rs274 by name
+    monkeypatch.setattr(rc, "run_rs274", lambda gcode, tools, *a, **k: _canon_two_tools(ox, oz))
+
+
+def test_a_live_offset_that_puts_the_first_rapid_into_material_is_refused(monkeypatch):
+    """Same program, same bar (r .5, Z0..-1): at zero offset the first rapid
+    after the change is clear; with T1 offset X1.2 Z3.5 its tip starts at
+    (r .3, Z-.5), inside the bar, and the rapid is an error."""
+    import dataclasses
+
+    from shapely.geometry import box
+
+    from validation.rapid_collision import check_program_rapids, operator_findings
+    t4 = _t4()
+    tools = {4: t4, 1: dataclasses.replace(t4, tool_number=1)}      # two OD turning tools
+    bar = box(0.0, -1.0, 0.5, 0.0)
+    _collision_canon(monkeypatch, 0.0, 0.0)
+    errors, _ = operator_findings(check_program_rapids("", tools, bar))
+    assert errors == []
+    _collision_canon(monkeypatch, 1.2, 3.5)
+    reports = check_program_rapids("", tools, bar)
+    errors, _ = operator_findings(reports)
+    first = next(r for r in reports if r.start == pytest.approx((2 * 0.3, -0.5)))
+    assert first.collides and errors and "into material" in errors[0], errors
+
+
 @needs_rs274
-def test_online_live_table_passes_and_rs274_reads_its_offsets(tmp_path, monkeypatch):
-    """Offsets differing from the repo copy: the check runs on the live table
-    (rs274 reports its offsets) and the program still passes."""
-    from validation.cut_regions import run_rs274
-    cfg = _online(tmp_path, lambda t: t.replace("T4 P4 X+0.000000 Z+0.000000", "T4 P4 X+0.150000 Z+0.400000"))
-    out = _generate(monkeypatch, [_profile_block()], cfg)
+def test_rs274_frame_endpoints_are_tips_and_g43_shifts_the_start(tmp_path):
+    """LinuxCNC's own interpreter: a STRAIGHT_TRAVERSE endpoint is the programmed
+    tip whatever the offset; USE_TOOL_LENGTH_OFFSET prints the table value
+    (X radius); the replay's first rapid after G43 starts at park - offset."""
+    from validation.cut_regions import parse_canon, run_rs274
+    prog = "G18 G20 G7 G90 G49\nG0 X3.0 Z3.0\nT4 M6\nG43\nG0 X1.0 Z0.1\nG0 X3.0 Z3.0\nM2\n"
+    runs = {}
+    for name, edit in (("zero", None),
+                       ("live", lambda t: t.replace("T4 P4 X+0.000000 Z+0.000000",
+                                                    "T4 P4 X+0.150000 Z+0.400000"))):
+        d = tmp_path / name
+        d.mkdir()
+        cfg = _online(d, edit)
+        canon = run_rs274(prog, [_t4()], cfg.ini_path, cfg.tool_table_path)
+        traverses = [ln.split("STRAIGHT_TRAVERSE(")[1] for ln in canon.splitlines()
+                     if "STRAIGHT_TRAVERSE(" in ln]
+        runs[name] = (canon, traverses, parse_canon(canon))
+    assert runs["zero"][1] == runs["live"][1]                 # same endpoints in the canon
+    off = [ln for ln in runs["live"][0].splitlines() if "USE_TOOL_LENGTH_OFFSET" in ln][-1]
+    v = [float(a) for a in re.split(r"[,\s]+", off.split("(")[1].rstrip(")").strip()) if a]
+    assert (v[0], v[2]) == pytest.approx((0.15, 0.4))
+    zero, live = (_first_after_change(runs[k][2], 4) for k in ("zero", "live"))
+    assert zero.pts[0] == pytest.approx((1.5, 3.0)) and live.pts[0] == pytest.approx((1.35, 2.6))
+    assert zero.pts[-1] == live.pts[-1] == pytest.approx((0.5, 0.1))
+
+
+@needs_rs274
+def test_online_live_offsets_pass_and_a_crashing_offset_is_refused(tmp_path, monkeypatch):
+    """Through Generate: live T4 at X.15 Z.4 still passes; a live T4 offset that
+    puts its tip inside the bar at the tool change (X1.2 Z3.5 from park X3 Z3)
+    is refused by the rapid check, which passed it with zero offsets."""
+    (tmp_path / "ok").mkdir()
+    (tmp_path / "crash").mkdir()
+    ok = _online(tmp_path / "ok",
+                 lambda t: t.replace("T4 P4 X+0.000000 Z+0.000000", "T4 P4 X+0.150000 Z+0.400000"))
+    out = _generate(monkeypatch, [_profile_block()], ok)
     assert out.code, out.errors
-    canon = run_rs274(out.code, [_t4()], cfg.ini_path, cfg.tool_table_path)
-    offsets = [ln for ln in canon.splitlines() if "USE_TOOL_LENGTH_OFFSET" in ln]
-    assert offsets and any(re.search(r"\b0\.4(000)?\b", ln) for ln in offsets), offsets
+    crash = _online(tmp_path / "crash",
+                    lambda t: t.replace("T4 P4 X+0.000000 Z+0.000000", "T4 P4 X+1.200000 Z+3.500000"))
+    out = _generate(monkeypatch, [_profile_block()], crash)
+    assert out.code == ""
+    assert any("A rapid" in e and "into material" in e for e in out.errors), out.errors
 
 
 @needs_rs274

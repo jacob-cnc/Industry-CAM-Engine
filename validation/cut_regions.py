@@ -233,12 +233,41 @@ def _canon_arc_points(start, end, centre, rot):
     return [start] + [arc.point_at(k / n) for k in range(1, n)] + [end]
 
 
+_TOOL_OFFSET = re.compile(r"USE_TOOL_LENGTH_OFFSET\(([^)]*)\)")
+
+
 def parse_canon(canon: str) -> List[CanonMove]:
-    """Moves from rs274 canonical output (X is a radius there)."""
+    """Moves from rs274 canonical output (X is a radius there).
+
+    Frame, and tool offsets, as LinuxCNC 2.9.6 does them (audit 1.4; source in
+    reference/linuxcnc-2.9.6-source/src/emc/rs274ngc/interp_convert.cc):
+    - STRAIGHT_TRAVERSE / STRAIGHT_FEED / ARC_FEED carry the CONTROLLED POINT
+      in the program frame: the interpreter's current_x/z (convert_straight
+      passes find_ends' end_x/end_z). That is the tip of the tool with its
+      table offset applied; the controller adds the work and tool offsets to
+      get the slide position (machine = program + offsets). So each endpoint
+      is where the active tool's tip really is.
+    - G43 / G49 emits USE_TOOL_LENGTH_OFFSET(new) and then
+      (convert_tool_length_offset) moves current_x/z by (old - new): the
+      slides do not move, the controlled point jumps. On this lathe's manual
+      changer T M6 moves nothing, so after T M6 G43 the new tool's tip is at
+      (where the slides stopped) - new offset. The first move after it starts
+      from there: pos is shifted by (old - new) here, exactly as the
+      interpreter does. Offline (a table at zero offsets) nothing shifts.
+    - The offset printed is in program units, like the coordinates (X radius)."""
     moves: List[CanonMove] = []
     pos: Optional[Tuple[float, float]] = None
+    offset = (0.0, 0.0)                           # active tool offset (r, z)
     section, tool, block = "other", 0, ""
     for line in canon.splitlines():
+        m = _TOOL_OFFSET.search(line)
+        if m:
+            v = [float(a) for a in re.split(r"[,\s]+", m.group(1).strip()) if a]
+            new = (v[0], v[2])                    # x y z, a b c, u v w
+            if pos is not None:
+                pos = (pos[0] + offset[0] - new[0], pos[1] + offset[1] - new[1])
+            offset = new
+            continue
         m = re.search(r'COMMENT\("ICAM_BLOCK (\w+)"\)', line)
         if m:
             block = m.group(1)
