@@ -148,10 +148,11 @@ def test_x_start_between_the_chamfer_and_the_stock():
 
 
 def test_x_start_at_the_chamfer_start_keeps_the_collinear_entry():
-    """No lead in from outside the chamfer: unchanged (collinear)."""
+    """No lead in from outside the chamfer (allowance 0, X start AT it): the
+    final contour keeps its collinear entry, unchanged."""
     res, _tool_ = _generate(0.0, "staircase", x_start=CHAMFER_X)
-    (cleanup,) = res.plan_result.cleanup_passes
-    assert cleanup.comp_contour.collinear
+    (final,) = _contour_passes(res.plan_result)
+    assert final.comp_contour.collinear
 
 
 def _plan(tool, start=(1.4, 0.001)):
