@@ -136,8 +136,16 @@ def test_nose_stays_in_the_rectangle_and_finishes_it_exactly(side, q, feed, allo
     lo, hi = sorted((xs / 2.0, xe / 2.0))
     if side == "od" and xe == 0.0:
         lo = 0.0
-    # the clearance: the nose in front of Z start (+ the approach), or in the rectangle
-    allowed = unary_union([box(lo, ze, hi, 10.0), box(-10.0, ZS, 10.0, 10.0)])
+    # the clearance: the nose in front of Z start (+ the approach), or in the
+    # rectangle; beyond an X start at the bar edge is air too (the nose starts
+    # outside the bar there, so the edge has no lip)
+    allowed = [box(lo, ze, hi, 10.0), box(-10.0, ZS, 10.0, 10.0)]
+    edge_r = (SIDES[side]["stock"] if side == "od" else SIDES[side]["pilot"]) / 2.0
+    if side == "od" and xs / 2.0 >= edge_r - 1e-9:
+        allowed.append(box(edge_r, ze, 10.0, 10.0))
+    if side == "id" and xs / 2.0 <= edge_r + 1e-9:
+        allowed.append(box(-10.0, ze, edge_r, 10.0))
+    allowed = unary_union(allowed)
     material = _material(side, xs, xe, ze)
     first = _centres(tool, plan.tool_moves[:1])[0]
     assert first[1] - R >= ZS - 1e-9                           # starts in front of the face

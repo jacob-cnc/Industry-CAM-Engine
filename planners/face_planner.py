@@ -197,7 +197,8 @@ class FacePlanner:
         ``bar_hi``: the bar's radial extent (DIAMETER).
         """
         R = tool.nose_radius
-        c_xs, c_xe = rect_nose_limits(tool, mode, x_start, x_end)
+        c_xs, c_xe = rect_nose_limits(tool, mode, x_start, x_end,
+                                      bar_hi if mode == MachiningMode.OD else bar_lo)
         away = 1.0 if mode == MachiningMode.OD else -1.0      # toward X start
         zb = z_end + params.fin_allowance / 2.0
         if z_start - zb <= TOLERANCE:
@@ -317,17 +318,26 @@ class FacePlanner:
         return passes
 
 
-def rect_nose_limits(tool: ToolDef, mode: MachiningMode, x_start: float, x_end: float):
+def rect_nose_limits(tool: ToolDef, mode: MachiningMode, x_start: float, x_end: float,
+                     bar_edge: float):
     """(X start limit, X end limit) of a facing-only block as NOSE-CENTRE radii
     (issue #26, PR #33 re-review): the nose circle tangent to X start and to
-    X end, never across them. An OD X end on the centreline is the exception:
-    the nose centre goes to the axis (the far side of it is the same face,
-    already cut), or it would leave a nib of the nose radius's height there."""
+    X end, never across them. ``bar_edge``: the stock OD (OD) / pilot hole
+    (ID), DIAMETER.
+
+    Two exceptions, both where the far side is air or the same face:
+    - X start at or beyond the bar edge (nothing stands beyond it): the nose
+      starts wholly outside the bar (OD) / inside the pilot (ID), or tangent
+      inside X start it would leave a lip the nose radius high at the edge;
+    - an OD X end on the centreline: the nose centre goes to the axis (the far
+      side is the same face, already cut), or it would leave a nib there."""
     R = tool.nose_radius
-    xs_r, xe_r = x_start / 2.0, x_end / 2.0
+    xs_r, xe_r, edge_r = x_start / 2.0, x_end / 2.0, bar_edge / 2.0
     if mode == MachiningMode.OD:
-        return xs_r - R, (0.0 if xe_r <= TOLERANCE / 2.0 else xe_r + R)
-    return xs_r + R, xe_r - R
+        c_xs = max(xs_r - R, edge_r + R) if xs_r >= edge_r - TOLERANCE / 2.0 else xs_r - R
+        return c_xs, (0.0 if xe_r <= TOLERANCE / 2.0 else xe_r + R)
+    c_xs = min(xs_r + R, edge_r - R) if xs_r <= edge_r + TOLERANCE / 2.0 else xs_r + R
+    return c_xs, xe_r - R
 
 
 def rect_tip(tool: ToolDef, centre_r: float, centre_z: float):

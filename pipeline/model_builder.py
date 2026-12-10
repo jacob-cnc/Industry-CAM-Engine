@@ -244,11 +244,11 @@ def _facing_only_fields(facing, mode, stock_dia, pilot_hole_dia, stock_back_z, d
     if not isfinite(back) or back >= ze - TOLERANCE:
         raise ValueError(
             f"The stock back face (Z{back:+.4f}) must be behind Z end ({ze:+.4f}).")
-    _check_facing_tool(tool, mode, xs, xe)
     # The finished part: the bar behind Z end, and (when X start is inside the
     # bar) the ring beyond X start up to Z start, which this block leaves - the
     # gouge check then sees a nose crossing X start (PR #33 re-review).
     edge = pilot_hole_dia if is_id else stock_dia
+    _check_facing_tool(tool, mode, xs, xe, edge)
     beyond = (xs > edge + TOLERANCE) if is_id else (xs < edge - TOLERANCE)
     pts = ([(xe, ze), (xs, ze), (xs, zs), (edge, zs), (edge, back)] if beyond
            else [(xe, ze), (edge, ze), (edge, back)])
@@ -282,7 +282,8 @@ def facing_orientations(mode: MachiningMode) -> list:
                   if dz <= 0 and (dr, dz) != (0, 0) and (dr >= 0 if is_id else dr <= 0))
 
 
-def _check_facing_tool(tool, mode: MachiningMode, x_start: float, x_end: float) -> None:
+def _check_facing_tool(tool, mode: MachiningMode, x_start: float, x_end: float,
+                       bar_edge: float) -> None:
     """Refuse, before planning, a tool a facing-only block can't face with:
     an orientation outside facing_orientations, or a nose too wide for the
     rectangle (its nose must fit between X start and X end without crossing
@@ -302,7 +303,7 @@ def _check_facing_tool(tool, mode: MachiningMode, x_start: float, x_end: float) 
             f"T{tool.tool_number} is Q{q}: {why}. A facing-only {side} block faces with the "
             f"corner pointing toward the chuck or straight in: Q{', Q'.join(map(str, ok))}. "
             f"Choose a tool with one of those orientations.")
-    c_xs, c_xe = rect_nose_limits(tool, mode, x_start, x_end)
+    c_xs, c_xe = rect_nose_limits(tool, mode, x_start, x_end, bar_edge)
     away = -1.0 if mode == MachiningMode.ID else 1.0
     if (c_xs - c_xe) * away <= TOLERANCE:
         raise ValueError(

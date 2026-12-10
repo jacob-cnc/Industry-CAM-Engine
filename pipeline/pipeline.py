@@ -745,7 +745,7 @@ def _execute_facing_only(profile: ClosedProfile, stock: StockDef, tool: ToolDef,
                                            bar_lo, stock.diameter)
                    if facing.face_roughing else [])
 
-    c_xs, c_xe = rect_nose_limits(tool, profile.mode, xs, xe)
+    c_xs, c_xe = rect_nose_limits(tool, profile.mode, xs, xe, edge)
     fin_r = roughing_params.fin_allowance / 2.0
     feed = finishing_params.feed
 
