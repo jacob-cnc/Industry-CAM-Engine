@@ -113,20 +113,60 @@ class FinishPlanner:
             raise ValueError("Multiple finish cuts require a kernel query and explicit finish allowance.")
         if finish_allowance_dia is not None:
             FinishingParams.doc_from_allowance(finish_allowance_dia, finishing_params.passes)
+        # Finish with Facing (issue #26): every finish cutting pass starts on the
+        # face and runs along it into the profile, the face at that pass's
+        # offset (Z0 + its remaining allowance / 2), and a spring pass repeats
+        # the final pass, face leg included. OD: X start inside the first point
+        # (not a contour from the centre, which the centre entry handles); ID:
+        # the block's Finish with Facing. One pass without a spring pass was
+        # already built this way; with more (PR #33 review) the face leg was
+        # dropped and the face kept the cleanup's allowance.
+        face_leg = ((mode == MachiningMode.ID and stock.facing is not None
+                     and stock.facing.finish_with_facing)
+                    or (mode == MachiningMode.OD and segments[0].x > TOLERANCE
+                        and stock.x_start < segments[0].x - TOLERANCE))
+        single = finishing_params.passes == 1 and not finishing_params.spring_pass
         passes = []
         for index in range(finishing_params.passes):
-            if index == finishing_params.passes - 1:
+            last = index == finishing_params.passes - 1
+            x_level = z_start = None
+            if last:
                 pass_moves = moves
             else:
                 remaining = finish_allowance_dia * (finishing_params.passes - index - 1) / finishing_params.passes
                 edges = zone_query.profile_offset_edges(profile, remaining)
-                pass_moves = self._moves_from_edges(edges, finishing_params)
+                if face_leg:
+                    # The cleanup's face lead at this allowance (same rules: OD
+                    # out from X start + allowance, ID in from X start -
+                    # allowance, a face chamfer reached by its first cut run
+                    # back to the face level), on this pass's unclipped contour.
+                    from planners.cleanup_planner import CleanupPlanner
+                    from models.params import RoughingParams, RoughingStrategy
+                    lead = CleanupPlanner().plan(
+                        zone_query, tool,
+                        RoughingParams(doc_dia=finish_allowance_dia, feed=finishing_params.feed,
+                                       strategy=RoughingStrategy.STAIRCASE,
+                                       fin_allowance=remaining),
+                        stock, mode, profile, edges=edges)
+                    if len(lead) != 1:
+                        raise RuntimeError(
+                            f"Finish cutting pass {index + 1}: the face lead at allowance "
+                            f"{remaining:.4f} produced {len(lead)} contours. This is an engine "
+                            "fault - report it with this program's inputs.")
+                    pass_moves = [replace(m, pass_type=PassType.FINISH) for m in lead[0].moves]
+                    x_level, z_start = lead[0].x_level, lead[0].z_start
+                else:
+                    pass_moves = self._moves_from_edges(edges, finishing_params)
             pass_moves = [replace(move, pass_index=index) for move in pass_moves]
             if not pass_moves:
                 raise RuntimeError("Finish contour has no cutting moves.")
+            if x_level is None:
+                if single or (face_leg and last):
+                    x_level, z_start = stock.x_start, approach_z
+                else:
+                    x_level, z_start = pass_moves[0].x, max(stock.z_start, pass_moves[0].z)
             passes.append(TurningPass(
-                x_level=stock.x_start if finishing_params.passes == 1 and not finishing_params.spring_pass else pass_moves[0].x,
-                z_start=approach_z if finishing_params.passes == 1 and not finishing_params.spring_pass else max(stock.z_start, pass_moves[0].z),
+                x_level=x_level, z_start=z_start,
                 z_end=min(move.z for move in pass_moves),
                 pass_index=index, pass_type=PassType.FINISH, moves=pass_moves,
             ))

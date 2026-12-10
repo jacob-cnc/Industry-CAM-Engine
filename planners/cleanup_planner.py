@@ -46,8 +46,15 @@ class CleanupPlanner:
         stock: StockDef,
         mode: MachiningMode,
         profile: ClosedProfile = None,
+        *,
+        edges=None,
     ) -> List[TurningPass]:
         """Generate cleanup at the finish-allowance boundary.
+
+        ``edges``: the offset contour to lead into, instead of the clipped
+        kernel offset at the allowance (the finish planner's intermediate
+        Finish with Facing passes, issue #26: the same face lead on the
+        finish pass's own contour).
 
         OD and ID both use the kernel's open profile offset
         (ZoneQueryAPI.profile_offset_edges) with wire clipping, preserving
@@ -123,8 +130,9 @@ class CleanupPlanner:
         # finished part at an outward step to the stock OD — an OD profile
         # ending mid-bar, e.g. a turned stub with its step face drawn.)
         # Artificial stock closures must not replace or erase real shoulders.
-        edges = zone_query.profile_offset_edges(
-            profile, params.fin_allowance, z_min=stock.z_end + fin_allowance_radius)
+        if edges is None:
+            edges = zone_query.profile_offset_edges(
+                profile, params.fin_allowance, z_min=stock.z_end + fin_allowance_radius)
         if not edges:
             raise RuntimeError(f"{mode.name} cleanup produced no contour for the requested profile.")
         if any(edge.edge_type not in ("LINE", "ARC") for edge in edges):

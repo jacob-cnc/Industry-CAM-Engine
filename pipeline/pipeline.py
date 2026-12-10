@@ -193,6 +193,15 @@ def _execute(
             f"allowance zone {'empty' if schedule.rough_only else 'not empty'}. "
             "This is an engine fault - report it with this program's inputs.")
     all_validations.extend(schedule.notes)
+    face_refusal = _finish_only_face_refusal(schedule, stock, roughing_params)
+    if face_refusal is not None:
+        all_validations.append(face_refusal)
+        return PipelineResult(
+            plan_result=None,
+            validations=all_validations,
+            warnings_overridden=False,
+            status=PipelineStatus.BLOCKED_BY_ERROR,
+        )
     if schedule.nothing_to_cut:
         return PipelineResult(
             plan_result=None,
@@ -816,6 +825,32 @@ def _execute_facing_only(profile: ClosedProfile, stock: StockDef, tool: ToolDef,
         status=PipelineStatus.SUCCESS_WITH_WARNINGS if has_warnings else PipelineStatus.SUCCESS)
 
 
+def _finish_only_face_refusal(schedule, stock: StockDef, roughing_params: RoughingParams):
+    """The finish only ever takes the finish allowance on the face (PR #33
+    review). In a finish-only schedule (the allowance covers the whole
+    removal) there is no cleanup to take the face stock above Z0 + the
+    allowance: with Face roughing on the face passes do it (roughing tool,
+    roughing feed and speed, step 4 runs them in every schedule); with it off
+    there is nothing to, so the program is refused here, before planning."""
+    facing = getattr(stock, "facing", None)
+    if (not schedule.finish_only or facing is None or facing.face_roughing
+            or not facing.finish_with_facing or stock.face_at_z0):
+        return None
+    fin_r = roughing_params.fin_allowance / 2.0
+    return ValidationResult(
+        severity=Severity.ERROR, category="planning",
+        message=(f"The face has {facing.stock_face_z:.4f} of stock in front of Z0 (Stock face Z "
+                 f"{facing.stock_face_z:+.4f}), but the finish takes only the finish allowance "
+                 f"on the face ({fin_r:.4f}). This finish allowance covers the whole removal, "
+                 f"so there is no roughing or cleanup pass to take the rest, and Face roughing "
+                 f"is off."),
+        recommendation=("Turn on Face roughing (the face passes take the face down to Z0 + the "
+                        "allowance with the roughing tool), or set Stock face Z to the actual "
+                        "bar end."),
+        consequence="No program is generated.",
+    )
+
+
 def _face_columns(stock: StockDef) -> bool:
     """Is face roughing planned as Feed in Z columns (issue #26)?"""
     facing = getattr(stock, "facing", None)
@@ -929,7 +964,11 @@ def _plan_comp_contours(all_passes, profile, stock, tool, finish_tool, zone_quer
         end = _comp_contour_end(plan)
     for n, i in enumerate(finishes):
         p = out[i]
-        if n == 0:
+        # A finish pass that starts on the face (Finish with Facing, issue #26)
+        # is planned from its face start; its link ends above it at the
+        # approach clearance (transitions/transition_planner.py).
+        face_start = bool(p.moves) and abs(p.x_level - p.moves[0].x) > TOLERANCE
+        if n == 0 or (face_start and p.approach_moves):
             start = (p.x_level, p.z_start)
         elif p.approach_moves:
             start = (p.approach_moves[-1].x, p.approach_moves[-1].z)
