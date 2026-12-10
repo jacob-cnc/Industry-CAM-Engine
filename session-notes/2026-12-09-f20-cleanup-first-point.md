@@ -108,3 +108,82 @@ Z0 with facing off"); it is not decided here.
 
 Revert the PR's merge into `gate/2026-12-09`. No HAL, INI, tool table or
 offset changes.
+
+## 2026-12-10: owner ruling, chamfer entry straight down from +Z
+
+**Ruling (Jacob, 2026-12-10).** Z is always touched off on the faced end, so
+the face is at Z0 and nothing stands in front of Z0 inside X start. When X
+start is the stock OD and the profile starts with a face chamfer, the approach
+comes in at the X of the chamfer's face-side point, in front of the face, then
+straight -Z onto the chamfer start, then along the chamfer, whether or not a
+facing pass ran before. With comp on the programmed point is the contour point;
+with comp off (tip programming) the nose offset applies. This replaces the
+collinear entry for that case, for the cleanup and the finish pass.
+
+**Change.** `planners/comp_contour.py`: when an OD inward lead from X start was
+skipped as air and the first cut is a chamfer (outward, toward the chuck), the
+collinear entry is not used. Comp enters straight down at the contour start X
+from `z_clear = max(Z start, start Z + 2R + .010)`. With comp off and a nose
+radius (a neutral tool), the tip X puts the nose's lowest X on the chamfer
+start's X: `X + 2(R - nose_centre_offset_r)`, which is the chamfer X for every
+OD corner (Q1/Q2/Q6). A chamfer the cleanup carries in two collinear pieces
+(the face-level extension, then the offset edge) is cut as one line, so
+LinuxCNC's inside-corner clip never runs a piece backwards.
+
+**Scope chosen (Inferred, consistent rule).** It keys on "the lead in from X
+start was skipped", so it covers X start at the stock and X start anywhere
+outside the chamfer start (e.g. X1.3 on a 1.4 bar), and the cleanup of an X
+start exactly at the chamfer start when there is an allowance (its offset start
+X1.1041 lies inside X start + fin X1.110). X start exactly at the chamfer start
+with allowance 0 (no lead) keeps its collinear entry, as on 1412915.
+
+**45 deg example** (stock 1.4, X start 1.4, chamfer X1.1 Z0 -> X1.2 Z-.05,
+T4 Q2 .016, allowance .010, Z start .05), Verified on the twin:
+
+| pass | de2873f | this change |
+|---|---|---|
+| cleanup | `G00 X1.0201 Z.047`, G42, `G01 X1.1041 Z.005`, `X1.1071 Z.0035`, `X1.2100 Z-.0479` | `G01 X1.1041 Z.05` (comp off), G42, `G01 X1.1041 Z.005`, `X1.2100 Z-.0479` |
+| finish | `G00 X1.0160 Z.042`, G42, `G01 X1.1000 Z0` | `G01 X1.1000 Z.05` (comp off), G42, `G01 X1.1000 Z0`, `X1.2000 Z-.05` |
+
+**Corner check.** The -Z entry turning onto a chamfer at angle a from the Z axis
+is an inside corner for G42. LinuxCNC clips the entry by R*tan(a/2) (its own
+test, `interp_queue.cc` move_endpoint_and_flush, mirrored by
+`check_concave_corners`); the entry is >= 2R + .010, so it is always reachable up
+to a = 90 deg. Planned and posted for a = 30/45/60 deg x R .004/.016/.031 x
+allowance 0/.002/.010 x both strategies x X start 1.4 and 1.3 (108 programs);
+rs274 runs them in CI (`tests/integration/test_chamfer_drop_entry.py`).
+
+**What the inside corner leaves (Inferred, LinuxCNC comp geometry).** With the
+nose tangent to both the entry line and the chamfer, the nose cannot reach the
+chamfer's face-side corner itself. The sliver left at that edge is at most
+R(1 - sqrt(1 - tan^2(a/2))) cos a thick, normal to the chamfer: about .0005
+(30 deg), .0010 (45 deg), .0015 (60 deg) for R .016; about double for R .031. The collinear entry reached
+the corner. The cut-region check does not judge within 1.6 TNR of the contour
+start (an existing exclusion), so CI cannot see it either way. Measure the edge
+at the Gate.
+
+**Arc starts: not changed** (identical to de2873f in every sampled case). With
+X start at the stock and an arc first (X1.0 Z0 -> X1.2 Z-.1 R.1, tangent to the
+face), the lead is skipped as air and comp already enters straight down at the
+arc's face-side X: cleanup `G01 X1.0 Z.05` (comp off), G42, `G01 X1.0 Z.005`,
+`G03 X1.21 Z-.1 I0 K-.105`; finish the same at Z0, `G03 X1.2 Z-.1 I0 K-.1`.
+That is already the ruling's motion (approach at the start's X from +Z, -Z
+onto it, then along the edge), so the same rule fits and nothing needed
+changing. The arc leaves the face heading +X, so the -Z entry makes a 90 deg
+inside corner there too; by the same comp geometry the nose leaves a sliver
+under about .001 at that edge for R .016 (Inferred).
+
+**Motion vs de2873f** (emitted G-code, comments and header lines stripped):
+
+- 360-case grid: 288 identical (every X start 0 case, OD straight at the stock,
+  every ID case); 72 changed, exactly the OD face chamfer with X start at the
+  stock (both strategies, all allowances, 1/2 tools, 1/2 finish passes or a
+  spring pass, Z start .05 and 0). Only the cleanup/finish approach and entry
+  change.
+- 72 test-file inputs (straight / chamfer / arc x X start inside / at / outside
+  x allowance 0/.002/.010 x both strategies x Z start .05/0): 52 identical;
+  changed: chamfer outside (12 of 12) and chamfer at with allowance .002/.010
+  (8, cleanup only). Refusals identical (arc at, allowance 0: 4).
+- Chamfer angle set (108): all changed (all chamfer starts with X start outside).
+- Saved programs in the repo (17 that post with `tests/fixtures/tool.tbl`, 4
+  refused identically): identical.
