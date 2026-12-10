@@ -292,13 +292,6 @@ def _feed_speed(per_rev, feed, rpm, sync_pitch, vcap) -> float:
     return v if v > 1e-9 else 1e-9
 
 
-def estimate_for_machine(gcode: str) -> CycleEstimate:
-    """estimate() with this config's INI and tool table (the repo IS the
-    LinuxCNC config directory on the lathe)."""
-    repo = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    return estimate(gcode, os.path.join(repo, "industry-cam.ini"), os.path.join(repo, "tool.tbl"))
-
-
 def details(est: CycleEstimate) -> str:
     """Tooltip wording: the breakdown and what the estimate assumes."""
     lines = [f"Estimated cycle time {fmt_duration(est.total_s)}: cutting {fmt_duration(est.cutting_s)}, "
