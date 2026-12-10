@@ -19,13 +19,15 @@ def facing_only_body_check(tool_moves, tool: ToolDef, stock: StockDef,
     """The whole insert, not just its nose, on every facing-only move (PR #33
     re-review). The true-scale insert (geometry/tool_outline, from the tool's
     Q, nose radius, edge angles, shape and IC: models.tool.insert_spec_of) is
-    swept along the planned moves through the block's stock model
-    (validation/cut_regions.stock_polygon) with the material sweep the Run tab
-    draws (validation/material_sweep.run_material), material removed move by
-    move. Refused (ERROR, before output; the toolpath is not changed):
+    swept along the planned moves through the work - the whole bar, raw at
+    Z start everywhere (nothing outside the rectangle is known to be faced) -
+    with the material sweep the Run tab draws
+    (validation/material_sweep.run_material), material removed move by move.
+    Refused (ERROR, before output; the toolpath is not changed):
 
-    - a feed whose insert cuts the ring beyond an X start inside the bar (the
-      part this block must leave);
+    - a feed whose insert cuts the face outside the rectangle: the ring
+      beyond an X start inside the bar, or the face beyond X end (unless X end
+      is the centre, OD, or the stock OD, ID);
     - a feed whose non-cutting insert body leads into material not cut yet
       (a rub), or a rapid into material.
     """
@@ -33,15 +35,12 @@ def facing_only_body_check(tool_moves, tool: ToolDef, stock: StockDef,
     from geometry.tool_outline import tool_outline
     from models.stock import facing_rect
     from models.tool import insert_spec_of
-    from validation.cut_regions import stock_polygon
     from validation.material_sweep import FEEDS, _hit, run_material
     xs, xe, zs, ze = facing_rect(stock)
     q = int(getattr(tool.orientation, "value", tool.orientation) or 0)
-    spec = insert_spec_of(tool)
-    name = f"T{tool.tool_number} (Q{q}, {spec.shape if spec.shape != 'custom' else 'insert'}" \
-           f"{f' IC {spec.ic:.4f}' if spec.ic > 0 else ', size unknown: nominal IC'})"
+    name = f"T{tool.tool_number} (Q{q}, {tool.insert_shape or 'insert'} IC {tool.insert_ic:.4f})"
     try:
-        outline = tool_outline(spec)
+        outline = tool_outline(insert_spec_of(tool))
     except ValueError as exc:
         return [ValidationResult(
             severity=Severity.ERROR, category="planning",
@@ -50,37 +49,54 @@ def facing_only_body_check(tool_moves, tool: ToolDef, stock: StockDef,
             recommendation=f"Enter T{tool.tool_number}'s insert and edge angles in the Tools tab.",
             consequence="No program is generated.",
         )]
+    # The work as the block's inputs prove it (PR #33 re-review): the bar from
+    # the axis (OD) / pilot (ID) to the stock OD, raw at Z start everywhere.
+    # Only the rectangle is this block's to cut; outside it nothing is known
+    # to be faced, so the face there stands at Z start and must be left:
+    # beyond X start when X start is inside the bar, and beyond X end unless
+    # X end is the centre (OD) / the stock OD (ID).
+    r_in = stock.pilot_hole_dia / 2.0 if is_id else 0.0
+    R = stock.diameter / 2.0
+    work = box(r_in, stock.z_end, R, zs)
     edge = stock.pilot_hole_dia if is_id else stock.diameter
-    inside = (xs > edge + TOLERANCE) if is_id else (xs < edge - TOLERANCE)
-    ring = None
-    if inside:
-        ring = (box(stock.pilot_hole_dia / 2.0, ze, xs / 2.0, zs) if is_id
-                else box(xs / 2.0, ze, stock.diameter / 2.0, zs))
+    keep = []        # (region, what, fixes)
+    if (xs > edge + TOLERANCE) if is_id else (xs < edge - TOLERANCE):
+        side = "pilot hole" if is_id else "stock OD"
+        keep.append((box(r_in, ze, xs / 2.0, zs) if is_id else box(xs / 2.0, ze, R, zs),
+                     f"beyond X start \u00d8{xs:.4f}. X start is inside the bar, so that ring "
+                     "is part to be left",
+                     f"Set X start to the {side} (\u00d8{edge:.4f}) so the face is cut to the "
+                     "edge, or use a tool whose end clearance clears the ring beyond X start."))
+    if (xe < stock.diameter - TOLERANCE) if is_id else (xe > TOLERANCE):
+        far = "stock OD" if is_id else "centre"
+        keep.append((box(xe / 2.0, ze, R, zs) if is_id else box(0.0, ze, xe / 2.0, zs),
+                     f"beyond X end \u00d8{xe:.4f}. Outside the rectangle the face is taken as "
+                     "raw at Z start",
+                     f"Set X end to the {far} (\u00d8{(stock.diameter if is_id else 0.0):.4f}) "
+                     "so the face is cut to it, or use a tool whose body clears the face beyond "
+                     "X end."))
     pts = [(m.x / 2.0, m.z) for m in tool_moves]
     items = [("feed" if m.move_type == MoveType.FEED else "rapid", outline, [a, b])
              for a, b, m in zip(pts, pts[1:], tool_moves[1:])]
-    run = run_material(stock_polygon(stock, is_id), items)
+    run = run_material(work, items)
     feed_dir = "Feed in Z" if stock.facing.feed_direction == FaceFeed.Z else "Feed in X"
-    side = "pilot hole" if is_id else "stock OD"
     for k, cut in enumerate(run.cuts):
         if cut is None:
             continue
         m = tool_moves[k + 1]
         at = f"X{m.x:.4f} Z{m.z:.4f}"
-        if ring is not None and items[k][0] in FEEDS and not cut.removed.is_empty:
-            hit = _hit(cut.removed, ring)
-            if not hit.is_empty:
+        if items[k][0] in FEEDS and not cut.removed.is_empty:
+            for region, what, fixes in keep:
+                hit = _hit(cut.removed, region)
+                if hit.is_empty:
+                    continue
                 b = hit.bounds
                 return [ValidationResult(
                     severity=Severity.ERROR, category="planning",
-                    message=(f"Facing block: {name}'s insert cuts the face beyond X start "
-                             f"\u00d8{xs:.4f} on the feed to {at} (near X{2 * b[0]:.4f}-"
-                             f"X{2 * b[2]:.4f} Z{b[1]:.4f}-Z{b[3]:.4f}). X start is inside the "
-                             f"bar, so that ring is part to be left, and the insert's body "
-                             f"reaches past its nose there."),
-                    recommendation=(f"Set X start to the {side} (\u00d8{edge:.4f}) so the "
-                                    f"face is cut to the edge, or use a tool whose end "
-                                    f"clearance clears the ring beyond X start."),
+                    message=(f"Facing block: {name}'s insert cuts the face {what}, on the feed "
+                             f"to {at} (near X{2 * b[0]:.4f}-X{2 * b[2]:.4f} Z{b[1]:.4f}-"
+                             f"Z{b[3]:.4f}): the insert's body reaches past its nose there."),
+                    recommendation=fixes,
                     consequence="No program is generated.",
                 )]
         if not cut.rub.is_empty:

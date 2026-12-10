@@ -303,6 +303,11 @@ def _check_facing_tool(tool, mode: MachiningMode, x_start: float, x_end: float,
             f"T{tool.tool_number} is Q{q}: {why}. A facing-only {side} block faces with the "
             f"corner pointing toward the chuck or straight in: Q{', Q'.join(map(str, ok))}. "
             f"Choose a tool with one of those orientations.")
+    from models.tool import insert_size_known, insert_size_refusal
+    if not insert_size_known(tool):
+        # The whole-insert check (validation/facing_only_body) needs the real
+        # body: no nominal size (PR #33 re-review).
+        raise ValueError(insert_size_refusal(tool))
     c_xs, c_xe = rect_nose_limits(tool, mode, x_start, x_end, bar_edge)
     away = -1.0 if mode == MachiningMode.ID else 1.0
     if (c_xs - c_xe) * away <= TOLERANCE:

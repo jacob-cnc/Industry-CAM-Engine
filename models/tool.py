@@ -124,14 +124,29 @@ class ToolDef:
     insert_ic: float = 0.0
 
 
+def insert_size_known(tool) -> bool:
+    """Does the tool card give the insert's body shape and IC? ("custom" is the
+    card's "shape not known" value, tools/insert_geometry_lookup.INSERT_SHAPE.)"""
+    return tool.insert_shape not in ("", "custom") and tool.insert_ic > 0.0
+
+
+def insert_size_refusal(tool) -> str:
+    """The plain refusal for a whole-insert check without a known insert."""
+    return (f"T{tool.tool_number} has no insert shape/size on its tool card; the "
+            "facing-only check needs them to make sure the insert body clears the work. "
+            "Enter the ISO code or the insert shape and IC on the Tools tab.")
+
+
 def insert_spec_of(tool) -> "InsertSpec":
     """The true-scale insert of a ToolDef (geometry/tool_outline input): its
-    Q, nose radius, edge angles, and the card's shape and IC (a rhombic body
-    at the nominal IC when they are unknown)."""
+    Q, nose radius, edge angles, and the card's shape and IC. No nominal
+    fallback (PR #33 re-review): an unknown shape or IC raises ValueError."""
+    if not insert_size_known(tool):
+        raise ValueError(insert_size_refusal(tool))
     q = int(getattr(tool.orientation, "value", tool.orientation) or 0)
     return InsertSpec(orientation=q, nose_radius=tool.nose_radius,
                       front_angle=tool.front_angle, back_angle=tool.back_angle,
-                      shape=tool.insert_shape or "custom", ic=tool.insert_ic)
+                      shape=tool.insert_shape, ic=tool.insert_ic)
 
 
 # Tools-tab types of the on-center axial hole-making tools (F1, drilling).
