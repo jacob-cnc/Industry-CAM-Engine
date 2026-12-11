@@ -26,7 +26,7 @@ BAR = box(0.0, -2.0, 0.5, 0.0)          # 1.0 dia bar, face at Z0, (r, z)
 
 def _run(moves, tool):
     return _replay([CanonMove("other", 6, rapid, pts) for rapid, pts in moves],
-                   {6: tool}, BAR, lambda mv: False)
+                   {6: tool}, BAR)
 
 
 def test_approach_to_a_close_clearance_plane_is_not_a_collision():

@@ -228,7 +228,7 @@ def test_replay_skips_reference_moves_but_checks_every_real_tool():
     moves = [CanonMove("rough", 99, True, through),         # reference rapid
              CanonMove("rough", 99, False, through),        # reference "cut"
              CanonMove("rough", 4, True, through)]          # real rapid
-    reports = _replay(moves, tools, bar, lambda mv: False)
+    reports = _replay(moves, tools, bar)
     assert len(reports) == 1, "the reference tool's rapid was checked, or T4's was not"
     assert reports[0].collides and reports[0].hit_depth > HIT_ERROR
 
@@ -422,7 +422,7 @@ def test_review_t4_probe_rapid_through_stock_fails_closed():
     t4 = tool_card_to_tool_def(deserialize_tool(REVIEW_T4))
     with pytest.raises(CutRegionsUnavailable, match="T4 has no nose radius or edge angles"):
         _replay([CanonMove("rough", 4, True, [(0.6, -0.5), (0.0, -0.5)])],
-                {4: t4}, box(0.0, -1.0, 0.5, 0.0), lambda mv: False)
+                {4: t4}, box(0.0, -1.0, 0.5, 0.0))
 
 
 def test_review_t4_with_geometry_rapid_through_stock_collides():
@@ -440,7 +440,7 @@ def test_review_t4_with_geometry_rapid_through_stock_collides():
     t4 = tool_card_to_tool_def(card)
     assert not t4.is_reference
     reports = _replay([CanonMove("rough", 4, True, [(0.6, -0.5), (0.0, -0.5)])],
-                      {4: t4}, box(0.0, -1.0, 0.5, 0.0), lambda mv: False)
+                      {4: t4}, box(0.0, -1.0, 0.5, 0.0))
     assert len(reports) == 1 and reports[0].collides and reports[0].hit_depth > HIT_ERROR
 
 
@@ -561,7 +561,7 @@ def test_no_geometry_refusal_says_blade_width_is_not_enough():
         "insert=Grooving|blade=0.125|desc=Parting"))
     with pytest.raises(CutRegionsUnavailable) as exc:
         _replay([CanonMove("rough", 5, True, [(0.6, -0.5), (0.0, -0.5)])],
-                {5: blade}, box(0.0, -1.0, 0.5, 0.0), lambda mv: False)
+                {5: blade}, box(0.0, -1.0, 0.5, 0.0))
     msg = str(exc.value)
     assert "nose radius (D) or edge angles (I/J)" in msg
     assert "blade width alone is not enough" in msg

@@ -157,9 +157,10 @@ class ToolDef:
     # (INSERT_SHAPES), inscribed circle (inches) and grooving blade width as
     # the Tools tab knows them (tools.tool_card_data.insert_spec); "" / 0 when
     # unknown. The Q, nose radius and edge angles above complete it.
-    # tool_insert() / insert_spec_of() assemble the InsertSpec from these
-    # fields; there is no second insert field. Read by the facing-only
-    # insert-body check (validation.facing_only_body), the ID-thread
+    # tool_insert() assembles the InsertSpec from these fields; there is no
+    # second insert field. Read by the tool body of every feed / rapid check
+    # (validation.tool_body, audit 1.2: true shape when the size is known,
+    # else the edge-angle envelope), the ID-thread
     # pilot-depth reach (F6) and the groove planner (blade_width, F18: the
     # Q corner is placed on the matching groove edge with it; 0 = not a
     # grooving tool / not set).
@@ -169,38 +170,25 @@ class ToolDef:
 
 
 def insert_size_known(tool) -> bool:
-    """Does the tool card give the insert's body shape and IC? ("custom" is the
-    card's "shape not known" value, tools/insert_geometry_lookup.INSERT_SHAPE.)"""
-    return tool.insert_shape not in ("", "custom") and tool.insert_ic > 0.0
-
-
-def insert_size_refusal(tool) -> str:
-    """The plain refusal for a whole-insert check without a known insert."""
-    return (f"T{tool.tool_number} has no insert shape/size on its tool card; the "
-            "facing-only check needs them to make sure the insert body clears the work. "
-            "Enter the ISO code or the insert shape and IC on the Tools tab.")
+    """Does the tool card give the tool's size, so the checks can use its true
+    shape (validation/tool_body tier 1)? A body shape and an IC: the ISO code
+    or IC field for an insert, the blade length for a grooving blade, and for
+    a custom tool ("custom" shape: ground, brazed or form tools) its width
+    across its edges, entered in the IC field (owner ruling 2026-12-11)."""
+    return tool.insert_shape != "" and tool.insert_ic > 0.0
 
 
 def tool_insert(tool) -> "InsertSpec":
     """The ToolDef's insert as an InsertSpec (geometry/tool_outline input):
     its Q, nose radius, edge angles, and the card's shape, IC and blade
     width, as stored (an unknown size stays IC 0 - the caller decides; F6's
-    thread reach refuses it). The one place an InsertSpec is built from a
-    ToolDef."""
+    thread reach refuses it, validation/tool_body uses the edge-angle
+    envelope). The one place an InsertSpec is built from a ToolDef."""
     q = int(getattr(tool.orientation, "value", tool.orientation) or 0)
     return InsertSpec(orientation=q, nose_radius=tool.nose_radius,
                       front_angle=tool.front_angle, back_angle=tool.back_angle,
                       shape=tool.insert_shape, ic=tool.insert_ic,
                       blade_width=tool.blade_width)
-
-
-def insert_spec_of(tool) -> "InsertSpec":
-    """tool_insert(tool) for a check that needs the true-scale body. No
-    nominal fallback (PR #33 re-review): an unknown shape or IC raises
-    ValueError."""
-    if not insert_size_known(tool):
-        raise ValueError(insert_size_refusal(tool))
-    return tool_insert(tool)
 
 
 # Tools-tab types of the on-center axial hole-making tools (F1, drilling).

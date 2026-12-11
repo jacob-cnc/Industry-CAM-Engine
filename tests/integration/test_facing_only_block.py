@@ -459,21 +459,43 @@ def test_id_q7_body_beyond_x_end_is_refused(feed, xs):
         assert "beyond X end" in msg and "Set X end to the stock OD" in msg
 
 
-@pytest.mark.parametrize("side,shape,ic", [
-    ("od", "", 0.0), ("od", "custom", 0.5), ("od", "C", 0.0),
-    ("id", "", 0.0), ("id", "C", 0.0),
-])
-def test_unknown_insert_size_is_refused_before_planning(side, shape, ic):
-    """Re-review probe 2: no nominal insert size. Q7 with IC 0 used to pass on a
-    nominal .500 body while the real .375 was refused."""
-    tool = dataclasses.replace(_tool(side, 7 if side == "id" else 2), insert_shape=shape,
-                               insert_ic=ic)
-    with pytest.raises(ValueError) as e:
-        _run_tool(side, tool, feed=FaceFeed.Z)
-    assert str(e.value) == (
-        f"T{tool.tool_number} has no insert shape/size on its tool card; the facing-only "
-        "check needs them to make sure the insert body clears the work. Enter the ISO code "
-        "or the insert shape and IC on the Tools tab.")
+_ENVELOPE_NOTE = "took the tool as filling its edge angles (I95 J175) all the way back"
+
+
+@pytest.mark.parametrize("feed", [FaceFeed.X, FaceFeed.Z])
+@pytest.mark.parametrize("side,q", [(side, q) for side in SIDES
+                                    for q in facing_orientations(MachiningMode(side))])
+@pytest.mark.parametrize("shape", ["", "C"])
+def test_unknown_size_uses_the_edge_angle_envelope(side, q, feed, shape):
+    """Audit 1.2 (owner 2026-12-11): a tool without a size on its card is no
+    longer refused for that alone. Re-review probe 2 stays answered without a
+    nominal size: the body is the edge-angle envelope (validation/tool_body
+    tier 2), which contains every real insert with those angles, so whatever
+    the real .375 / .500 insert is refused for, the envelope is refused for
+    too; and a refusal the envelope alone causes says what it assumed."""
+    real = _insert_tool(side, q)
+    unknown = dataclasses.replace(real, insert_shape=shape, insert_ic=0.0)
+    for xs in SIDES[side]["xs"]:
+        got = {}
+        for name, tool in (("real", real), ("envelope", unknown)):
+            res = _run_tool(side, tool, feed=feed, xs=xs)
+            got[name] = (res.plan_result is None, _errors(res))
+        if got["real"][0]:
+            assert got["envelope"][0], (xs, got["real"][1])
+        if got["envelope"][0]:
+            assert f"T{unknown.tool_number} (Q{q}, size not on its card)" in got["envelope"][1]
+            if not got["real"][0]:
+                assert _ENVELOPE_NOTE in got["envelope"][1], got["envelope"][1]
+
+
+def test_a_custom_tool_with_its_width_uses_its_true_shape():
+    """A custom card (ground / brazed / form tool) with its width across its
+    edges in the IC field is a known size: the true shape, as an insert."""
+    tool = dataclasses.replace(_insert_tool("id", 7), insert_shape="custom", insert_ic=0.375)
+    res = _run_tool("id", tool)
+    assert res.plan_result is None
+    assert "T1 (Q7, custom IC 0.3750)" in _errors(res)
+    assert _ENVELOPE_NOTE not in _errors(res)
 
 
 def test_od_x_end_inside_the_bar_is_raw_beyond_it():

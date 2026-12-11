@@ -15,13 +15,14 @@ meant, so the shading can't disagree with the program:
    out exactly the drawn line shifted by TNR*(1-1/sqrt2) along -X-Z for Q2). So the
    nose centre is that point minus TNR * the Q direction, and the nose sweeps a
    circle of TNR around it.
-3. The rest of the insert (the wedge between its front and back edges, tool table
-   I/J) removes material too: a roughing step deeper than the nose radius is cut
-   by the leading edge. It is swept as a convex insert outline; where it would
-   overlap the intended part (only within the 1 deg reach tolerance) it doesn't
-   count, the nose sweep alone decides the part edge.
+3. The rest of the tool removes material too: a roughing step deeper than the
+   nose radius is cut by the leading edge. It is swept as the tool's body
+   (validation/tool_body, audit 1.2: the true outline when the card gives the
+   size, else the edges out to CUT_REACH, in the tool's Q frame); where it
+   would overlap the intended part (only within the 1 deg reach tolerance) it
+   doesn't count, the nose sweep alone decides the part edge.
 4. Sections, by exact boolean operations on one set of geometry (Shapely):
-     removed   = (nose sweep U wedge sweep outside the part) inside the stock
+     removed   = (nose sweep U body sweep outside the part) inside the stock
      as cut    = stock - removed                 -> "finished part" (+ "uncut")
      face      = removed by FACE moves
      rough     = removed by ROUGHING moves, not already by face
@@ -50,7 +51,6 @@ from shapely.ops import unary_union
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CHORD_ERR = 2e-5              # inches: arcs densified this close (well under a pixel)
 NOSE_QUAD_SEGS = 64           # circle segments per quarter for the nose (TNR .016 -> 5e-6")
-WEDGE_LEN = 0.25              # inches of each insert edge counted as cutting
 THIN = 1e-4                   # error regions thinner than 2*THIN are numerical noise
 AREA_EPS = 1e-7               # in^2
 GRID = 1e-7                   # inches: boolean ops run snap-rounded on this grid. Near-
@@ -307,35 +307,19 @@ def nose_offset(tool) -> Tuple[float, float]:
     return nose_centre_offset(tool)
 
 
-def _wedge(tool, mode_id: bool) -> Optional[Polygon]:
-    """Insert outline around the nose centre at (0, 0): the nose circle plus the
-    two edges (front / back angle, tool frame) WEDGE_LEN long, convex. None when
-    the edge angles are unknown."""
-    from models.tool import ToolDirection
-    from models.tool_policy import edge_angles_known
-    if not edge_angles_known(tool):
-        return None
-    F, B = tool.front_angle, tool.back_angle
-    sr = -1.0 if mode_id else 1.0
-    sz = -1.0 if tool.direction == ToolDirection.LEFT else 1.0
-    R = tool.nose_radius
-    pts = []
-    for ang in (F, B):
-        a = math.radians(ang)
-        d = (sr * math.sin(a), sz * -math.cos(a))           # edge direction from the nose
-        pts.append((d[0] * WEDGE_LEN, d[1] * WEDGE_LEN))
-    circle = Point(0, 0).buffer(max(R, 1e-6), NOSE_QUAD_SEGS)
-    return unary_union([circle, Polygon([(0, 0)] + pts)]).convex_hull
-
-
 def _translate(poly: Polygon, dx: float, dy: float) -> List[Tuple[float, float]]:
     return [(x + dx, y + dy) for x, y in poly.exterior.coords]
 
 
-def swept_regions(moves: List[CanonMove], tools: Dict[int, object], mode_id: bool):
-    """Per section: (nose sweep, wedge sweep) as Shapely geometry, (r, z)."""
+def swept_regions(moves: List[CanonMove], tools: Dict[int, object]):
+    """Per section: (nose sweep, body sweep) as Shapely geometry, (r, z). The
+    body is what a feed removes besides the nose (validation/tool_body
+    ToolBody.cut, in the tool's Q frame)."""
+    from validation.material_sweep import sweep
+    from validation.tool_body import tool_body
     nose: Dict[str, list] = {}
-    wedge: Dict[str, list] = {}
+    body: Dict[str, list] = {}
+    cuts: Dict[int, Polygon] = {}
     for mv in moves:
         if mv.rapid:
             continue
@@ -348,14 +332,12 @@ def swept_regions(moves: List[CanonMove], tools: Dict[int, object], mode_id: boo
         nose.setdefault(mv.section, []).append(
             LineString(cpts).buffer(R, NOSE_QUAD_SEGS) if len(cpts) > 1
             else Point(cpts[0]).buffer(R, NOSE_QUAD_SEGS))
-        w = _wedge(t, mode_id)
-        if w is not None:
-            hulls = []
-            for a, b in zip(cpts, cpts[1:]):
-                hulls.append(Polygon(_translate(w, *a) + _translate(w, *b)).convex_hull)
-            wedge.setdefault(mv.section, []).append(unary_union(hulls))
+        if mv.tool not in cuts:
+            cuts[mv.tool] = tool_body(t).cut
+        if not cuts[mv.tool].is_empty and len(mv.pts) > 1:
+            body.setdefault(mv.section, []).append(sweep(cuts[mv.tool], mv.pts))
     return ({k: unary_union(v) for k, v in nose.items()},
-            {k: unary_union(v) for k, v in wedge.items()})
+            {k: unary_union(v) for k, v in body.items()})
 
 
 # ----------------------------------------------------------------------
@@ -496,7 +478,7 @@ def compute_sections(gcode: str, plan_result, uncut_outlines=(), ini_path: str |
                            [ref_note + "."])
     moves = [mv for mv in moves if mv.tool not in refs]
     tools = {n: t for n, t in tools.items() if n not in refs}
-    nose, wedge = swept_regions(moves, tools, mode_id)
+    nose, wedge = swept_regions(moves, tools)
 
     part = part_polygon(pr.profile, pr.stock, mode_id)
 

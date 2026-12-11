@@ -46,8 +46,6 @@ from models.tool import (
     REFERENCE_TYPE,
     ToolDirection,
     ToolType,
-    insert_size_known,
-    insert_size_refusal,
     reference_insert_warning,
 )
 from models.validation import Severity, ValidationResult
@@ -305,9 +303,10 @@ def facing_orientations(mode: MachiningMode) -> list:
 
 
 def check_facing_only_tool(tool, mode: MachiningMode) -> ToolCheck:
-    """A facing-only block's tool (F22): an orientation in facing_orientations,
-    and a known insert shape and size (the whole-insert body check,
-    validation/facing_only_body, needs the real body; no nominal size). The
+    """A facing-only block's tool (F22): an orientation in facing_orientations.
+    The tool's size is not required (owner ruling 2026-12-11, audit 1.2): the
+    body check (validation/facing_only_body) uses the true shape when the card
+    gives the size, else the edge-angle envelope (validation/tool_body). The
     block's tool is then also a profile tool (check_profile_tool)."""
     q = _q(tool)
     ok = facing_orientations(mode)
@@ -322,8 +321,6 @@ def check_facing_only_tool(tool, mode: MachiningMode) -> ToolCheck:
             f"T{tool.tool_number} is Q{q}: {why}. A facing-only {side} block faces with the "
             f"corner pointing toward the chuck or straight in: Q{', Q'.join(map(str, ok))}.",
             "Choose a tool with one of those orientations.")
-    if not insert_size_known(tool):
-        return _refuse(insert_size_refusal(tool))
     return OK
 
 
