@@ -10,11 +10,24 @@ TOLERANCE: float = 0.0005  # inches
 # Area threshold for oracle coverage/gouge checks
 TOLERANCE_SQ: float = TOLERANCE ** 2  # 0.00000025 sq in
 
-# LinuxCNC's IJK arc acceptance window
-CENTER_ARC_RADIUS_TOLERANCE_INCH: float = 0.00283
+import math
 
-# LinuxCNC's R-format arc tolerance
+# LinuxCNC 2.9.6's I/K arc acceptance window, as its source computes it
+# (src/emc/rs274ngc/interp_internal.hh:74 / :82, the defaults when the INI's
+# [RS274NGC] CENTER_ARC_RADIUS_TOLERANCE_INCH / _MM are unset - an INI value
+# can only tighten them): 2 * .001 * sqrt(2) = .0028284271... in, and
+# 2 * .01 * sqrt(2) mm (= .0011136 in) for a G21 program. Not the rounded
+# .00283, which accepted arcs LinuxCNC refuses (PR #46 review).
+CENTER_ARC_RADIUS_TOLERANCE_INCH: float = 2 * 0.001 * math.sqrt(2)
+CENTER_ARC_RADIUS_TOLERANCE_MM: float = 2 * 0.01 * math.sqrt(2)
+
+# LinuxCNC's R-format arc tolerance, and its zero-radius limit for I/K arcs
+# (RADIUS_TOLERANCE_INCH, interp_internal.hh:78; _MM = it * 25.4, :85)
 RADIUS_TOLERANCE: float = 0.00005
+
+# LinuxCNC's relative spiral tolerance for I/K arcs (SPIRAL_RELATIVE_TOLERANCE,
+# interp_internal.hh:88)
+SPIRAL_RELATIVE_TOLERANCE: float = 0.001
 
 # Zone shading tessellation maximum chord error
 DISPLAY_TOLERANCE: float = 0.001  # inches
