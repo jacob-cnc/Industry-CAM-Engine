@@ -16,39 +16,32 @@ from models.validation import ValidationResult, Severity
 
 def facing_only_body_check(tool_moves, tool: ToolDef, stock: StockDef,
                             is_id: bool) -> List[ValidationResult]:
-    """The whole insert, not just its nose, on every facing-only move (PR #33
-    re-review). The true-scale insert (geometry/tool_outline, from the tool's
-    Q, nose radius, edge angles, shape and IC: models.tool.insert_spec_of) is
-    swept along the planned moves through the work - the whole bar, raw at
-    Z start everywhere (nothing outside the rectangle is known to be faced) -
-    with the material sweep the Run tab draws
+    """The whole tool, not just its nose, on every facing-only move (PR #33
+    re-review). The tool's body (validation/tool_body, audit 1.2: the
+    true-scale outline when the card gives the size, else the edge-angle
+    envelope) is swept along the planned moves through the work - the whole
+    bar, raw at Z start everywhere (nothing outside the rectangle is known to
+    be faced) - with the material sweep the Run tab draws
     (validation/material_sweep.run_material), material removed move by move.
     Refused (ERROR, before output; the toolpath is not changed):
 
-    - a feed whose insert cuts the face outside the rectangle: the ring
+    - a feed whose tool cuts the face outside the rectangle: the ring
       beyond an X start inside the bar, or the face beyond X end (unless X end
       is the centre, OD, or the stock OD, ID);
     - a feed whose non-cutting insert body leads into material not cut yet
-      (a rub), or a rapid into material.
+      (a rub; judged only on a tool of known size - an envelope's edges are
+      all taken as cutting), or a rapid into material.
+    Every refusal made with a tier-2 body says what the check assumed. Feeds
+    remove the body's cut, rapids are tested with its contact.
     """
     from shapely.geometry import box
     from geometry.tool_outline import tool_outline
     from models.stock import facing_rect
-    from models.tool import insert_spec_of
+    from models.tool import tool_insert
     from validation.material_sweep import FEEDS, _hit, run_material
+    from validation.tool_body import NOSE, reach_over, tool_body, tool_name
     xs, xe, zs, ze = facing_rect(stock)
     q = int(getattr(tool.orientation, "value", tool.orientation) or 0)
-    name = f"T{tool.tool_number} (Q{q}, {tool.insert_shape or 'insert'} IC {tool.insert_ic:.4f})"
-    try:
-        outline = tool_outline(insert_spec_of(tool))
-    except ValueError as exc:
-        return [ValidationResult(
-            severity=Severity.ERROR, category="planning",
-            message=(f"Facing block: {name}'s insert can't be drawn ({exc}), so its body can't "
-                     "be checked against the work."),
-            recommendation=f"Enter T{tool.tool_number}'s insert and edge angles in the Tools tab.",
-            consequence="No program is generated.",
-        )]
     # The work as the block's inputs prove it (PR #33 re-review): the bar from
     # the axis (OD) / pilot (ID) to the stock OD, raw at Z start everywhere.
     # Only the rectangle is this block's to cut; outside it nothing is known
@@ -58,6 +51,24 @@ def facing_only_body_check(tool_moves, tool: ToolDef, stock: StockDef,
     r_in = stock.pilot_hole_dia / 2.0 if is_id else 0.0
     R = stock.diameter / 2.0
     work = box(r_in, stock.z_end, R, zs)
+    pts = [(m.x / 2.0, m.z) for m in tool_moves]
+    body = tool_body(tool, reach_over(work, [pts]))
+    name = tool_name(tool, body)
+    if body.tier == NOSE:
+        try:
+            tool_outline(tool_insert(tool))
+            why = "no edge angles or blade width in the tool table"
+        except ValueError as exc:
+            why = str(exc)
+        return [ValidationResult(
+            severity=Severity.ERROR, category="planning",
+            message=(f"Facing block: {name}'s insert can't be drawn ({why}), so its body can't "
+                     "be checked against the work."),
+            recommendation=f"Enter T{tool.tool_number}'s insert and edge angles in the Tools tab.",
+            consequence="No program is generated.",
+        )]
+    outline = body.outline
+    assumed = f" {body.note}" if body.note else ""
     edge = stock.pilot_hole_dia if is_id else stock.diameter
     keep = []        # (region, what, fixes)
     if (xs > edge + TOLERANCE) if is_id else (xs < edge - TOLERANCE):
@@ -75,8 +86,12 @@ def facing_only_body_check(tool_moves, tool: ToolDef, stock: StockDef,
                      f"Set X end to the {far} (\u00d8{(stock.diameter if is_id else 0.0):.4f}) "
                      "so the face is cut to it, or use a tool whose body clears the face beyond "
                      "X end."))
-    pts = [(m.x / 2.0, m.z) for m in tool_moves]
-    items = [("feed" if m.move_type == MoveType.FEED else "rapid", outline, [a, b])
+    # Feeds remove the body's cut, rapids are tested with its contact - the
+    # same split as every other replay (validation/rapid_collision._replay;
+    # PR #40 review: a tier-2 feed removing the whole run-out envelope erased
+    # material a later rapid then ran into). Tier 1: both are the outline.
+    items = [("feed", body.cut_outline, [a, b]) if m.move_type == MoveType.FEED
+             else ("rapid", outline, [a, b])
              for a, b, m in zip(pts, pts[1:], tool_moves[1:])]
     run = run_material(work, items)
     feed_dir = "Feed in Z" if stock.facing.feed_direction == FaceFeed.Z else "Feed in X"
@@ -95,7 +110,8 @@ def facing_only_body_check(tool_moves, tool: ToolDef, stock: StockDef,
                     severity=Severity.ERROR, category="planning",
                     message=(f"Facing block: {name}'s insert cuts the face {what}, on the feed "
                              f"to {at} (near X{2 * b[0]:.4f}-X{2 * b[2]:.4f} Z{b[1]:.4f}-"
-                             f"Z{b[3]:.4f}): the insert's body reaches past its nose there."),
+                             f"Z{b[3]:.4f}): the insert's body reaches past its nose there."
+                             + assumed),
                     recommendation=fixes,
                     consequence="No program is generated.",
                 )]
@@ -115,6 +131,17 @@ def facing_only_body_check(tool_moves, tool: ToolDef, stock: StockDef,
             )]
         if not cut.rapid_hit.is_empty:
             b = cut.rapid_hit.bounds
+            if assumed:
+                return [ValidationResult(
+                    severity=Severity.ERROR, category="planning",
+                    message=(f"Facing block: the rapid to {at} runs {name} into material near "
+                             f"X{2 * b[0]:.4f}-X{2 * b[2]:.4f} Z{b[1]:.4f}-Z{b[3]:.4f}."
+                             + assumed),
+                    recommendation=(f"Enter T{tool.tool_number}'s size on its Tools-tab card, "
+                                    "or report it with this program's inputs if the tool "
+                                    "really clears."),
+                    consequence="No program is generated.",
+                )]
             return [ValidationResult(
                 severity=Severity.ERROR, category="planning",
                 message=(f"Facing block: the rapid to {at} runs {name}'s insert into material "

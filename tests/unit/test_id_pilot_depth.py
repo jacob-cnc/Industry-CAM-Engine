@@ -268,9 +268,38 @@ def test_thread_check_adds_the_insert_reach_and_refuses_unknown_size():
     assert validate_id_thread_pilot_depth(tool(0.375), "T", -0.5, -0.5)
     assert validate_id_thread_pilot_depth(tool(0.375), "T", -0.5, -0.8248) == []
     assert validate_id_thread_pilot_depth(tool(0.375), "T", -0.5, -0.8247)
+    # no size and no bore to judge the envelope across: refused as before
     unknown = validate_id_thread_pilot_depth(tool(0.0), "T", -0.5, -3.0)
     assert unknown and "insert size (IC) is not in the tool table" in unknown[0].message
     assert validate_id_thread_pilot_depth(tool(0.0), "T", -0.5, None) == []
+
+
+@pytest.mark.parametrize("bore", [0.5, 1.0, 2.0])
+@pytest.mark.parametrize("q", [3, 4, 8])
+def test_thread_envelope_reaches_at_least_every_real_insert(bore, q):
+    """Audit 1.2 tier 2: with no size on the card, the edge-angle envelope
+    across the bore reaches at least as far toward the chuck as any 60 deg
+    laydown insert that fits the bore (IC up to the bore's radius), so a pilot
+    it passes is passed by every such insert; the refusal says what it
+    assumed. With a size the true shape is used, unchanged."""
+    import dataclasses
+    from geometry.tool_outline import insert_reach_toward_chuck
+    from models.tool import ToolOrientation, tool_insert
+    from validation.pre_planning_validator import (_envelope_reach_toward_chuck,
+                                                   validate_id_thread_pilot_depth)
+    base = dataclasses.replace(_thread_tool(0.0), orientation=ToolOrientation(q))
+    env = _envelope_reach_toward_chuck(base, bore)
+    for ic in (0.125, 0.25, 0.375, 0.5):
+        if ic > bore / 2.0:
+            continue
+        real = insert_reach_toward_chuck(tool_insert(dataclasses.replace(base, insert_ic=ic)))
+        assert env >= real - 1e-9, (ic, env, real)
+    assert validate_id_thread_pilot_depth(base, "T", -0.5, -0.5 - env - 1e-3, bore_dia=bore) == []
+    found = validate_id_thread_pilot_depth(base, "T", -0.5, -0.5 - env + 1e-3, bore_dia=bore)
+    assert found and "all the way back, across the" in found[0].message, found
+    sized = dataclasses.replace(base, insert_ic=0.25)
+    assert (validate_id_thread_pilot_depth(sized, "T", -0.5, -0.8, bore_dia=bore)
+            == validate_id_thread_pilot_depth(sized, "T", -0.5, -0.8))
 
 
 def _thread_tool(ic=0.375):

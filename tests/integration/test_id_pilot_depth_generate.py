@@ -142,12 +142,27 @@ def test_off_grid_plunge_is_judged_at_the_z_the_writer_prints(monkeypatch, tmp_p
     assert "Q8" in msg and "blade centreline" in msg
 
 
-def test_id_thread_with_unknown_insert_size_is_refused_only_with_a_pilot_depth(
+def test_id_thread_with_unknown_insert_size_is_judged_by_its_edge_angle_envelope(
         id_tools_no_ic):
-    msg = _refused(id_tools_no_ic, [_thread(pilot_depth=-2.0)])
-    assert f"T{THREAD_T} (threading) can't be checked" in msg, msg
-    assert "insert size (IC) is not in the tool table" in msg
-    assert "tool card" in msg and "leave the block's Pilot Depth blank" in msg
+    """Audit 1.2 (owner 2026-12-11): T8 with no size on its card is no longer
+    refused for that alone. Its body is the edge-angle envelope across the
+    thread's bore (validation/tool_body tier 2), which reaches further toward
+    the chuck than the real 1/4" insert: a pilot the real insert clears
+    (THREAD_DEEPEST) is refused, saying what the check assumed."""
+    msg = _refused(id_tools_no_ic, [_thread(pilot_depth=THREAD_DEEPEST)])
+    assert "ID thread" in msg and "below the bottom of its pilot hole" in msg, msg
+    assert "filling its edge angles (I60 J120) all the way back, across the" in msg
+    assert f"Enter its size on T{THREAD_T}'s Tools-tab card" in msg
+
+
+@needs_rs274
+def test_id_thread_with_unknown_insert_size_and_a_deep_pilot_generates(id_tools_no_ic, tmp_path):
+    """Before audit 1.2 a Z-2.0 pilot was refused only for the missing IC; the
+    envelope reaches about Z-1.1 here, so the block now generates."""
+    code = mb.generate([_thread(-2.0)])
+    run_dir = tmp_path / "rs274"
+    run_dir.mkdir()
+    mb._check_all(code, run_dir, expect_tools=[THREAD_T], pilot_dia=PILOT)
 
 
 def test_id_groove_check_uses_the_tool_table_blade_not_the_saved_panel_width(

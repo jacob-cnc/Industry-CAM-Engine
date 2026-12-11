@@ -46,6 +46,30 @@ def _table():
     return t, dict(zip(map(cases.key_text, cases.case_keys()), flat, strict=True))
 
 
+_NO_SIZE = "refused: T7 has no insert shape/size on its tool card"
+
+
+def _expected_now(key, value):
+    """The 8e2086c table with the one rule audit 1.2 removed (owner ruling
+    2026-12-11): a facing-only block's tool without an insert size is no
+    longer refused for that alone - its body is the edge-angle envelope
+    (validation/tool_body). Those cases get the next rule's answer, the
+    profile-tool check; every other case is unchanged."""
+    if not value.startswith(_NO_SIZE):
+        return value
+    mode = MachiningMode.ID if key[3] == "id_facing" else MachiningMode.OD
+    check = check_profile_tool(cases.tool_def(*key[:3]), mode, cases.LABEL, "roughing")
+    return "planned" if check.ok else f"refused: {check.text}"
+
+
+def test_audit_12_changes_only_the_no_size_facing_rule():
+    _t, expected = _table()
+    keys = {cases.key_text(k): k for k in cases.case_keys()}
+    changed = [k for k, v in expected.items() if _expected_now(keys[k], v) != v]
+    assert changed and all(k.endswith(("|od_facing", "|id_facing")) for k in changed)
+    assert len(changed) == sum(1 for v in expected.values() if v.startswith(_NO_SIZE))
+
+
 def test_the_table_covers_every_tools_tab_type_and_block_kind():
     t, expected = _table()
     assert t["axes"] == {"types": list(TOOL_TYPES), "qs": list(range(1, 10)),
@@ -88,8 +112,9 @@ def test_the_policy_gives_the_8e2086c_program_tab_table():
     wrong = []
     for key in cases.case_keys():
         got = _policy(cases.tool_def(*key[:3]), key[3])
-        if got != expected[cases.key_text(key)]:
-            wrong.append((cases.key_text(key), expected[cases.key_text(key)][:120], got[:120]))
+        want = _expected_now(key, expected[cases.key_text(key)])
+        if got != want:
+            wrong.append((cases.key_text(key), want[:120], got[:120]))
     assert not wrong, f"{len(wrong)} cases differ, e.g. {wrong[:3]}"
 
 
@@ -100,9 +125,10 @@ def test_the_program_tab_still_gives_the_8e2086c_table(monkeypatch):
     _t, expected = _table()
     tab = ProgramTab()
     try:
-        wrong = [(cases.key_text(k), expected[cases.key_text(k)][:120], got[:120])
+        wrong = [(cases.key_text(k), want[:120], got[:120])
                  for k in cases.case_keys()
-                 if (got := cases.gui_result(tab, k)) != expected[cases.key_text(k)]]
+                 if (got := cases.gui_result(tab, k))
+                 != (want := _expected_now(k, expected[cases.key_text(k)]))]
     finally:
         tab.close()
         tab.deleteLater()

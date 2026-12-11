@@ -8,9 +8,12 @@ parse_canon) IN ORDER, keeping the material that remains:
     rapid move -> hit = (what the insert sweeps) & remaining     -> a COLLISION if not empty
                   clearance = distance from the insert sweep to remaining
 
-The insert outline is cut_regions' wedge (front / back edge angles from the tool
-table, WEDGE_LEN long); the holder beyond it is not modelled. Coordinates
-(r, z) radius space; reported X values are diameters.
+The tool's body is validation/tool_body (audit 1.2, owner ruling 2026-12-11),
+in the tool's Q frame: the true outline when the tool card gives the size; else
+the edge-angle envelope, run out past the material (more than the real tool,
+and a refusal it causes says so); else the nose alone. A feed removes the
+body's `cut`, a rapid is tested with its `contact`. Coordinates (r, z) radius
+space; reported X values are diameters.
 
 Built 2026-11-12 to choose the roughing retract rule for pockets (owner: "use
 the tools we've got for gouging/collision detection and run some sims").
@@ -27,8 +30,9 @@ from shapely.ops import unary_union
 from shapely.geometry import box
 
 from models.stock import stock_front_z, face_inner_x, facing_rect
-from validation.cut_regions import (NOSE_QUAD_SEGS, _translate, _wedge, nose_offset,
+from validation.cut_regions import (NOSE_QUAD_SEGS, _translate, nose_offset,
                                     parse_canon, run_rs274)
+from validation.tool_body import ENVELOPE, reach_over, tool_body
 
 HIT_DEPTH = 0.0002       # in: material thinner than this (largest inscribed circle's
                          # diameter) is contact / polygon noise, not a collision
@@ -49,6 +53,7 @@ class RapidReport:
     hit_bounds: Optional[Tuple[float, float, float, float]] = None   # X dia min/max, Z min/max
     hit_geom: object = None              # the material hit, (r, z) (for drawing)
     block: str = ""                      # block type (multi-block program check)
+    assumed: str = ""                    # tier-2 body: what the check assumed (tool_body.note)
 
     @property
     def collides(self) -> bool:
@@ -66,8 +71,12 @@ def _drill_silhouette(tool) -> Polygon:
     return Polygon(tool_outline(spec).outline)
 
 
-def _sweep(tool, pts, mode_id: bool):
+def _sweep(tool, pts, body):
+    """What the tool sweeps on this move: the nose circle plus `body` (a
+    ToolBody's cut for a feed, its contact for a rapid), or a drill's
+    silhouette."""
     from models.tool import ToolType
+    from validation.material_sweep import sweep
     if tool.tool_type == ToolType.DRILLING:
         # A drill is not a nose circle: a circle of radius D/2 about the tip
         # reaches D/2 ahead of the point (a false hit on every approach to a
@@ -82,11 +91,9 @@ def _sweep(tool, pts, mode_id: bool):
     R = max(tool.nose_radius, 1e-6)
     g = LineString(cpts).buffer(R, NOSE_QUAD_SEGS) if len(cpts) > 1 \
         else Point(cpts[0]).buffer(R, NOSE_QUAD_SEGS)
-    w = _wedge(tool, mode_id)
-    if w is not None:
-        hulls = [Polygon(_translate(w, *a) + _translate(w, *b)).convex_hull
-                 for a, b in zip(cpts, cpts[1:])] or [Polygon(_translate(w, *cpts[0]))]
-        g = unary_union([g] + hulls)
+    if not body.is_empty:
+        g = unary_union([g, sweep(body, pts) if len(pts) > 1
+                         else Polygon(_translate(body, *pts[0]))])
     return g
 
 
@@ -148,10 +155,7 @@ def check_rapids(gcode: str, plan_result) -> List[RapidReport]:
     if ft is not None:
         tools[ft.tool_number] = ft
     moves = parse_canon(run_rs274(gcode, tools.values()))
-    return _replay(moves, tools, material_at_start(pr, mode_id), lambda mv: mode_id)
-
-
-ID_BLOCKS = ("id_profile", "grooving_id", "threading_id")
+    return _replay(moves, tools, material_at_start(pr, mode_id))
 
 
 def program_material(plan_results, ops=()):
@@ -194,14 +198,18 @@ def check_program_rapids(gcode: str, tools: dict, material, ini_path: str | None
         raise CutRegionsUnavailable(
             f"the program loads T{', T'.join(map(str, unknown))} but the check has no "
             f"geometry for it")
-    return _replay(moves, tools, material, lambda mv: mv.block in ID_BLOCKS)
+    return _replay(moves, tools, material)
 
 
-def _replay(moves, tools, remaining, mode_of) -> List[RapidReport]:
+def _replay(moves, tools, remaining) -> List[RapidReport]:
     """Replay moves in order: feeds remove what they sweep, rapids are tested
-    against what remains. mode_of(move) -> True for inside (ID) work."""
+    against what remains. Each tool's body (validation/tool_body) is in its
+    own Q frame, so ID and OD work need no flag; a tier-2 envelope runs out
+    past the material and every point of the program (reach_over)."""
     out: List[RapidReport] = []
     pending: list = []                 # feed sweeps not yet taken off `remaining`
+    reach = reach_over(remaining, (mv.pts for mv in moves))
+    bodies: dict = {}
     for mv in moves:
         t = tools.get(mv.tool)
         if t is None or t.is_reference:
@@ -209,7 +217,6 @@ def _replay(moves, tools, remaining, mode_of) -> List[RapidReport]:
             # not checked (reference_tool_findings says so) and remove nothing,
             # so the other tools are checked against MORE material, never less.
             continue
-        mode_id = mode_of(mv)
         from models.tool_policy import sweep_geometry_known
         if not sweep_geometry_known(t):
             # A REAL tool with no nose radius and no edge angles sweeps a
@@ -220,7 +227,10 @@ def _replay(moves, tools, remaining, mode_of) -> List[RapidReport]:
             raise CutRegionsUnavailable(
                 f"T{mv.tool} has no nose radius or edge angles in the tool table, so its "
                 f"rapids can't be checked. " + no_cutting_geometry_hint(mv.tool))
-        sweep = _sweep(t, mv.pts, mode_id)
+        if mv.tool not in bodies:
+            bodies[mv.tool] = tool_body(t, reach)
+        body = bodies[mv.tool]
+        sweep = _sweep(t, mv.pts, body.contact if mv.rapid else body.cut)
         if mv.rapid and pending:       # one boolean per run of feeds (same result, faster)
             remaining = remaining.difference(unary_union(pending))
             if not remaining.is_valid:
@@ -230,13 +240,21 @@ def _replay(moves, tools, remaining, mode_of) -> List[RapidReport]:
             hit = sweep.intersection(remaining)
             area, depth, b = hit.area, _depth(hit), None
             clear = 0.0 if depth > HIT_DEPTH else sweep.distance(remaining)
+            assumed = ""
             if depth > HIT_DEPTH:
                 x0, z0, x1, z1 = hit.bounds
                 b = (2 * x0, 2 * x1, z0, z1)
+            if depth > HIT_ERROR and body.tier == ENVELOPE:
+                # Every tier-2 refusal says what the check assumed (PR #40
+                # review): the whole body - the cut's .25 of edge as much as
+                # the run-out beyond it - is an assumption when the size is
+                # not on the card, so the operator is always told how to give
+                # the check the real shape. The simple, honest rule.
+                assumed = body.note
             out.append(RapidReport(len(out), mv.section, (2 * mv.pts[0][0], mv.pts[0][1]),
                                    (2 * mv.pts[-1][0], mv.pts[-1][1]), area, depth, clear, b,
                                    hit if depth > HIT_DEPTH else None,
-                                   getattr(mv, "block", "")))
+                                   getattr(mv, "block", ""), assumed))
         else:
             pending.append(sweep)
     return out
@@ -255,7 +273,8 @@ def operator_findings(reports: List[RapidReport]):
             where_in = f"{r.block}, {r.section}" if r.block else r.section
             errors.append(f"A rapid ({where_in}) from X{r.start[0]:.4f} Z{r.start[1]:.4f} to "
                           f"X{r.end[0]:.4f} Z{r.end[1]:.4f} runs {r.hit_depth:.4f} into material "
-                          f"that is still there, near {where}.")
+                          f"that is still there, near {where}."
+                          + (f" {r.assumed}" if r.assumed else ""))
         else:
             brushes.append(r)
     notes = []

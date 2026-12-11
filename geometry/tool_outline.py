@@ -202,8 +202,7 @@ def tool_outline(spec: InsertSpec) -> ToolOutline:
 
     # Turn the corner so the body bisector points along the tool table's
     # (I + J) / 2 direction, then put the nose centre where Q says.
-    feed, air = _FRAMES[q]
-    sense = 1.0 if (air - feed) % 360.0 == 90.0 else -1.0
+    feed, sense = q_frame(q)
     bisector = feed + sense * (spec.front_angle + spec.back_angle) / 2.0
     turn = bisector - 180.0
     placed = bd.Pos(centre[1], centre[0]) * bd.Rot(0, 0, turn) * \
@@ -217,6 +216,16 @@ def tool_outline(spec: InsertSpec) -> ToolOutline:
     cutting = _cutting_edges(edges, centre, r)
     z_min = placed.bounding_box().min.X            # kernel X = machine Z
     return ToolOutline(outline, centre, r, cutting, ic, size_known, notes, z_min)
+
+
+def q_frame(q: int) -> Tuple[float, float]:
+    """(feed heading, sense) of orientation Q, headings in degrees in the
+    kernel's XY plane (0 = +Z, 90 = +r): a cutting edge at tool-table angle a
+    (I or J) leaves the nose at heading feed + sense * a. The frame
+    tool_outline turns the insert into, and validation/tool_body's edge
+    envelope uses (audit 1.2)."""
+    feed, air = _FRAMES[q if q in _FRAMES else 2]
+    return feed, (1.0 if (air - feed) % 360.0 == 90.0 else -1.0)
 
 
 def insert_reach_toward_chuck(spec: InsertSpec) -> Optional[float]:

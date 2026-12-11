@@ -429,17 +429,22 @@ class ToolGeometryRow(QWidget):
                                   "graphic when the IC field is 0.")
         self._iso_edit.editingFinished.connect(self._on_field_changed)
         params_row.addWidget(self._iso_edit)
-        ic_label = QLabel("IC:")
+        ic_label = QLabel("IC / W:")
         ic_label.setStyleSheet(f"color: {COLORS['text_secondary']}; background: transparent;")
+        ic_label.setToolTip("Insert IC, or a custom tool's width across its edges")
         params_row.addWidget(ic_label)
         self._ic_field = NumericField(NumericFieldConfig(
             min_value=0.0, max_value=2.0, decimals=4, default_value=0.0
         ))
         self._ic_field.setFixedWidth(90)
         self._ic_field.setToolTip("Insert inscribed circle (round: diameter; grooving: blade "
-                                  "length). 0 = from the ISO code.\nThreading: an ID thread's "
-                                  "Pilot Depth check uses it as a laydown triangular insert; "
-                                  "on-edge inserts are not modelled.")
+                                  "length). 0 = from the ISO code.\nCustom tool (ground, brazed "
+                                  "or form): its width across its two cutting edges.\nWith a "
+                                  "size, the gouge / rapid checks use the tool's real shape; "
+                                  "with 0 they take it as filling its edge angles all the way "
+                                  "back.\nThreading: an ID thread's Pilot Depth check uses it "
+                                  "as a laydown triangular insert; on-edge inserts are not "
+                                  "modelled.")
         self._ic_field.value_changed.connect(self._on_field_changed)
         params_row.addWidget(self._ic_field)
         self._insert_note = QLabel("")
