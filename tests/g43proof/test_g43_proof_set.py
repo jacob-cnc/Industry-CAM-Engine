@@ -104,6 +104,7 @@ def test_g43_proof_set(tmp_path, monkeypatch, record_property):
     stats = {"programs": len(progs), "rs274_complete": 0, "rs274_stopped_early": 0}
     fails = []
     changed_repo = []
+    stopped = []
     for name, gcode in progs:
         program = ct.prepare(gcode)[0]
         numbered = number_lines(program)
@@ -112,6 +113,8 @@ def test_g43_proof_set(tmp_path, monkeypatch, record_property):
             canon, problem = RS274(numbered, REPO_INI, tbl)
             if kind == "zero":
                 stats["rs274_complete" if not problem else "rs274_stopped_early"] += 1
+                if problem:
+                    stopped.append(f"{name}: {problem[:120]}")
             new_r, old_r = parse_canon(canon), old_cut_regions.parse_canon(canon)
             if [(m.section, m.tool, m.rapid, m.pts, m.block) for m in new_r] != \
                     [(m.section, m.tool, m.rapid, m.pts, m.block) for m in old_r]:
@@ -126,9 +129,16 @@ def test_g43_proof_set(tmp_path, monkeypatch, record_property):
                 if new_e.__dict__ != old_e.__dict__:
                     fails.append(f"{name} zero: cycle time differs from base")
             else:
-                if [s.pts[0] for s in new_s] != [m.pts[0] for m in new_r] or \
-                        [s.pts[-1] for s in new_s] != [m.pts[-1] for m in new_r]:
+                # the preview converts G21 output to inches; the replay keeps program units
+                k = 1 / 25.4 if "CANON_UNITS_MM" in canon else 1.0
+                ends = [((m.pts[0][0] * k, m.pts[0][1] * k), (m.pts[-1][0] * k, m.pts[-1][1] * k))
+                        for m in new_r]
+                if len(ends) != len(new_s) or any(
+                        math.dist(s.pts[0], a) > 1e-9 or math.dist(s.pts[-1], b) > 1e-9
+                        for s, (a, b) in zip(new_s, ends)):
                     fails.append(f"{name} {kind}: preview starts differ from the replay")
+                if k != 1.0:
+                    stats["metric_checks"] = stats.get("metric_checks", 0) + 1
                 if abs(new_e.rapid_s - _replay_rapid_s(new_r)) > 1e-9 * max(1.0, new_e.rapid_s):
                     fails.append(f"{name} {kind}: cycle-time rapids are not the replay's "
                                  f"({new_e.rapid_s} vs {_replay_rapid_s(new_r)})")
@@ -140,7 +150,7 @@ def test_g43_proof_set(tmp_path, monkeypatch, record_property):
     stats["repo_table_preview_or_estimate_changed"] = len(changed_repo)
     stats["repo_table_max_start_shift_in"] = max((c[1] for c in changed_repo), default=0.0)
     stats["repo_table_max_estimate_change_s"] = max((abs(c[2]) for c in changed_repo), default=0.0)
-    report = json.dumps(stats) + "\n" + "\n".join(fails[:50]) + "\nrepo-table changes (first 40): " + \
+    report = json.dumps(stats) + "\n" + "\n".join(fails[:50]) + "\nstopped early: " + json.dumps(stopped[:40]) + "\nrepo-table changes (first 40): " + \
         json.dumps(changed_repo[:40])
     record_property("g43_proof", report)
     summary = os.environ.get("GITHUB_STEP_SUMMARY")
