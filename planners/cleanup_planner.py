@@ -119,6 +119,14 @@ class CleanupPlanner:
         else:
             z0_fin = fin_allowance_radius
 
+        # HAND-MATH EXCEPTION (owner-approved 2026-12-11, audit 3.3)
+        #   Computes: the cleanup's start X: X start moved by the finish allowance (diameter),
+        #     outward on OD (X start + fin, pre-campaign) and inward for the ID Finish with
+        #     Facing face leg (X start - fin, issue #26); an axis-aligned allowance offset.
+        #   Kernel equivalent: the X extent of geometry.kernel_offset.offset_face of the face
+        #     band inside X start (OD: max X) / outside it (ID: min X) by the allowance.
+        #   Cross-checked by: tests/unit/test_hand_math_kernel.py::test_cleanup_start_x_vs_offset_face
+        #   To remove: take the start X from that offset_face extent.
         if mode == MachiningMode.OD:
             # OD: X_start + fin (diameter) — approach from centerline outward
             x_start_fin_dia = stock.x_start + fin_allowance_dia

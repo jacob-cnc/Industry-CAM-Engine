@@ -57,7 +57,9 @@ inclusion: auto
 
 ## Allowed Arithmetic on Coordinates
 
-ONLY these operations are permitted on coordinate values:
+ONLY these operations are permitted on coordinate values (plus the few
+owner-approved exceptions marked `HAND-MATH EXCEPTION` in the source and listed in
+`architecture-rules.md`, "Allowed Arithmetic (Owner-Approved Exceptions)"):
 
 ```python
 # Diameter <-> Radius conversion
