@@ -236,6 +236,22 @@ def _canon_arc_points(start, end, centre, rot):
 _TOOL_OFFSET = re.compile(r"USE_TOOL_LENGTH_OFFSET\(([^)]*)\)")
 
 
+def apply_tool_length_offset(pos: Optional[Tuple[float, float]], old: Tuple[float, float],
+                             args: str, scale: float = 1.0):
+    """(controlled point, new offset) after USE_TOOL_LENGTH_OFFSET(args), as
+    LinuxCNC 2.9.6 convert_tool_length_offset does it: the slides stay, so the
+    controlled point moves by (old - new). args is rs274's text ("x y z, a b c,
+    u v w"); the (x radius, z) offset is taken, times scale (the caller's unit
+    scale, as for its coordinates). pos None (no move yet) stays None. The ONE
+    copy of this rule: the gouge / rapid replay (parse_canon), the preview
+    (sim_path) and the cycle time (cycle_time) all use it (issue #37)."""
+    v = [float(a) for a in re.split(r"[,\s]+", args.strip()) if a]
+    new = (v[0] * scale, v[2] * scale)            # x y z, a b c, u v w
+    if pos is not None:
+        pos = (pos[0] + old[0] - new[0], pos[1] + old[1] - new[1])
+    return pos, new
+
+
 def parse_canon(canon: str) -> List[CanonMove]:
     """Moves from rs274 canonical output (X is a radius there).
 
@@ -253,7 +269,8 @@ def parse_canon(canon: str) -> List[CanonMove]:
       changer T M6 moves nothing, so after T M6 G43 the new tool's tip is at
       (where the slides stopped) - new offset. The first move after it starts
       from there: pos is shifted by (old - new) here, exactly as the
-      interpreter does. Offline (a table at zero offsets) nothing shifts.
+      interpreter does (apply_tool_length_offset, shared with the preview and
+      the cycle time). With zero offsets nothing shifts.
     - The offset printed is in program units, like the coordinates (X radius)."""
     moves: List[CanonMove] = []
     pos: Optional[Tuple[float, float]] = None
@@ -262,11 +279,7 @@ def parse_canon(canon: str) -> List[CanonMove]:
     for line in canon.splitlines():
         m = _TOOL_OFFSET.search(line)
         if m:
-            v = [float(a) for a in re.split(r"[,\s]+", m.group(1).strip()) if a]
-            new = (v[0], v[2])                    # x y z, a b c, u v w
-            if pos is not None:
-                pos = (pos[0] + offset[0] - new[0], pos[1] + offset[1] - new[1])
-            offset = new
+            pos, offset = apply_tool_length_offset(pos, offset, m.group(1))
             continue
         m = re.search(r'COMMENT\("ICAM_BLOCK (\w+)"\)', line)
         if m:
