@@ -406,6 +406,17 @@ def stock_polygon(stock, mode_id: bool):
     return box(r_in, z_back, r_out, z_front)
 
 
+def face_band_polygon(stock, mode_id: bool):
+    """What this block faces in front of its finished face (models.stock.
+    face_band) up to the raw face, (r, z); empty when it faces nothing."""
+    from models.stock import face_band, initial_material_rect
+    band = face_band(stock, mode_id)
+    front = initial_material_rect(stock, mode_id)[3]
+    if band is None or band[1] <= band[0] or front <= band[2]:
+        return Polygon()
+    return box(band[0], band[2], band[1], front)
+
+
 def leftover_polygon(stock, mode_id: bool):
     """The bar's front that this block does not face (models.stock.
     leftover_face_rects), (r, z): the operator's choice, never an error, but

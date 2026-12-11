@@ -127,15 +127,49 @@ def material_at_start(pr, mode_id: bool):
     return stock_polygon(pr.stock, mode_id)
 
 
+def band_at_start(plan_results):
+    """What the program's profile blocks face in front of their finished
+    faces (validation/cut_regions.face_band_polygon), (r, z)."""
+    from models.profile import MachiningMode
+    from validation.cut_regions import face_band_polygon
+    parts = [face_band_polygon(pr.stock, pr.profile.mode == MachiningMode.ID)
+             for pr in plan_results]
+    parts = [p for p in parts if not p.is_empty]
+    return unary_union(parts) if parts else Polygon()
+
+
 def leftover_at_start(plan_results):
-    """The face material the program's profile blocks leave in front of
-    their faces by choice (validation/cut_regions.leftover_polygon), (r, z)."""
+    """The face material the program leaves in front of its faces by choice,
+    (r, z): each profile block's leftover (validation/cut_regions.
+    leftover_polygon) that no block of the program faces (band_at_start)."""
     from models.profile import MachiningMode
     from validation.cut_regions import leftover_polygon
     parts = [leftover_polygon(pr.stock, pr.profile.mode == MachiningMode.ID)
              for pr in plan_results]
     parts = [p for p in parts if not p.is_empty]
-    return unary_union(parts) if parts else Polygon()
+    if not parts:
+        return Polygon()
+    return unary_union(parts).difference(band_at_start(plan_results)).buffer(0)
+
+
+FACE_EDGE_TOL = 1e-4      # in: polygon noise on the one-nose-radius strip
+
+
+def beyond_face_edge(cut, band, nose_radius: float):
+    """THE FACE-BAND-EDGE RULE (audit 1.6, decision 2026-12-11, option (a)).
+
+    A feed that cuts into leftover face material within one nose radius of
+    the face band's edge (Face limit X, or the facing-only rectangle's edge)
+    is the face operation forming that edge - the nose of a face cut that
+    stops at Face limit X takes its radius past it - not a collision. So the
+    part of `cut` (a feed's sweep intersected with leftover face material)
+    within nose_radius of `band` (band_at_start) is excused; what is
+    returned is the rest, which the replay refuses when it is thicker than
+    HIT_ERROR. Rapids into leftover are never excused. The one place this
+    rule lives."""
+    if cut.is_empty or band is None or band.is_empty:
+        return cut
+    return cut.difference(band.buffer(nose_radius + FACE_EDGE_TOL))
 
 
 def check_rapids(gcode: str, plan_result) -> List[RapidReport]:
@@ -148,7 +182,8 @@ def check_rapids(gcode: str, plan_result) -> List[RapidReport]:
     if ft is not None:
         tools[ft.tool_number] = ft
     moves = parse_canon(run_rs274(gcode, tools.values()))
-    return _replay(moves, tools, material_at_start(pr, mode_id), leftover_at_start([pr]))
+    return _replay(moves, tools, material_at_start(pr, mode_id), leftover_at_start([pr]),
+                   band_at_start([pr]))
 
 
 def program_material(plan_results, ops=()):
@@ -178,7 +213,8 @@ def program_material(plan_results, ops=()):
 
 
 def check_program_rapids(gcode: str, tools: dict, material, ini_path: str | None = None,
-                         tool_table: str | None = None, leftover=None) -> List[RapidReport]:
+                         tool_table: str | None = None, leftover=None,
+                         band=None) -> List[RapidReport]:
     """Every rapid of the WHOLE (multi-block) program as LinuxCNC runs it, in
     order, against the material still there (debug campaign A4b/A4d): tool
     changes, block-to-block moves and thread / groove blocks included.
@@ -191,10 +227,10 @@ def check_program_rapids(gcode: str, tools: dict, material, ini_path: str | None
         raise CutRegionsUnavailable(
             f"the program loads T{', T'.join(map(str, unknown))} but the check has no "
             f"geometry for it")
-    return _replay(moves, tools, material, leftover)
+    return _replay(moves, tools, material, leftover, band)
 
 
-def _replay(moves, tools, remaining, leftover=None) -> List[RapidReport]:
+def _replay(moves, tools, remaining, leftover=None, band=None) -> List[RapidReport]:
     """Replay moves in order: feeds remove what they sweep, rapids are tested
     against what remains. Each tool's body (validation/tool_body) is in its
     own Q frame, so ID and OD work need no flag; a tier-2 envelope runs out
@@ -203,8 +239,9 @@ def _replay(moves, tools, remaining, leftover=None) -> List[RapidReport]:
     leftover: the face material the blocks leave in front of their faces by
     choice (leftover_at_start; owner ruling 2026-12-11). It is part of
     `remaining`; a rapid that runs into it is reported naming it, and so is a
-    FEED that cuts into it (feed=True) - the leftover is material no move was
-    planned to cut."""
+    FEED that cuts into it (feed=True) beyond the face-band-edge rule
+    (beyond_face_edge; band: band_at_start) - the leftover is material no
+    move was planned to cut."""
     out: List[RapidReport] = []
     pending: list = []                 # feed sweeps not yet taken off `remaining`
     reach = reach_over(remaining, (mv.pts for mv in moves))
@@ -260,7 +297,7 @@ def _replay(moves, tools, remaining, leftover=None) -> List[RapidReport]:
         else:
             pending.append(sweep)
             if not left.is_empty:
-                cut = sweep.intersection(left)
+                cut = beyond_face_edge(sweep.intersection(left), band, t.nose_radius)
                 depth = _depth(cut)
                 if depth > HIT_ERROR:
                     x0, z0, x1, z1 = cut.bounds

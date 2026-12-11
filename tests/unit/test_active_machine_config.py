@@ -237,7 +237,10 @@ def _spy_checks(monkeypatch):
                                finished=empty, uncut=empty, gouge=empty, not_removed=empty,
                                notes=[])
 
-    def rapids(gcode, tools, material, ini_path=None, tool_table=None):
+    def rapids(gcode, tools, material, ini_path=None, tool_table=None, leftover=None,
+               band=None):
+        # audit 1.6: the Program tab also passes the leftover face material
+        # and the face band (validation/rapid_collision.check_program_rapids)
         calls.append(("rapids", ini_path, tool_table))
         return []
     monkeypatch.setattr(cut_regions, "compute_sections", sections)
