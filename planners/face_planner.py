@@ -199,6 +199,15 @@ class FacePlanner:
         ``z_clear``: the clearance as the nose's lowest Z. ``bar_lo`` /
         ``bar_hi``: the bar's radial extent (DIAMETER).
         """
+        # HAND-MATH EXCEPTION (owner-approved 2026-12-11, audit 3.3)
+        #   Computes: nose-centre positions from nose-bottom levels (z + R, zb + R, the
+        #     clearance + R), the 45 deg pull-offs (c + away * p, z + R + p) and the column
+        #     air test (c - R >= the bar OD / c + R <= the pilot: nose wholly off the bar).
+        #   Kernel equivalent: the lowest Z of the kernel nose disk at each centre, and the
+        #     kernel boolean of that disk with the bar (empty = air).
+        #   Cross-checked by: tests/unit/test_hand_math_kernel.py::test_plan_rect_nose_levels_and_air_vs_kernel
+        #   To remove: place each centre from the offset of its level line by R on the kernel
+        #     and drop columns whose nose disk misses the bar face.
         R = tool.nose_radius
         c_xs, c_xe = rect_nose_limits(tool, mode, x_start, x_end,
                                       bar_hi if mode == MachiningMode.OD else bar_lo)
@@ -356,11 +365,25 @@ def rect_tip(tool: ToolDef, centre_r: float, centre_z: float):
     (centre_r, centre_z): the imaginary tip of its orientation, G40
     (models.tool.nose_centre_offset - the rule the rapid check and the comp
     planner use)."""
+    # HAND-MATH EXCEPTION (owner-approved 2026-12-11, audit 3.3)
+    #   Computes: the imaginary tip of a nose centre: the centre moved by
+    #     models.tool.nose_centre_offset (axis-aligned, +/-R or 0 per axis).
+    #   Kernel equivalent: the point of the kernel nose disk's bounding box the
+    #     orientation names (a corner Q1-Q4, an edge midpoint Q5-Q8, the centre Q9).
+    #   Cross-checked by: tests/unit/test_hand_math_kernel.py::test_rect_tip_puts_the_tip_on_the_nose_box
+    #   To remove: take the tip from that bounding box.
     off_r, off_z = nose_centre_offset(tool)
     return 2.0 * (centre_r - off_r), centre_z - off_z
 
 
 def rect_nose(tool: ToolDef, x_dia: float, z: float):
     """The nose centre (radius, Z) of a programmed point (rect_tip's inverse)."""
+    # HAND-MATH EXCEPTION (owner-approved 2026-12-11, audit 3.3)
+    #   Computes: the nose centre of a programmed tip (rect_tip's inverse): the tip moved
+    #     back by models.tool.nose_centre_offset.
+    #   Kernel equivalent: the centre of the kernel disk whose bounding box has the tip at
+    #     the orientation's point.
+    #   Cross-checked by: tests/unit/test_hand_math_kernel.py::test_rect_tip_puts_the_tip_on_the_nose_box
+    #   To remove: with rect_tip, from the kernel disk.
     off_r, off_z = nose_centre_offset(tool)
     return x_dia / 2.0 + off_r, z + off_z

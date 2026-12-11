@@ -63,8 +63,10 @@ Finding where material exists (Fiber/Interval) is separate from deciding cut ord
 
 Hard Rule 3 still holds: **new hand math on coordinates is forbidden.** The
 sites below are the only exceptions. The owner approved them on 2026-12-11
-(audit 3.3, architecture finding M4): keep the closed-form formulas, do not
-route them through the kernel, and prove them against the kernel in tests.
+(audit 3.3, architecture finding M4): axis-aligned nose offsets, closed-form
+entry predictions and the move arithmetic around them stay closed-form, are
+not routed through the kernel, and are proved against the kernel (or
+Shapely) in tests.
 Speed was measured (formula 0.2-0.3 us, kernel 0.6-5 ms) and is not the reason.
 The owner may revoke any of them later; each marker says how to remove it.
 
@@ -78,6 +80,7 @@ Each site carries one marker block in the source, in this exact form:
 #   To remove: <one line>
 ```
 
+One row per marker (a function may hold several).
 `tests/architecture/test_hand_math_exceptions_listed.py` fails if a marker is
 not in this table, a row has no marker, or a named test does not exist. Adding
 or removing an exception means changing the code, this table and its test
@@ -88,6 +91,15 @@ together, with the owner's approval.
 | `planners/comp_contour.py` | `entry_corner_sliver` | The face-edge sliver a straight -Z comp entry onto an OD face chamfer leaves: `r*(1-sqrt(1-tan^2(turn/2)))*cos(turn)`. Decides straight-down vs collinear entry against `EDGE_SLIVER_LIMIT` (.002): motion-affecting. | It predicts the inside-corner position LinuxCNC's G42 will choose, in closed form; the kernel boolean gives the same number. | Face/chamfer wedge minus the nose disk at the G42 inside-corner centre; leftover thickness normal to the chamfer. | `tests/unit/test_hand_math_kernel.py::test_sliver_formula_vs_kernel`, `tests/unit/test_hand_math_kernel.py::test_sliver_limit_side_vs_kernel` |
 | `planners/comp_contour.py` | `plan_comp_contour` | `turn = math.atan2(...)`: the first cut's angle from the -Z entry, the input to `entry_corner_sliver`. | Direction of a move (move arithmetic) feeding the closed-form sliver. | `gp_Dir2d(0, -1).Angle(gp_Dir2d(first cut))`, or the sliver measured on the kernel from the points. | `tests/unit/test_hand_math_kernel.py::test_comp_entry_sliver_vs_kernel` |
 | `planners/comp_contour.py` | `_collinear_on` | Whether two moves run on one line the same way (normalised cross product < tol, dot > 0). | A direction comparison between moves, not a part coordinate. | `gp_Dir2d(d1).IsEqual(gp_Dir2d(d2), asin(tol))`. | `tests/unit/test_hand_math_kernel.py::test_collinear_on_vs_occt` |
+| `planners/comp_contour.py` | `plan_comp_contour` | Comp-off chamfer drop: `entry_x = px + 2*(r - nose_centre_offset(tool)[0])`, the tip X that puts the nose's lowest X on the chamfer start's X. | An axis-aligned nose offset (one R, minus the tip offset). | The tip whose kernel nose disk has bounding-box min X at the chamfer start's X. | `tests/unit/test_hand_math_kernel.py::test_comp_off_chamfer_drop_vs_kernel` |
+| `planners/comp_contour.py` | `plan_comp_contour` | ID mouth lead: `lead_len = math.hypot(...)`, a lead shorter than the nose radius is air. | Move arithmetic: a move's length. | `Edge.make_line(start, end).length`. | `tests/unit/test_hand_math_kernel.py::test_mouth_lead_vs_kernel_length` |
+| `planners/face_planner.py` | `plan_rect` | Facing-only roughing nose centres from nose-bottom levels (`z + R`, `zb + R`, clearance `+ R`), the 45 deg pull-offs, and the column air test (`c - R >= bar OD / 2`, `c + R <= pilot / 2`). | Axis-aligned nose offsets and move arithmetic. | Lowest Z of the kernel nose disk at each centre; kernel boolean of the disk with the bar (empty = air). | `tests/unit/test_hand_math_kernel.py::test_plan_rect_nose_levels_and_air_vs_kernel` |
+| `planners/face_planner.py` | `rect_tip` | Imaginary tip of a nose centre: the centre moved by `models.tool.nose_centre_offset`. | An axis-aligned nose offset (+/-R or 0 per axis). | The point of the kernel nose disk's bounding box the Q names (corner Q1-Q4, edge midpoint Q5-Q8, centre Q9). | `tests/unit/test_hand_math_kernel.py::test_rect_tip_puts_the_tip_on_the_nose_box` |
+| `planners/face_planner.py` | `rect_nose` | Nose centre of a programmed tip (`rect_tip`'s inverse). | As `rect_tip`. | As `rect_tip`. | `tests/unit/test_hand_math_kernel.py::test_rect_tip_puts_the_tip_on_the_nose_box` |
+| `pipeline/pipeline.py` | `_execute_facing_only` | Facing-only finish nose centres (`level + R`, clearance `+ R`), the 45 deg pull-off (`c_xs +/- pull`), and the fail-closed check (centre within the X limits and `>= Z end + R`; a rapid's `centre - R >= Z start`). | Axis-aligned nose offsets and move arithmetic. | Kernel nose disks: lowest Z on the level / clearance; no overlap with the part below Z end or the bar outside the rectangle. | `tests/unit/test_hand_math_kernel.py::test_facing_only_finish_vs_kernel` |
+| `validation/post_planning_validator.py` | `_nose_check` | Comp-off gouge check: nose centres = tip + `nose_centre_offset`; depth = R - the centre path's Shapely distance to the part. | Axis-aligned nose offset; the distance itself comes from Shapely. | Shapely's swept nose: the translated centre path buffered by R, intersected with the part. | `tests/unit/test_hand_math_kernel.py::test_nose_check_vs_shapely_swept_disk` |
+| `geometry/tool_outline.py` | `_drill` | Drill point axial length `radius / tan(point/2)` in the drill outline (also the tier-1 drill body of the rapid / gouge checks). | Closed-form cone. | The point edge at half the point angle to the axis (`gp_Dir2d.Angle`), cut at the drill radius. | `tests/unit/test_hand_math_kernel.py::test_drill_point_lengths_vs_kernel_angle` |
+| `models/program.py` | `legacy_tip_length` | Drill point axial length `(D/2) / tan(point/2)`, turning a legacy saved program's depth into its Z end. | Closed-form cone; `models/` may not import the kernel. | As `_drill`. | `tests/unit/test_hand_math_kernel.py::test_drill_point_lengths_vs_kernel_angle` |
 | `planners/face_planner.py` | `rect_nose_limits` | Nose-centre X limits of a facing-only rectangle: X start / X end / bar edge moved by the nose radius (axis-aligned), with the bar-edge and centreline clamps. Also used by `pipeline/pipeline.py` (facing-only finish) and `pipeline/model_builder.py::_check_facing_tool`. | An axis-aligned offset of straight lines by a constant; identical to the kernel offset. | X extents of `geometry.kernel_offset.offset_face` of the rectangle by -R (reflected across the axis for an OD X end on it) and of the bar by +R. | `tests/unit/test_hand_math_kernel.py::test_rect_nose_limits_vs_offset_face` |
 
 ## File Naming Conventions

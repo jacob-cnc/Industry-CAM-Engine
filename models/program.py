@@ -212,6 +212,13 @@ def legacy_tip_length(drill_diameter: float, point_angle: float) -> float:
     the pre-rework planner computed it; 0 for a flat point (>= 180 deg)."""
     if point_angle >= 180.0:
         return 0.0
+    # HAND-MATH EXCEPTION (owner-approved 2026-12-11, audit 3.3)
+    #   Computes: a drill point's axial length, (D/2) / tan(point/2), to turn a legacy
+    #     saved program's depth into its Z end (migrate_legacy_drilling).
+    #   Kernel equivalent: the point edge at half the point angle to the axis
+    #     (gp_Dir2d.Angle), cut at the drill radius (models/ may not import the kernel).
+    #   Cross-checked by: tests/unit/test_hand_math_kernel.py::test_drill_point_lengths_vs_kernel_angle
+    #   To remove: compute it in geometry/ with that kernel edge and pass it in.
     return (drill_diameter / 2.0) / math.tan(math.radians(point_angle / 2.0))
 
 

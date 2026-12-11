@@ -118,6 +118,12 @@ def plan_comp_contour(moves, start: Point, tool, is_id: bool, z_clear_stock: flo
         # feed in concave corner cannot be reached", owner's .194 bore
         # 2026-11-19). Below the nose radius, at or in front of the face, it
         # is the same air lead and goes the same way.
+        # HAND-MATH EXCEPTION (owner-approved 2026-12-11, audit 3.3)
+        #   Computes: the length of an ID mouth lead (math.hypot in radius space), compared
+        #     with the nose radius to treat a lead shorter than the nose as air.
+        #   Kernel equivalent: Edge.make_line(start, end).length (BRepGProp).
+        #   Cross-checked by: tests/unit/test_hand_math_kernel.py::test_mouth_lead_vs_kernel_length
+        #   To remove: take the length from that kernel edge.
         lead_len = math.hypot((mv.x - px) / 2.0, mv.z - pz)
         short_mouth_lead = (lead_len < r and abs(mv.x - px) > 1e-9
                             and mv.z >= -1e-9 and pz >= -1e-9)
@@ -235,6 +241,13 @@ def plan_comp_contour(moves, start: Point, tool, is_id: bool, z_clear_stock: flo
         # Comp off: LinuxCNC drives the imaginary tip. Put the nose's lowest X
         # on the chamfer start's X (nose centre one R outside it); for the OD
         # corners Q1/Q2/Q6 that tip X IS the chamfer start's X.
+        # HAND-MATH EXCEPTION (owner-approved 2026-12-11, audit 3.3)
+        #   Computes: the comp-off entry tip X that puts the nose's lowest X on the chamfer
+        #     start's X (nose centre one R outside it, minus the tip's nose_centre_offset).
+        #   Kernel equivalent: the tip whose kernel nose disk has bounding-box min X at the
+        #     chamfer start's X.
+        #   Cross-checked by: tests/unit/test_hand_math_kernel.py::test_comp_off_chamfer_drop_vs_kernel
+        #   To remove: take that X from the kernel disk's bounding box.
         entry_x = px + 2.0 * (r - nose_centre_offset(tool)[0])
         od_face_entry = abs(entry_x - px) > 1e-9   # then step onto the chamfer start
     if (comp_code != "G40" and not od_face_entry and not chamfer_drop and first is not None
