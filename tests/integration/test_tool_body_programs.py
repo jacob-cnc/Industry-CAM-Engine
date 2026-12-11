@@ -57,11 +57,13 @@ BUILT = {
     "profile_thread_groove": lambda: [_profile(0, OD_SEGS), _thread(1), _groove(2)],
     "thread_then_profile": lambda: [_thread(0), _profile(1, OD_SEGS)],
 }
-# Refused by the edge-angle envelope and not by the old wedge (PR body: the
-# probe of each). name -> the rapid's start / end as the refusal prints them.
-NEWLY_REFUSED = {
-    "OD_crest120_2x60": "from X0.6200 Z-1.0000 to X0.9050 Z-1.0000",
-}
+# Refused by the edge-angle envelope and not by the old wedge. None: at
+# f6de181 OD_crest120_2x60 was (.0047 deep, X0.62-0.90 Z-1.000 to -0.368),
+# but that was the strip a removal with centre-line edges left inside the
+# contact's tangent edges, thinner than the .016 nose radius; with removal and
+# contact sharing their edge lines (1c4be55) it is gone. name -> the rapid's
+# start / end as the refusal prints them.
+NEWLY_REFUSED: dict = {}
 ASSUMED = "all the way back"
 
 
