@@ -27,7 +27,7 @@ from models.constants import TOLERANCE
 from models.moves import MoveType, ToolMove
 from models.params import FaceFeed
 from models.profile import MachiningMode
-from models.tool import ToolDef, ToolDirection, ToolOrientation, ToolType
+from models.tool import ToolDef, ToolDirection, ToolOrientation, ToolType, nose_centre_offset
 from models.tool_policy import facing_orientations
 from models.validation import PipelineStatus
 from planners.comp_contour import (
@@ -367,7 +367,10 @@ def test_plan_rect_nose_levels_and_air_vs_kernel(case):
     R = tool.nose_radius
     passes = FacePlanner().plan_rect(tool, params, mode, feed, xs, xe, zs, ze, z_clear,
                                      bar_lo, bar_hi)
-    zb = ze + params.fin_allowance / 2.0
+    # the allowance level: the top of the part below Z end grown by the allowance (kernel)
+    fin_r = params.fin_allowance / 2.0
+    zb = (offset_face(_box(-1.0, ze - 1.0, 4.0, ze), fin_r, what='test part').bounding_box().max.Y
+          if fin_r > 0.0 else ze)
     if zs - zb <= TOLERANCE:
         assert passes == []
         return
@@ -541,55 +544,244 @@ def test_mouth_lead_vs_kernel_length(case):
 
 # --- post-planning nose gouge check (_nose_check) ------------------------------------
 
+def _lcnc_centre_minus_tip(q: int, R: float):
+    """Nose centre minus the controlled point, transcribed from LinuxCNC itself
+    (src/emc/rs274ngc/interp_queue.cc, latheorigin_x / latheorigin_z: tip X =
+    centre X - r for Q1/Q2/Q6, + r for Q3/Q4/Q8; tip Z = centre Z - r for
+    Q2/Q3/Q7, + r for Q1/Q4/Q5). Deliberately NOT models.tool.nose_centre_offset,
+    so the oracle does not share the production translation."""
+    dr = R if q in (1, 2, 6) else -R if q in (3, 4, 8) else 0.0
+    dz = R if q in (2, 3, 7) else -R if q in (1, 4, 5) else 0.0
+    return dr, dz
+
+
+def test_nose_centre_offset_matches_linuxcnc():
+    for q in range(1, 10):
+        assert nose_centre_offset(_facing_tool(q, 0.0313)) == pytest.approx(
+            _lcnc_centre_minus_tip(q, 0.0313), abs=1e-15), q
+
+
+_NOSE_TOL = 0.0005
+_PART_BOX = (0.2, -0.8, 0.8, -0.2)                    # r0, z0, r1, z1 (radius, Z)
+
+
 @st.composite
 def _nose_paths(draw):
-    """(part, tip a, tip b, Q, R) in radius space: a random convex part and a
-    random move, or (half the time) a move whose nose centre runs at a
-    distance within 5% of R - tol from a box part's top, where the depth
-    formula decides."""
+    """(part, tip a, tip b, Q, R) in radius space. Three kinds:
+    - random: a random convex part and a random move;
+    - top: the nose centre runs along r at a distance within 3% of R - tol
+      above a box part's top face (decided by the Z offset and the depth);
+    - side: the centre runs along Z at a distance within 3% of R - tol beside
+      the box's outer face, for a Q with an X offset (decided by the X offset
+      and the depth).
+    Centres are placed with the LinuxCNC table above, then turned into tips."""
     from shapely.geometry import MultiPoint, box
-    q, R = draw(st.integers(1, 9)), draw(st.floats(0.004, 0.0625))
-    if draw(st.booleans()):
-        from models.tool import nose_centre_offset
-        off = nose_centre_offset(_facing_tool(q, R))
-        d = R - 0.0005 + draw(st.floats(-0.05 * R, 0.05 * R))
-        r0, r1 = draw(st.floats(0.3, 0.5)), draw(st.floats(0.5, 0.7))
-        a, b = (r0 - off[0], -0.2 + d - off[1]), (r1 - off[0], -0.2 + d - off[1])
-        return box(0.2, -0.8, 0.8, -0.2), a, b, q, R
-    pts = draw(st.lists(st.tuples(st.floats(0.0, 1.0), st.floats(-1.0, 0.0)), min_size=3,
-                        max_size=6))
-    a = draw(st.tuples(st.floats(-0.1, 1.1), st.floats(-1.1, 0.1)))
-    b = draw(st.tuples(st.floats(-0.1, 1.1), st.floats(-1.1, 0.1)))
-    return MultiPoint(pts).convex_hull, a, b, q, R
+    kind = draw(st.sampled_from(["random", "top", "side"]))
+    R = draw(st.floats(0.004, 0.0625))
+    if kind == "random":
+        q = draw(st.integers(1, 9))
+        pts = draw(st.lists(st.tuples(st.floats(0.0, 1.0), st.floats(-1.0, 0.0)), min_size=3,
+                            max_size=6))
+        a = draw(st.tuples(st.floats(-0.1, 1.1), st.floats(-1.1, 0.1)))
+        b = draw(st.tuples(st.floats(-0.1, 1.1), st.floats(-1.1, 0.1)))
+        return MultiPoint(pts).convex_hull, a, b, q, R
+    d = R - _NOSE_TOL + draw(st.floats(-0.03 * R, 0.03 * R))
+    r0, z0, r1, z1 = _PART_BOX
+    if kind == "top":
+        q = draw(st.integers(1, 9))
+        u0, u1 = draw(st.floats(0.3, 0.5)), draw(st.floats(0.5, 0.7))
+        c0, c1 = (u0, z1 + d), (u1, z1 + d)
+    else:
+        q = draw(st.sampled_from([1, 2, 3, 4, 6, 8]))
+        u0, u1 = draw(st.floats(-0.7, -0.5)), draw(st.floats(-0.5, -0.3))
+        c0, c1 = (r1 + d, u0), (r1 + d, u1)
+    off = _lcnc_centre_minus_tip(q, R)
+    a, b = (c0[0] - off[0], c0[1] - off[1]), (c1[0] - off[0], c1[1] - off[1])
+    return box(*_PART_BOX), a, b, q, R
 
 
-@settings(max_examples=400, deadline=None, suppress_health_check=[HealthCheck.filter_too_much])
+def _kernel_depth(part, c0, c1, R):
+    """How far the swept nose runs into the part, on the kernel (BRepExtrema):
+    R minus the centre path's distance to the part face, or, when the centre
+    path itself enters it, R plus the deepest centre's distance to the part's
+    outline (the centres judged are the move's end points, as in the check)."""
+    face = Face(Wire.make_polygon(list(part.exterior.coords)[:-1], close=True))
+    dist = Edge.make_line(c0, c1).distance_to(face)
+    if dist > 0.0:
+        return R - dist
+    inside = [Vertex(*c, 0).distance_to(face.outer_wire()) for c in (c0, c1)
+              if Vertex(*c, 0).distance_to(face) <= 0.0]
+    return R + max(inside, default=0.0)
+
+
+@settings(max_examples=500, deadline=None, suppress_health_check=[HealthCheck.filter_too_much])
 @given(case=_nose_paths())
 def test_nose_check_vs_shapely_swept_disk(case):
-    """The comp-off gouge verdict (nose centre = tip + offset; depth = R minus
-    the centre path's distance) against Shapely's own swept nose (the centre
-    path buffered), translated by Shapely: reported exactly when the swept
-    disk shrunk by the tolerance meets the part. Cases within 2e-6 of the
-    tolerance (the buffer's chord error) are not judged."""
-    from shapely.affinity import translate
+    """The comp-off gouge verdict and its reported depth against an oracle
+    that shares none of the check's arithmetic: the nose centres placed by
+    LinuxCNC's own tip translation (interp_queue.cc), the swept nose as
+    Shapely's buffered centre path (reported exactly when the path buffered by
+    R - tol meets the part), and the depth measured on the kernel (the
+    message's 4-place depth within half a unit of the last place). Cases
+    within 2e-6 of the tolerance (the buffer's chord error) are not judged."""
+    import re
+
     from shapely.geometry import LineString
 
-    from models.tool import nose_centre_offset
     from validation.post_planning_validator import _nose_check
 
     part, a, b, q, R = case
     assume(part.geom_type == "Polygon" and part.area > 1e-4)
     tool = _facing_tool(q, R)
-    tol = 0.0005
-    tips = LineString([a, b]) if a != b else None
-    assume(tips is not None and tips.length > 1e-6)
-    centres = translate(tips, *nose_centre_offset(tool))
-    inner = centres.buffer(R - tol - 2e-6, quad_segs=256).intersects(part)
-    outer = centres.buffer(R - tol + 2e-6, quad_segs=256).intersects(part)
+    assume(math.dist(a, b) > 1e-6)
+    off = _lcnc_centre_minus_tip(q, R)
+    c0, c1 = (a[0] + off[0], a[1] + off[1]), (b[0] + off[0], b[1] + off[1])
+    centres = LineString([c0, c1])
+    inner = centres.buffer(R - _NOSE_TOL - 2e-6, quad_segs=256).intersects(part)
+    outer = centres.buffer(R - _NOSE_TOL + 2e-6, quad_segs=256).intersects(part)
     assume(inner == outer)
     move = ToolMove(MoveType.FEED, 2.0 * b[0], b[1], feed=0.003)
-    found = _nose_check(0, move, 2.0 * a[0], a[1], tool, part, tol)
+    found = _nose_check(0, move, 2.0 * a[0], a[1], tool, part, _NOSE_TOL)
     assert bool(found) == inner
+    if found:
+        reported = float(re.search(r"runs (\d+\.\d+) into", found[0].message).group(1))
+        assert abs(reported - _kernel_depth(part, c0, c1, R)) <= 5e-5 + 1e-9, (
+            reported, _kernel_depth(part, c0, c1, R))
+
+
+# --- cleanup start X (CleanupPlanner.plan) --------------------------------------------
+
+def _cleanup_cases():
+    od = [{"type": "line", "x": 1.2, "z": 0.0}, {"type": "line", "x": 1.2, "z": -0.6}]
+    od_ch = [{"type": "line", "x": 1.1, "z": 0.0}, {"type": "line", "x": 1.2, "z": -0.05},
+             {"type": "line", "x": 1.2, "z": -0.6}]
+    idw = [{"type": "line", "x": 0.8, "z": 0.0}, {"type": "line", "x": 0.8, "z": -0.6}]
+    id_ch = [{"type": "line", "x": 0.9, "z": 0.0}, {"type": "line", "x": 0.8, "z": -0.05},
+             {"type": "line", "x": 0.8, "z": -0.6}]
+    for allow in (0.002, 0.004, 0.01, 0.02):
+        for rows in (od, od_ch):
+            for fr, fwf, limit, approach in ((True, True, 0.4, 1.4), (True, False, 0.0, 1.4),
+                                             (False, False, 0.0, 1.3), (False, True, 0.6, 1.4)):
+                yield pytest.param("od", rows, allow, fr, fwf, limit, approach,
+                                   id=f"od-{len(rows)}-{allow}-{fr:d}{fwf:d}-{limit}")
+        for rows in (idw, id_ch):
+            for fr, limit in ((True, 1.3), (False, 1.1), (True, 1.5)):
+                yield pytest.param("id", rows, allow, fr, True, limit, 0.4,
+                                   id=f"id-{len(rows)}-{allow}-{fr:d}-{limit}")
+
+
+@pytest.mark.parametrize("side,rows,allow,fr,fwf,limit,approach", list(_cleanup_cases()))
+def test_cleanup_start_x_vs_offset_face(side, rows, allow, fr, fwf, limit, approach):
+    """The cleanup's start X (X start + the allowance on OD; X start - the
+    allowance for the ID Finish with Facing face leg) against the kernel: the
+    X extent of offset_face of the face band inside X start (OD) / outside it
+    (ID) grown by the allowance."""
+    from models.params import FacingParams
+    from pipeline.model_builder import build_from_fields
+    from pipeline.pipeline import execute
+
+    od = side == "od"
+    tool = (_g42_tool(0.016) if od else _bar(0.0157))
+    facing = FacingParams(fr, fwf, 0.05 if fr else 0.008, limit, approach, 0.05, FaceFeed.X)
+    try:
+        profile, stock, roughing, finishing = build_from_fields(
+            segments=rows, stock_dia=1.4 if od else 1.5, x_start=0, z_start=0, z_end=-0.6,
+            mode=side, pilot_hole_dia=0.0 if od else 0.4, doc_dia=0.06, feed=0.008,
+            strategy="staircase", fin_allowance=allow, peck_enabled=False, peck_length=None,
+            spindle_rpm=1000, finish_passes=1, finish_feed=0.003, tool_def=tool, facing=facing)
+    except ValueError:
+        pytest.skip("settings refused before planning")
+    res = execute(profile, stock, tool, roughing, finishing)
+    assert res.status in (PipelineStatus.SUCCESS, PipelineStatus.SUCCESS_WITH_WARNINGS), \
+        [v.message for v in res.validations]
+    plan = res.plan_result
+    assert plan.cleanup_passes
+    xs_r, fin_r = plan.stock.x_start / 2.0, plan.roughing_params.fin_allowance / 2.0
+    if od:
+        want = 2.0 * _x_extent(_band(0.0, xs_r), fin_r)[1]
+    else:
+        assert plan.stock.facing.finish_with_facing
+        want = 2.0 * _x_extent(_band(xs_r, xs_r + 1.0), fin_r)[0]
+    for p in plan.cleanup_passes:
+        assert abs(p.x_level - want) <= AGREE, (p.x_level, want)
+
+
+# --- grooving blade and control point -------------------------------------------------
+
+@settings(max_examples=200, deadline=None)
+@given(q=st.sampled_from([1, 2, 3, 4, 6, 8]), w=st.floats(0.02, 0.25),
+       zs=st.floats(-1.0, 0.0), mult=st.one_of(st.just(1.0), st.floats(1.05, 6.0)))
+def test_groove_blade_vs_kernel_outline(q, w, zs, mult):
+    """The groove's programmed Z of each plunge, its chuck reach and the blade
+    interval at each plunge (groove_corner_z, groove_plunges,
+    corner_plunge_positions, GroovePlunges.blade_at) against the kernel blade
+    rectangle of geometry/tool_outline._groove (built from the Q's tip
+    direction, not from groove_corner_z): each interval is that rectangle's Z
+    bounds about the programmed point, and the blades cover the groove, the
+    first starting at Z start and the last ending at Z end."""
+    from shapely.geometry import box
+    from shapely.ops import unary_union
+
+    from geometry.tool_outline import tool_outline
+    from models.program import GroovingParams
+    from models.tool import ID_ORIENTATIONS, InsertSpec
+    from planners.grooving_planner import groove_plunges
+
+    ze = zs - w * mult
+    params = GroovingParams("single", q in ID_ORIENTATIONS, zs, ze, 0.04, 1.0, False, 0.03,
+                            0.01, 0.002, 600, 5, w)
+    tool = ToolDef(tool_number=5, nose_radius=0.0, tip_angle=0.0, edge_length=0.0,
+                   orientation=ToolOrientation(q), direction=ToolDirection.NEUTRAL,
+                   tool_type=ToolType.GROOVING, blade_width=w)
+    gp = groove_plunges(params, tool)
+    oz = [p[1] for p in tool_outline(InsertSpec(q, 0.0, 0.0, 0.0, "groove", 0.5, w)).outline]
+    lo, hi = min(oz), max(oz)
+    assert abs(gp.chuck_reach + lo) <= AGREE
+    for z, (zmin, zmax) in zip(gp.positions, gp.blade_intervals, strict=True):
+        assert abs(zmin - (z + lo)) <= AGREE and abs(zmax - (z + hi)) <= AGREE
+    ivs = gp.blade_intervals
+    # compute_plunge_positions (pre-campaign) drops a last plunge within TOLERANCE of
+    # the one before, so the last edge and the cover are judged to TOLERANCE.
+    if len(ivs) > 1:
+        assert abs(ivs[0][1] - zs) <= AGREE and abs(ivs[-1][0] - ze) <= TOLERANCE + AGREE
+    cut = unary_union([box(a, 0.0, b, 1.0) for a, b in ivs])
+    assert box(ze, 0.0, zs, 1.0).difference(cut).area <= TOLERANCE + AGREE
+    assert cut.bounds[0] >= ze - TOLERANCE / 2.0 - AGREE
+    assert cut.bounds[2] <= zs + TOLERANCE / 2.0 + AGREE
+
+
+# --- Feed in Z face columns (FacePlanner._columns) -------------------------------------
+
+@settings(max_examples=200, deadline=None)
+@given(od=st.booleans(), doc=st.floats(0.005, 0.2), a=st.floats(0.2, 3.0),
+       b=st.floats(0.2, 3.0), z_top=st.floats(0.005, 0.2))
+def test_face_columns_pull_off_vs_kernel(od, doc, a, b, z_top):
+    """Each Feed in Z column's pull-off: an edge at 45 deg to the axis
+    (OCCT gp_Dir2d.Angle), up and toward the side the columns came from, ending
+    in the region already cleared (between the column and where the columns
+    started, Shapely) - unless clamped at the centreline."""
+    from shapely.geometry import Point, box
+
+    from planners.face_planner import FACE_PULL
+
+    x_from, x_to = (max(a, b), min(a, b)) if od else (min(a, b), max(a, b))
+    assume(abs(x_from - x_to) > 0.02)
+    mode = MachiningMode.OD if od else MachiningMode.ID
+    params = SimpleNamespace(doc_dia=doc, feed=0.008)
+    passes = FacePlanner._columns(None, params, mode, x_from, x_to, min(a, b), max(a, b),
+                                  z_top, 0.001)
+    assert passes
+    for p in passes:
+        cut, pull = p.moves[1], p.moves[2]
+        if pull.x <= 0.0:
+            continue                                     # clamped at the centreline
+        dr, dz = (pull.x - cut.x) / 2.0, pull.z - cut.z
+        assert abs(dz - FACE_PULL) <= 1e-12
+        assert abs(abs(gp_Dir2d(dr, dz).Angle(gp_Dir2d(0.0, 1.0))) - math.pi / 4.0) <= 1e-12
+        assert (dr > 0.0) == od
+        # cleared: from the column back to where the columns started, and the air beyond
+        cleared = box(cut.x / 2.0, -1.0, 10.0, 1.0) if od else box(0.0, -1.0, cut.x / 2.0, 1.0)
+        assert cleared.covers(Point(pull.x / 2.0, pull.z)), (pull, x_from)
 
 
 # --- drill point lengths ---------------------------------------------------------------
