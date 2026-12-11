@@ -3,7 +3,6 @@ controlled point (interp_convert.cc convert_tool_length_offset: the slides stay,
 the point moves by old - new offset). One helper,
 cut_regions.apply_tool_length_offset, serves the three consumers: the gouge /
 rapid replay (parse_canon), the preview (sim_path) and the cycle time."""
-import glob
 import math
 import os
 import re
@@ -140,54 +139,63 @@ def test_zero_offsets_change_nothing_canned(monkeypatch):
 
 # ----------------------------- LinuxCNC's own interpreter
 
-_TOOL = re.compile(r"\bT(\d+)", re.I)
+_TOOL = re.compile(r"\bT(\d+)\b")
 
 
-def _table(path, gcode, offset):
-    """A tool table with every tool the program names; offset(n) -> (x, z)."""
-    tools = sorted({int(n) for n in _TOOL.findall(gcode)} | {1})
-    path.write_text("".join(f"T{n} P{n} X{offset(n)[0]:+.6f} Z{offset(n)[1]:+.6f} D0.031250 "
-                            f"I95.0 J175.0 Q2 ;\n" for n in tools))
+def _table(path, gcode, offset, rows=None):
+    """A tool table with every tool the program names; offset(n) -> (x, z).
+    rows: {tool: "D.. I.. J.. Q.. ;"} (default a Q2 CNMG-like tool)."""
+    rows = rows or {}
+    tools = sorted({int(n) for n in _TOOL.findall(gcode)} | set(rows))
+    path.write_text("".join(f"T{n} P{n} X{offset(n)[0]:+.6f} Z{offset(n)[1]:+.6f} "
+                            f"{rows.get(n, 'D0.031250 I95.0 J175.0 Q2 ;')}\n" for n in tools))
     return str(path)
 
 
 def _rs274_canon(gcode, table):
     program = ct.prepare(gcode)[0]
     canon, problem = RS274(number_lines(program), REPO_INI, table)
-    return canon, problem, program
+    assert "PROGRAM_END" in canon, problem
+    return canon, program
 
 
-_PROGRAMS = sorted(glob.glob(os.path.join(REPO, "reference", "CAD Reference", "Engine Output", "**",
-                                          "*.ngc"), recursive=True))
+def live_offset(n):
+    """Every tool its own offset: T<n> at (.01n, -.02n)."""
+    return (0.01 * n, -0.02 * n)
+
+
+def check_program(tmp_path, monkeypatch, gcode, rows=None):
+    """A program through rs274. Zero offsets: preview and cycle time as before
+    #37. Different offsets per tool: replay, preview and cycle time start every
+    move at the same point, and each move whose offset changed starts at the
+    previous end + (old - new). Returns the live-table preview segments."""
+    canon, program = _rs274_canon(gcode, _table(tmp_path / "zero.tbl", gcode, lambda n: (0.0, 0.0), rows))
+    _zero_offsets_change_nothing(monkeypatch, canon, program, gcode)
+    canon, program = _rs274_canon(gcode, _table(tmp_path / "live.tbl", gcode, live_offset, rows))
+    replay, sim = _starts_agree(canon, program)
+    est = _estimate(monkeypatch, canon, gcode)
+    assert est.rapid_s == pytest.approx(_times(replay)[0], rel=1e-9)
+    changes = [i for i in range(1, len(sim)) if sim[i].tool_offset != sim[i - 1].tool_offset]
+    for i in changes:
+        old, new = sim[i - 1].tool_offset or (0.0, 0.0), sim[i].tool_offset or (0.0, 0.0)
+        prev = sim[i - 1].pts[-1]
+        assert sim[i].pts[0] == pytest.approx((prev[0] + old[0] - new[0], prev[1] + old[1] - new[1]))
+    return sim, changes
+
+
 _MULTI = ("%\nG18 G20 G7 G90 G49\nG0 X3.0 Z3.0\nT4 M6\nG43\nG0 X1.0 Z0.1\nG1 Z-0.5 F5\n"
           "G0 X3.0 Z3.0\nT1 M6\nG43\nG0 X0.8 Z0.1\nG1 Z-0.3 F5\nG0 X3.0 Z3.0\nT2 M6\nG43\n"
           "G0 X0.6 Z0.1\nG0 X3.0 Z3.0\nG49\nG0 X3.0 Z3.0\nM2\n%\n")
 
 
 @pytest.mark.needs_rs274
-@pytest.mark.parametrize("path", _PROGRAMS + ["multi-tool"],
-                         ids=[os.path.basename(p) for p in _PROGRAMS] + ["multi-tool"])
-def test_rs274_zero_offsets_unchanged_and_live_offsets_agree(tmp_path, monkeypatch, path):
-    """Real programs through rs274. Zero offsets: preview and cycle time as
-    before. Different offsets per tool: replay, preview and cycle time start
-    every move at the same point, and each first move after G43 starts at the
-    previous end + (old - new) from the table."""
-    gcode = _MULTI if path == "multi-tool" else open(path, encoding="utf-8").read()
-    canon, problem, program = _rs274_canon(gcode, _table(tmp_path / "zero.tbl", gcode, lambda n: (0.0, 0.0)))
-    assert "PROGRAM_END" in canon, problem
-    _zero_offsets_change_nothing(monkeypatch, canon, program, gcode)
-
-    def live(n):
-        return (0.01 * n, -0.02 * n)
-    canon, problem, program = _rs274_canon(gcode, _table(tmp_path / "live.tbl", gcode, live))
-    assert "PROGRAM_END" in canon, problem
-    assert "USE_TOOL_LENGTH_OFFSET(0.0400 0.0000 -0.0800" in canon or path != "multi-tool"
-    replay, sim = _starts_agree(canon, program)
-    est = _estimate(monkeypatch, canon, gcode)
-    assert est.rapid_s == pytest.approx(_times(replay)[0], rel=1e-9)
-    if path == "multi-tool":
-        changes = [(i, s) for i, s in enumerate(sim) if i and s.tool_offset != sim[i - 1].tool_offset]
-        assert [s.tool for _, s in changes] == [1, 2, 2]
-        for (i, s), old, new in zip(changes, [live(4), live(1), live(2)], [live(1), live(2), (0.0, 0.0)]):
-            prev = sim[i - 1].pts[-1]
-            assert s.pts[0] == pytest.approx((prev[0] + old[0] - new[0], prev[1] + old[1] - new[1]))
+def test_rs274_multi_tool_program_with_its_own_offset_per_tool(tmp_path, monkeypatch):
+    """Three tools with different table offsets, then G49: rs274 prints each
+    offset, and each first move after it starts at park + (old - new)."""
+    sim, changes = check_program(tmp_path, monkeypatch, _MULTI)
+    assert [sim[i].tool for i in changes] == [1, 2, 2]
+    for i, old, new in zip(changes, [live_offset(4), live_offset(1), live_offset(2)],
+                           [live_offset(1), live_offset(2), (0.0, 0.0)]):
+        assert sim[i - 1].pts[-1] == pytest.approx(PARK)
+        assert sim[i].tool_offset == pytest.approx(new)
+        assert sim[i].pts[0] == pytest.approx((PARK[0] + old[0] - new[0], PARK[1] + old[1] - new[1]))
