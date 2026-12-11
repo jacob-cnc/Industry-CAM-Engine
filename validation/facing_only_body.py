@@ -31,7 +31,8 @@ def facing_only_body_check(tool_moves, tool: ToolDef, stock: StockDef,
     - a feed whose non-cutting insert body leads into material not cut yet
       (a rub; judged only on a tool of known size - an envelope's edges are
       all taken as cutting), or a rapid into material.
-    A refusal caused by an envelope says what the check assumed.
+    Every refusal made with a tier-2 body says what the check assumed. Feeds
+    remove the body's cut, rapids are tested with its contact.
     """
     from shapely.geometry import box
     from geometry.tool_outline import tool_outline
@@ -86,7 +87,12 @@ def facing_only_body_check(tool_moves, tool: ToolDef, stock: StockDef,
                      f"Set X end to the {far} (\u00d8{(stock.diameter if is_id else 0.0):.4f}) "
                      "so the face is cut to it, or use a tool whose body clears the face beyond "
                      "X end."))
-    items = [("feed" if m.move_type == MoveType.FEED else "rapid", outline, [a, b])
+    # Feeds remove the body's cut, rapids are tested with its contact - the
+    # same split as every other replay (validation/rapid_collision._replay;
+    # PR #40 review: a tier-2 feed removing the whole run-out envelope erased
+    # material a later rapid then ran into). Tier 1: both are the outline.
+    items = [("feed", body.cut_outline, [a, b]) if m.move_type == MoveType.FEED
+             else ("rapid", outline, [a, b])
              for a, b, m in zip(pts, pts[1:], tool_moves[1:])]
     run = run_material(work, items)
     feed_dir = "Feed in Z" if stock.facing.feed_direction == FaceFeed.Z else "Feed in X"

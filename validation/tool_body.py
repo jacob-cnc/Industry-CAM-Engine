@@ -17,13 +17,17 @@ in three tiers:
    A grooving blade with a width but no length: the blade strip, run out the
    same way. This is more than the real tool, so it can refuse a move a small
    real tool would clear; it never misses material inside the edge lines.
+   Every refusal a tier-2 body makes carries `note` (what was assumed, and
+   that entering the size gives the check the real shape; PR #40 review).
    NOMINAL_IC (geometry/tool_outline) is never used here: it is the screen
    graphic's guess only.
 3. NOSE - no edge angles and no blade (a Custom card with I0 J0): the nose
    circle only, as before. models.tool_policy.sweep_geometry_known and the
    D8 refusal (check_profile_tool) are unchanged.
 
-Contact and removal are separate shapes. `contact` is what a rapid may hit.
+Contact and removal are separate shapes, in every replay (cut regions, the
+rapid check, the facing-only check: `cut` / `cut_outline` for feeds, `contact`
+/ `outline` for rapids). `contact` is what a rapid may hit.
 `cut` is what a feed takes off besides the nose: tier 1, the outline (the
 insert removes what it sweeps); tier 2, the same envelope (the same two
 nose-tangent edge lines) cut off CUT_REACH from the nose. Removal and contact
@@ -61,6 +65,7 @@ class ToolBody:
     cut: Polygon              # what a feed removes besides the nose
     outline: object = None    # geometry.tool_outline.ToolOutline of `contact` (material_sweep)
     note: str = ""            # tier 2: what the check assumed, and how to give it the real shape
+    cut_outline: object = None   # ToolOutline of `cut`: what a material_sweep FEED removes
 
 
 def _heading(deg: float):
@@ -142,18 +147,19 @@ def tool_body(tool, reach: float = CUT_REACH) -> ToolBody:
     if insert_size_known(tool) and drawable:
         outline = tool_outline(spec)
         body = outline_polygon(outline)
-        return ToolBody(OUTLINE, body, body, outline)
+        return ToolBody(OUTLINE, body, body, outline, "", outline)
     reach = max(reach, CUT_REACH)
     if groove and spec.blade_width > 0:
         note = envelope_note(tool)
         strip = tool_outline(replace(spec, ic=reach))
         cut = tool_outline(replace(spec, ic=CUT_REACH))
-        return ToolBody(ENVELOPE, outline_polygon(strip), outline_polygon(cut), strip, note)
+        return ToolBody(ENVELOPE, outline_polygon(strip), outline_polygon(cut), strip, note, cut)
     if edge_angles_known(tool):
         note = envelope_note(tool)
         contact = edge_envelope(tool, reach)
-        return ToolBody(ENVELOPE, contact, edge_envelope(tool, CUT_REACH),
-                        _outline_of(contact, tool, note), note)
+        cut = edge_envelope(tool, CUT_REACH)
+        return ToolBody(ENVELOPE, contact, cut, _outline_of(contact, tool, note), note,
+                        _outline_of(cut, tool, note))
     return ToolBody(NOSE, Polygon(), Polygon())
 
 

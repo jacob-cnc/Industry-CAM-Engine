@@ -488,6 +488,35 @@ def test_unknown_size_uses_the_edge_angle_envelope(side, q, feed, shape):
                 assert _ENVELOPE_NOTE in got["envelope"][1], got["envelope"][1]
 
 
+def test_tier2_feeds_remove_the_cut_not_the_run_out_envelope(monkeypatch):
+    """PR #40 review BLOCKER: OD facing-only X start 1.4, X end .4, Z start
+    .05, Feed in X; T4 Q2 R.016 I60 J120, no size. When a feed removed the
+    whole run-out envelope, the replay lost material that a later rapid (X0.4
+    Z0.03 -> X0.42 Z0.04) then ran .11486 into, and the block returned
+    SUCCESS. Feeds remove the body's cut, rapids are tested with its contact,
+    as in every other replay: refused, saying what was assumed."""
+    import validation.material_sweep as ms
+    from validation.tool_body import tool_body
+    tool = dataclasses.replace(_insert_tool("od", 2), insert_shape="", insert_ic=0.0,
+                               front_angle=60.0, back_angle=120.0, nose_radius=0.016)
+    seen = []
+    real = ms.run_material
+    monkeypatch.setattr(ms, "run_material", lambda stock, moves: seen.extend(moves)
+                        or real(stock, moves))
+    res = _run_tool("od", tool, feed=FaceFeed.X, xs=1.4, xe=0.4)
+    assert res.plan_result is None
+    msg = _errors(res)
+    assert "rapid" in msg and "runs T4 (Q2, size not on its card) into material" in msg, msg
+    assert "filling its edge angles (I60 J120) all the way back" in msg
+    body = tool_body(tool, 1.0)
+    feeds = [o for kind, o, _p in seen if kind == "feed"]
+    rapids = [o for kind, o, _p in seen if kind == "rapid"]
+    assert feeds and rapids
+    from validation.material_sweep import outline_polygon
+    assert all(outline_polygon(o).symmetric_difference(body.cut).area < 1e-9 for o in feeds)
+    assert all(not outline_polygon(o).difference(body.cut).is_empty for o in rapids)
+
+
 def test_a_custom_tool_with_its_width_uses_its_true_shape():
     """A custom card (ground / brazed / form tool) with its width across its
     edges in the IC field is a known size: the true shape, as an insert."""
