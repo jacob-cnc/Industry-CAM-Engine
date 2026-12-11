@@ -156,7 +156,7 @@ def contour_breaks(plan):
     (comp_contour.start), after the comp entry, which must end there. Exact to
     1e-6, far tighter than LinuxCNC's .0028, so an arc LinuxCNC would run as a
     slight spiral shows up too."""
-    from validation.pre_output_validator import linuxcnc_arc_error
+    from validation.pre_output_validator import arc_radii
     out = []
     for p in list(plan.cleanup_passes) + list(plan.finish_passes):
         name = f"{p.pass_type.name} {p.pass_index}"
@@ -168,7 +168,7 @@ def contour_breaks(plan):
                                  ("comp plan", c.start, c.contour)):
             for j, m in enumerate(moves):
                 if m.move_type in (MoveType.ARC_CW, MoveType.ARC_CCW):
-                    r1, r2, _ = linuxcnc_arc_error(pos, m)
+                    r1, r2 = arc_radii(pos, m)
                     if abs(r1 - r2) > 1e-6 or abs(r1 - abs(m.radius)) > 1e-6:
                         out.append(f"{name} {what} {j}: arc to ({m.x:.4f}, {m.z:.4f}) from "
                                    f"({pos[0]:.4f}, {pos[1]:.4f}): r1 {r1:.6f} r2 {r2:.6f} "
@@ -224,6 +224,33 @@ def test_dome_contour_pass_starts_at_the_centre(x_start, allow, strategy):
     c = cleanup.comp_contour
     assert c.start == pytest.approx(start, abs=1e-9)
     assert c.entry[0] < 0.0 and c.face_entry
+
+
+# PR #46 review: a shallow tangent arc at X0 (R.5 to X.04, .0004 below the
+# face) whose cleanup edge leaves the face level by only .0004435 - less than
+# the general .0005 tolerance. It needs the inward leg as much as a dome does
+# (it was refused, not fixed, while that tolerance decided).
+SHALLOW = [{"type": "line", "x": 0.0, "z": 0.0},
+           {"type": "arc", "x": 0.04, "z": -0.000400160, "radius": 0.5},
+           {"type": "line", "x": 1.0, "z": -0.5}, {"type": "line", "x": 1.0, "z": -0.8}]
+
+
+@pytest.mark.parametrize("strategy", STRATEGIES)
+def test_shallow_tangent_arc_at_the_centre_is_reached(strategy):
+    profile, stock, roughing, finishing = build_from_fields(
+        segments=SHALLOW, stock_dia=1.2, x_start=1.2, z_start=0.05, z_end=-0.8, mode="od",
+        pilot_hole_dia=0.0, doc_dia=0.06, feed=0.008, strategy=strategy, fin_allowance=0.005,
+        peck_enabled=False, peck_length=None, spindle_rpm=1000.0, finish_passes=1,
+        finish_feed=0.003, tool_def=OD_TOOL)
+    res = execute(profile, stock, OD_TOOL, roughing, finishing)
+    assert res.status in OK, [v.message for v in res.validations]
+    assert contour_breaks(res.plan_result) == []
+    (cleanup,) = res.plan_result.cleanup_passes
+    c = cleanup.comp_contour
+    assert c.start == pytest.approx((0.0, 0.0025), abs=1e-6)
+    assert c.entry[0] < 0.0 and c.face_entry
+    arcs = [m for m in c.contour if m.move_type in (MoveType.ARC_CW, MoveType.ARC_CCW)]
+    assert arcs and arcs[0].z < 0.0025 - 1e-4          # the tangent arc, cut from X0
 
 
 # The 60 od_dome cases of the 810-case settings grid that found issue #45 (36

@@ -11,7 +11,10 @@ from typing import List
 
 from models.moves import ToolMove, MoveType, PassType
 from models.validation import ValidationResult, Severity
-from models.constants import TOLERANCE, CENTER_ARC_RADIUS_TOLERANCE_INCH
+from models.constants import (TOLERANCE, CENTER_ARC_RADIUS_TOLERANCE_INCH,
+                              CENTER_ARC_RADIUS_TOLERANCE_MM, RADIUS_TOLERANCE,
+                              SPIRAL_RELATIVE_TOLERANCE)
+from models.gcode_format import printed
 
 
 def validate_gcode_geometry(moves: List[ToolMove]) -> List[ValidationResult]:
@@ -101,6 +104,17 @@ def validate_gcode_geometry(moves: List[ToolMove]) -> List[ValidationResult]:
                             ),
                             move_index=i,
                         ))
+                    else:
+                        # LinuxCNC's own rule too (its zero-radius refusal; the
+                        # metric program's tighter tolerance), PR #46 review.
+                        why = arc_refusal_any_unit((prev_x, prev_z), move)
+                        if why is not None:
+                            results.append(ValidationResult(
+                                severity=Severity.ERROR,
+                                category="system",
+                                message=f"Move {i} (arc): LinuxCNC would refuse it - {why}.",
+                                move_index=i,
+                            ))
 
         prev_x = move.x
         prev_z = move.z
@@ -108,25 +122,74 @@ def validate_gcode_geometry(moves: List[ToolMove]) -> List[ValidationResult]:
     return results
 
 
-# LinuxCNC 2.9.6 rs274ngc interp_arc.cc arc_data_ijk: an I/K arc is refused when
-# |r1 - r2| > 100 * tol, or when it is > tol AND > 0.1 % of the larger radius
-# (SPIRAL_RELATIVE_TOLERANCE, interp_internal.hh). tol is
-# CENTER_ARC_RADIUS_TOLERANCE_INCH (industry-cam.ini leaves the default).
-_SPIRAL_RELATIVE_TOLERANCE = 0.001
-
-
-def linuxcnc_arc_error(start, move: ToolMove):
-    """(r1, r2, refused) for an arc ``move`` run from ``start`` (X dia, Z), as
-    LinuxCNC checks it: centre = start + (I, K), r1 = |centre - start|,
-    r2 = |centre - end|, all on the radius."""
+def arc_radii(start, move: ToolMove):
+    """(r1, r2) of an arc ``move`` run from ``start`` (X dia, Z), unrounded:
+    centre = start + (I, K), r1 = |centre - start|, r2 = |centre - end|, on
+    the radius."""
     cx, cz = (start[0] + move.center_i) / 2.0, start[1] + move.center_k
-    r1 = math.hypot(start[0] / 2.0 - cx, start[1] - cz)
-    r2 = math.hypot(move.x / 2.0 - cx, move.z - cz)
-    err = abs(r1 - r2)
-    tol = CENTER_ARC_RADIUS_TOLERANCE_INCH
-    refused = err > 100.0 * tol or (
-        err > tol and err > _SPIRAL_RELATIVE_TOLERANCE * max(r1, r2, 1e-12))
-    return r1, r2, refused
+    return (math.hypot(start[0] / 2.0 - cx, start[1] - cz),
+            math.hypot(move.x / 2.0 - cx, move.z - cz))
+
+
+# Per printed unit: (spiral_abs_tolerance, radius_tolerance) as LinuxCNC 2.9.6
+# picks them for an I/K arc (interp_convert.cc:585-590 convert_arc2, :670-671
+# convert_arc_comp1, :826-827 convert_arc_comp2; values interp_internal.hh:74-85).
+_ARC_TOLERANCES = {
+    "inch": (CENTER_ARC_RADIUS_TOLERANCE_INCH, RADIUS_TOLERANCE),
+    "metric": (CENTER_ARC_RADIUS_TOLERANCE_MM, RADIUS_TOLERANCE * 25.4),
+}
+
+
+def linuxcnc_arc_refusal(start, move: ToolMove, unit_mode: str = "inch"):
+    """Why LinuxCNC 2.9.6 would refuse the I/K arc ``move`` run from ``start``
+    (X dia, Z, inches) in a program written in ``unit_mode``, or None.
+
+    Mirrors ``Interp::arc_data_ijk`` (src/emc/rs274ngc/interp_arc.cc:256-311),
+    which every G2/G3 I/K block goes through - ``convert_arc2`` without comp,
+    ``convert_arc_comp2`` with comp on (from the programmed, uncompensated
+    start, interp_convert.cc:830-844); ``arc_data_comp_ijk`` (interp_arc.cc:78-
+    138, the first move after comp on, which our comp entry G01 always is) runs
+    the same two checks. In order:
+
+    1. zero radius: r1 or r2 < radius_tolerance (interp_arc.cc:285-290);
+    2. spiral: abs_err = |r1 - r2| > 100 * spiral_abs_tolerance, or
+       rel_err = abs_err / max(r1, r2) > SPIRAL_RELATIVE_TOLERANCE and
+       abs_err > spiral_abs_tolerance (interp_arc.cc:291-301).
+
+    The arc is measured on the words the writer prints (outputs/gcode_writer
+    ._arc: X, Z, I = center_i / 2, K rounded by models/gcode_format.printed),
+    in the printed unit, with X halved as G7 does on reading it and I left
+    alone (interp_read.cc read_x / read_i), so rounding is judged as LinuxCNC
+    sees it. ``start`` is printed the same way: LinuxCNC's current point is
+    the end of the block before. Not mirrored: comp's own refusals (the tool
+    not fitting inside an arc, interp_convert.cc:861-864, concave corners),
+    which planners/comp_contour.py plans around."""
+    tol, radius_tol = _ARC_TOLERANCES["metric" if unit_mode == "metric" else "inch"]
+    x0, z0 = printed(start[0], unit_mode) / 2.0, printed(start[1], unit_mode)
+    x1, z1 = printed(move.x, unit_mode) / 2.0, printed(move.z, unit_mode)
+    cx = x0 + printed(move.center_i / 2.0, unit_mode)
+    cz = z0 + printed(move.center_k, unit_mode)
+    r1, r2 = math.hypot(cx - x0, cz - z0), math.hypot(cx - x1, cz - z1)
+    unit = "mm" if unit_mode == "metric" else "in"
+    if r1 < radius_tol or r2 < radius_tol:
+        return f"zero-radius arc (r1 {r1:.6f}, r2 {r2:.6f} {unit})"
+    abs_err = abs(r1 - r2)
+    rel_err = abs_err / max(r1, r2)
+    if abs_err > tol * 100.0 or (rel_err > SPIRAL_RELATIVE_TOLERANCE and abs_err > tol):
+        return (f"radius to end of arc differs from radius to start (r1 {r1:.6f}, "
+                f"r2 {r2:.6f} {unit}, {abs_err:.6f} apart)")
+    return None
+
+
+def arc_refusal_any_unit(start, move: ToolMove):
+    """linuxcnc_arc_refusal in an inch program, else in a metric one: Generate
+    does not know which unit the program will be written in, so the check
+    holds for both (a G21 program's tolerance is tighter, .0011 in)."""
+    for unit_mode in ("inch", "metric"):
+        why = linuxcnc_arc_refusal(start, move, unit_mode)
+        if why is not None:
+            return why if unit_mode == "inch" else f"{why} in a metric program"
+    return None
 
 
 def validate_contour_arcs(passes) -> List[ValidationResult]:
@@ -145,16 +208,16 @@ def validate_contour_arcs(passes) -> List[ValidationResult]:
         pos = plan.start
         for j, move in enumerate(plan.contour):
             if move.move_type in (MoveType.ARC_CW, MoveType.ARC_CCW):
-                r1, r2, refused = linuxcnc_arc_error(pos, move)
-                if refused:
+                why = arc_refusal_any_unit(pos, move)
+                if why is not None:
                     results.append(ValidationResult(
                         severity=Severity.ERROR,
                         category="system",
                         message=(
                             f"{p.pass_type.name.title()} pass {p.pass_index + 1}, contour move "
-                            f"{j + 1} (arc to X{move.x:.4f} Z{move.z:.4f}): LinuxCNC would refuse "
-                            f"it - radius from the start X{pos[0]:.4f} Z{pos[1]:.4f} is "
-                            f"{r1:.5f}, to the end {r2:.5f}. This is a planning bug."),
+                            f"{j + 1} (arc from X{pos[0]:.4f} Z{pos[1]:.4f} to X{move.x:.4f} "
+                            f"Z{move.z:.4f}): LinuxCNC would refuse it - {why}. This is a "
+                            "planning bug."),
                         recommendation="Report it with the program; nothing was posted.",
                     ))
             pos = (move.x, move.z)

@@ -26,6 +26,10 @@ from models.constants import TOLERANCE
 # Shortest inward face leg the cleanup emits (diameter, inches), issue #24.
 _INWARD_LEG_MIN = 1e-6
 
+# Smallest Z departure from the face level the program can show (half the
+# writer's .0001 in), issue #45: a first line ending lower leaves the face.
+_FACE_VISIBLE = 5e-5
+
 if TYPE_CHECKING:
     from geometry.zone_query import ZoneQueryAPI, EdgeData
 
@@ -184,7 +188,12 @@ class CleanupPlanner:
         # Inward by any amount the program could show (1e-6, far below the
         # writer's .0001 in / .001 mm): a shorter skipped leg leaves a taper the
         # one-pass start check (pipeline._contour_start_missed) refuses.
-        leaves_face = offset_edges[0][1][1] < z0_fin - TOLERANCE
+        # "Leaves the face": any first ARC (no arc can be cut from a point off
+        # its circle - a shallow tangent arc leaves by .0004, PR #46 review),
+        # or a line ending below the face level by more than the program shows
+        # (half the writer's .0001 in).
+        first = offset_edges[0]
+        leaves_face = first[2] == "ARC" or first[1][1] < z0_fin - _FACE_VISIBLE
         od_inward = (mode == MachiningMode.OD and (offset_x_dia > TOLERANCE or leaves_face)
                      and x_start_fin_dia - offset_x_dia > _INWARD_LEG_MIN)
         ext = self._face_level_extension(offset_edges[0], z0_fin,
