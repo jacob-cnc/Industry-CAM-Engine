@@ -17,6 +17,7 @@ from validation.sim_path import number_lines, parse_sim_canon
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 PARK = (1.5, 3.0)                       # r, z
+RS274 = ct._canon                       # the interpreter call (_estimate patches ct._canon)
 
 
 def _off(x, z):
@@ -152,7 +153,7 @@ def _table(path, gcode, offset):
 
 def _rs274_canon(gcode, table):
     program = ct.prepare(gcode)[0]
-    canon, problem = ct._canon(number_lines(program), REPO_INI, table)
+    canon, problem = RS274(number_lines(program), REPO_INI, table)
     return canon, problem, program
 
 
