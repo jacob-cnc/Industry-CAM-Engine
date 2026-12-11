@@ -200,11 +200,13 @@ class FacePlanner:
         ``bar_hi``: the bar's radial extent (DIAMETER).
         """
         # HAND-MATH EXCEPTION (owner-approved 2026-12-11, audit 3.3)
-        #   Computes: nose-centre positions from nose-bottom levels (z + R, zb + R, the
-        #     clearance + R), the 45 deg pull-offs (c + away * p, z + R + p) and the column
-        #     air test (c - R >= the bar OD / c + R <= the pilot: nose wholly off the bar).
-        #   Kernel equivalent: the lowest Z of the kernel nose disk at each centre, and the
-        #     kernel boolean of that disk with the bar (empty = air).
+        #   Computes: the deepest level zb = Z end + the allowance (radius), nose-centre
+        #     positions from nose-bottom levels (z + R, zb + R, the clearance + R), the 45
+        #     deg pull-offs (c + away * p, z + R + p) and the column air test (c - R >= the
+        #     bar OD / c + R <= the pilot: nose wholly off the bar).
+        #   Kernel equivalent: the top of offset_face of the part below Z end by the
+        #     allowance; the lowest Z of the kernel nose disk at each centre; the kernel
+        #     boolean of that disk with the bar (empty = air).
         #   Cross-checked by: tests/unit/test_hand_math_kernel.py::test_plan_rect_nose_levels_and_air_vs_kernel
         #   To remove: place each centre from the offset of its level line by R on the kernel
         #     and drop columns whose nose disk misses the bar face.
@@ -309,6 +311,14 @@ class FacePlanner:
             k += 1
         passes = []
         for i, x in enumerate(columns):
+            # HAND-MATH EXCEPTION (owner-approved 2026-12-11, audit 3.3)
+            #   Computes: each Feed in Z column's 45 deg pull-off (X by FACE_PULL on the
+            #     radius toward the cleared side, Z up by FACE_PULL); move arithmetic.
+            #   Kernel equivalent: the pull-off edge at 45 deg to the axis (gp_Dir2d.Angle),
+            #     ending in the region the columns have cleared (Shapely).
+            #   Cross-checked by: tests/unit/test_hand_math_kernel.py::test_face_columns_pull_off_vs_kernel
+            #   To remove: build the pull-off from the kernel direction and clip it to the
+            #     cleared region.
             pull_x = max(0.0, x + away * 2.0 * FACE_PULL)
             moves = [
                 ToolMove(move_type=MoveType.RAPID, x=x, z=z_clear,

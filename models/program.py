@@ -143,6 +143,13 @@ class GroovePlunges:
 
     def blade_at(self, z: float) -> tuple:
         """(z_min, z_max) of the blade when its programmed point is at z."""
+        # HAND-MATH EXCEPTION (owner-approved 2026-12-11, audit 3.3)
+        #   Computes: the blade's physical Z interval from the programmed point, chuck reach
+        #     and blade width (axis-aligned); drives the pilot / collision checks.
+        #   Kernel equivalent: the Z bounds of the kernel blade rectangle
+        #     (geometry/tool_outline._groove) translated to the programmed point.
+        #   Cross-checked by: tests/unit/test_hand_math_kernel.py::test_groove_blade_vs_kernel_outline
+        #   To remove: take the interval from that outline (pass it in from geometry/).
         return (z - self.chuck_reach, z - self.chuck_reach + self.blade_width)
 
     @property
