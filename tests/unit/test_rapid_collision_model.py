@@ -106,11 +106,14 @@ def test_a_plunge_forming_the_face_band_edge_is_the_face_operation(side):
     assert errors == [], errors
 
 
+@pytest.mark.parametrize("shift", [0.001, 0.016 + 0.001])
 @pytest.mark.parametrize("side", ["od", "id"])
-def test_the_same_plunge_one_nose_radius_and_001_further_out_is_refused(side):
-    from tests.integration.test_tool_reach import BAR, CNMG
-    R = (CNMG if side == "od" else BAR).nose_radius
-    moves, _ = _plunge(side, R + 0.001)
+def test_the_same_plunge_further_out_is_refused(side, shift):
+    """PR #41 review: _plunge(side, 0) already puts the nose one radius past
+    the edge, so the boundary probe is shift = .001 (the nose 1R + .001 into
+    the leftover); beyond the allowance there is no HIT_ERROR slack. A shift
+    of about one more nose radius is refused too."""
+    moves, _ = _plunge(side, shift)
     errors, _ = _check(side, moves)
     assert len(errors) == 1, errors
     e = errors[0]
@@ -118,7 +121,23 @@ def test_the_same_plunge_one_nose_radius_and_001_further_out_is_refused(side):
     leftover = "X0.0000-X0.4000, Z0.0000 to Z0.0500" if side == "od" else \
         "X1.3000-X1.5000, Z0.0000 to Z0.0500"
     assert f"That face material ({leftover})" in e
-    assert "widen the face band" in e and "move the approach" in e
+    # a feed: widen the band or keep the cut out of it; never "move the approach"
+    assert "Widen the face band" in e and "Approach X / X start" in e
+    assert "move the approach" not in e
+
+
+@pytest.mark.parametrize("side", ["od", "id"])
+def test_the_band_edge_boundary_is_exact(side):
+    """Exactly one nose radius into the leftover passes; .0005 more is refused."""
+    assert _check(side, _plunge(side, 0.0)[0])[0] == []
+    assert len(_check(side, _plunge(side, 0.0005)[0])[0]) == 1
+
+
+def test_the_rapid_message_offers_moving_the_approach():
+    from tests.integration.test_tool_reach import CNMG
+    moves = [CanonMove("rough", CNMG.tool_number, True, [(0.3, 0.03), (0.05, 0.03)], "")]
+    errors, _ = _check("od", moves)
+    assert "or move the approach so the tool clears it" in errors[0], errors
 
 
 def test_a_finish_contour_through_the_unfaced_centre_is_refused():

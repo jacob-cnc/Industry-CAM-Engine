@@ -135,3 +135,31 @@ def test_graph_and_header_use_the_raw_face_not_the_approach_z():
     assert pr.stock_boundary[0][1] == pytest.approx(0.05)              # the approach envelope
     assert convert(pr).stock_rect[3] == pytest.approx(0.008)
     assert "; Stock Face Z: 0.0080" in GCodeWriter().write(pr)
+
+
+@pytest.mark.parametrize("side", ["od", "id"])
+def test_graph_and_dxf_draw_the_same_bar(side):
+    """PR #41 review: the graph dropped the ID inner radius and drew stock in
+    the pilot hole. Graph stock_rect, DXF STOCK and the material constructor
+    agree for OD and ID (ID: Ø1.5 bar, Ø0.4 pilot)."""
+    from outputs.dxf_exporter import _material_outline
+    from outputs.graph_adapter import convert
+    from pipeline.model_builder import build_from_fields
+    from pipeline.pipeline import execute
+    from tests.integration.test_tool_reach import BAR, CNMG
+    od = side == "od"
+    rows = ([{"type": "line", "x": 1.2, "z": 0.0}, {"type": "line", "x": 1.2, "z": -0.6}] if od
+            else [{"type": "line", "x": 0.8, "z": 0.0}, {"type": "line", "x": 0.8, "z": -0.6}])
+    tool = CNMG if od else BAR
+    facing = FacingParams(True, True, 0.05, 0.4 if od else 1.3, 1.4 if od else 0.4, 0.05)
+    p, s, r, f = build_from_fields(
+        segments=rows, stock_dia=1.4 if od else 1.5, x_start=0.0, z_start=0.0, z_end=-0.6,
+        mode=side, pilot_hole_dia=0.0 if od else 0.4, doc_dia=0.04, feed=0.008,
+        strategy="staircase", fin_allowance=0.01, peck_enabled=False, peck_length=None,
+        spindle_rpm=900, finish_passes=1, finish_feed=0.003, tool_def=tool, facing=facing)
+    pr = execute(p, s, tool, r, f).plan_result
+    want = initial_material_rect(pr.stock, not od)
+    assert convert(pr).stock_rect == pytest.approx(want)
+    dxf = _material_outline(pr)
+    assert (dxf[0][0] / 2, dxf[1][0] / 2, dxf[2][1], dxf[0][1]) == pytest.approx(want)
+    assert want[0] == pytest.approx(0.0 if od else 0.2)

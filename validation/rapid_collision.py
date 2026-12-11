@@ -299,22 +299,25 @@ def _replay(moves, tools, remaining, leftover=None, band=None) -> List[RapidRepo
             if not left.is_empty:
                 cut = beyond_face_edge(sweep.intersection(left), band, t.nose_radius)
                 depth = _depth(cut)
-                if depth > HIT_ERROR:
+                # Fail closed beyond the face-band-edge allowance (PR #41
+                # review): no HIT_ERROR slack on leftover face material, only
+                # the polygon-noise floor HIT_DEPTH.
+                if depth > HIT_DEPTH:
                     x0, z0, x1, z1 = cut.bounds
                     out.append(RapidReport(len(out), mv.section,
                                            (2 * mv.pts[0][0], mv.pts[0][1]),
                                            (2 * mv.pts[-1][0], mv.pts[-1][1]), cut.area, depth,
                                            0.0, (2 * x0, 2 * x1, z0, z1), cut,
                                            getattr(mv, "block", ""), "",
-                                           _leftover_hit(cut, left, leftover), True))
+                                           _leftover_hit(cut, left, leftover, HIT_DEPTH), True))
                 left = left.difference(sweep).buffer(0)
     return out
 
 
-def _leftover_hit(hit, left, leftover) -> str:
+def _leftover_hit(hit, left, leftover, floor: float = HIT_ERROR) -> str:
     """The leftover face material a move runs into, as operator text (its
     extent), or "" when the hit is not in it."""
-    if left.is_empty or hit.is_empty or _depth(hit.intersection(left)) <= HIT_ERROR:
+    if left.is_empty or hit.is_empty or _depth(hit.intersection(left)) <= floor:
         return ""
     pieces = [g for g in getattr(leftover, "geoms", [leftover]) if g.intersects(hit)]
     x0, z0, x1, z1 = unary_union(pieces or [leftover]).bounds
@@ -330,7 +333,10 @@ def operator_findings(reports: List[RapidReport]):
             continue
         x0, x1, z0, z1 = r.hit_bounds
         where = f"X{x0:.4f}-X{x1:.4f} Z{z1:.4f} to Z{z0:.4f}"
-        if r.hit_depth > HIT_ERROR:
+        # A feed into leftover face material is refused at any depth past the
+        # noise floor (it was already reported only beyond the face-band-edge
+        # allowance); rapids keep the HIT_ERROR scallop allowance.
+        if r.hit_depth > (HIT_DEPTH if r.feed else HIT_ERROR):
             where_in = f"{r.block}, {r.section}" if r.block else r.section
             move = "A feed" if r.feed else "A rapid"
             what = ("face material left in front of the face" if r.leftover
@@ -338,7 +344,15 @@ def operator_findings(reports: List[RapidReport]):
             text = (f"{move} ({where_in}) from X{r.start[0]:.4f} Z{r.start[1]:.4f} to "
                     f"X{r.end[0]:.4f} Z{r.end[1]:.4f} runs {r.hit_depth:.4f} into {what}, "
                     f"near {where}.")
-            if r.leftover:
+            if r.leftover and r.feed:
+                # PR #41 review: moving the approach does not move a cut.
+                text += (f" That face material ({r.leftover}) is outside the block's face "
+                         "band, so no face pass removes it, and this cut runs into it. Widen "
+                         "the face band (Face limit X, or the facing-only rectangle) so the "
+                         "face passes remove it, or keep the cut out of it: Approach X / "
+                         "X start and the profile's first point set where the roughing, "
+                         "cleanup and finish start on the face.")
+            elif r.leftover:
                 text += (f" That face material ({r.leftover}) is outside the block's face "
                          "band, so no face pass removes it; widen the face band (Face limit X, "
                          "or the facing-only rectangle) or move the approach so the tool "

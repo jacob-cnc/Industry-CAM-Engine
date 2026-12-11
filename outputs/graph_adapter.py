@@ -94,8 +94,9 @@ def convert(plan_result: PlanResult) -> GraphData:
     # which is the approach Z.
     from models.stock import face_band, initial_material_rect
     mode_id = plan_result.mode == MachiningMode.ID
-    _r_in, stock_x_max_r, z_back, z_front = initial_material_rect(plan_result.stock, mode_id)
-    data.stock_rect = (0.0, stock_x_max_r, z_back, z_front)
+    # ID: from the pilot hole, as the DXF and every check (PR #41 review).
+    r_in, stock_x_max_r, z_back, z_front = initial_material_rect(plan_result.stock, mode_id)
+    data.stock_rect = (r_in, stock_x_max_r, z_back, z_front)
     data.centerline_z_range = (plan_result.stock.z_end, plan_result.stock.z_start)
 
     # Profile line (convert from diameter to radius)
