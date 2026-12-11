@@ -15,11 +15,15 @@ issue #31) passes through the contour start and from there IS the contour the
 faced case (X start inside the first point) cuts. Under LinuxCNC's rs274 (CI):
 the program runs to the end, no rapid runs into material, the cut-region check
 finds no gouge and nothing left to remove.
+
+A dome starts at the centre (issue #45): its contour pass reaches X0 and every
+cleanup / finish pass is connected end to end (contour_breaks), checked without
+rs274; under rs274 the 60 dome cases of the settings grid run to the end.
 """
 
 import pytest
 
-from models.moves import PassType
+from models.moves import MoveType, PassType
 from models.tool import ToolDef, ToolDirection, ToolOrientation, ToolType
 from models.validation import PipelineStatus
 from outputs.gcode_writer import GCodeWriter
@@ -113,6 +117,7 @@ def test_cleanup_passes_through_the_contour_start(shape, where, allow, strategy)
 
     res = _generate(shape, where, allow, strategy)
     assert res.status in OK, [v.message for v in res.validations]
+    assert contour_breaks(res.plan_result) == []
     cleanup = _contour_pass(res.plan_result, allow)
     if allow == 0.0:
         # the finish planner's pass, with the roughing tool's feed (issue #31)
@@ -140,6 +145,140 @@ def test_faced_programs_are_untouched_by_the_inward_leg(shape, strategy):
     cleanup = _contour_pass(res.plan_result, 0.002)
     path = _path(cleanup)
     assert path[1][0] > path[0][0]
+
+
+def contour_breaks(plan):
+    """Where a cleanup / finish pass is not connected end to end (issue #45):
+    each arc must run on its own circle from where the move before it ended -
+    the I/K centre as far from that point as from the arc's end (and its
+    radius). Walked twice: the planner's moves from the pass start (x_level,
+    z_start), and the comp plan the writer emits from its start
+    (comp_contour.start), after the comp entry, which must end there. Exact to
+    1e-6, far tighter than LinuxCNC's .0028, so an arc LinuxCNC would run as a
+    slight spiral shows up too."""
+    from validation.pre_output_validator import linuxcnc_arc_error
+    out = []
+    for p in list(plan.cleanup_passes) + list(plan.finish_passes):
+        name = f"{p.pass_type.name} {p.pass_index}"
+        c = p.comp_contour
+        entry_end = (c.start if c.collinear or c.face_entry else (c.entry[0], c.start[1]))
+        if max(abs(entry_end[0] - c.start[0]), abs(entry_end[1] - c.start[1])) > 1e-9:
+            out.append(f"{name}: comp entry ends at {entry_end}, contour starts at {c.start}")
+        for what, pos, moves in (("moves", (p.x_level, p.z_start), p.moves),
+                                 ("comp plan", c.start, c.contour)):
+            for j, m in enumerate(moves):
+                if m.move_type in (MoveType.ARC_CW, MoveType.ARC_CCW):
+                    r1, r2, _ = linuxcnc_arc_error(pos, m)
+                    if abs(r1 - r2) > 1e-6 or abs(r1 - abs(m.radius)) > 1e-6:
+                        out.append(f"{name} {what} {j}: arc to ({m.x:.4f}, {m.z:.4f}) from "
+                                   f"({pos[0]:.4f}, {pos[1]:.4f}): r1 {r1:.6f} r2 {r2:.6f} "
+                                   f"R {abs(m.radius):.6f}")
+                pos = (m.x, m.z)
+    return out
+
+
+# Issue #45: a dome's contour starts AT THE CENTRE (the offset arc is tangent
+# to the face level at X0). The cleanup used to start its first arc at X start
+# + allowance with I/K measured from X0: LinuxCNC refused it (radius to end of
+# arc differs from radius to start) or, under its .0028 tolerance (X start 0,
+# small allowance), cut a slight spiral. It now feeds inward along the face
+# level to X0 and comp's centre entry takes it in, as on the finish pass.
+DOME = [{"type": "line", "x": 0.0, "z": 0.0},
+        {"type": "arc", "x": 1.0, "z": -0.5, "radius": 0.5},
+        {"type": "line", "x": 1.0, "z": -0.6}]
+DOME_X_STARTS = (0.0, 0.6, STOCK)          # at the centre, over the dome, at the stock
+
+
+def _generate_dome(x_start, allow, strategy):
+    profile, stock, roughing, finishing = build_from_fields(
+        segments=DOME, stock_dia=STOCK, x_start=x_start, z_start=0.05,
+        z_end=-0.6, mode="od", pilot_hole_dia=0.0, doc_dia=0.04, feed=0.006,
+        strategy=strategy, fin_allowance=allow, peck_enabled=False, peck_length=None,
+        spindle_rpm=800, finish_passes=1, finish_feed=0.003, tool_def=OD_TOOL)
+    return execute(profile, stock, OD_TOOL, roughing, finishing)
+
+
+def _dome_cases():
+    for x_start in DOME_X_STARTS:
+        for allow in ALLOWANCES:
+            for strategy in STRATEGIES:
+                yield pytest.param(x_start, allow, strategy, id=f"dome-x{x_start}-{allow}-{strategy}")
+
+
+@pytest.mark.parametrize("x_start,allow,strategy", list(_dome_cases()))
+def test_dome_contour_pass_starts_at_the_centre(x_start, allow, strategy):
+    res = _generate_dome(x_start, allow, strategy)
+    assert res.status in OK, [v.message for v in res.validations]
+    plan = res.plan_result
+    assert contour_breaks(plan) == []
+    cleanup = _contour_pass(plan, allow)
+    start = (0.0, allow / 2.0)               # the dome's top, offset by the allowance
+    path = _path(cleanup)
+    hits = [i for i, (x, z) in enumerate(path)
+            if abs(x - start[0]) < 1e-9 and abs(z - start[1]) < 1e-9]
+    assert hits, f"contour pass never reaches the dome's centre {start}: {path}"
+    # every leg before it runs along the face level, then the dome arc
+    assert all(abs(z - start[1]) < 1e-9 for _, z in path[:hits[-1] + 1])
+    assert cleanup.moves[hits[-1]].move_type == MoveType.ARC_CW
+    # and the writer starts the contour there, entering across the centreline
+    c = cleanup.comp_contour
+    assert c.start == pytest.approx(start, abs=1e-9)
+    assert c.entry[0] < 0.0 and c.face_entry
+
+
+# The 60 od_dome cases of the 810-case settings grid that found issue #45 (36
+# stopped in rs274): stock 1.2, the grid's CNMG.
+GRID_TOOL = ToolDef(4, 0.016, 80.0, 0.375, ToolOrientation(2), ToolDirection.RIGHT,
+                    ToolType.TURNING, description="CNMG", front_angle=95.0, back_angle=175.0)
+
+
+def _dome_grid_cases():
+    for z_start in (0.0, 0.05, 0.1):
+        for allow in (0.0, 0.004, 0.02):
+            for strategy in STRATEGIES:
+                for x_start in (0.0, 1.2):
+                    for passes in ((1, 2) if allow else (1,)):
+                        yield pytest.param(z_start, allow, strategy, x_start, passes,
+                                           id=f"z{z_start}-fin{allow}-{strategy}-x{x_start}-p{passes}")
+
+
+@pytest.mark.needs_rs274
+@pytest.mark.parametrize("z_start,allow,strategy,x_start,passes", list(_dome_grid_cases()))
+def test_dome_grid_runs_to_the_end_in_linuxcnc(z_start, allow, strategy, x_start, passes):
+    from validation.cut_regions import run_rs274
+
+    segs = [{"type": "line", "x": 0.0, "z": 0.0},
+            {"type": "arc", "x": 1.0, "z": -0.5, "radius": 0.5},
+            {"type": "line", "x": 1.0, "z": -0.8}]
+    profile, stock, roughing, finishing = build_from_fields(
+        segments=segs, stock_dia=1.2, x_start=x_start, z_start=z_start, z_end=-0.8,
+        mode="od", pilot_hole_dia=0.0, doc_dia=0.06, feed=0.008, strategy=strategy,
+        fin_allowance=allow, peck_enabled=False, peck_length=None, spindle_rpm=1000.0,
+        finish_passes=passes, finish_feed=0.003, tool_def=GRID_TOOL, x_park=3.0, z_park=1.0,
+        corner_breaks=[])
+    res = execute(profile, stock, GRID_TOOL, roughing, finishing)
+    assert res.status in OK, [v.message for v in res.validations]
+    assert contour_breaks(res.plan_result) == []
+    assert "PROGRAM_END" in run_rs274(GCodeWriter().write(res.plan_result), [GRID_TOOL])
+
+
+@pytest.mark.needs_rs274
+@pytest.mark.parametrize("x_start,allow,strategy", list(_dome_cases()))
+def test_dome_runs_clean_in_linuxcnc(x_start, allow, strategy):
+    from validation.cut_regions import compute_sections, run_rs274
+    from validation.rapid_collision import check_rapids, operator_findings
+
+    res = _generate_dome(x_start, allow, strategy)
+    assert res.status in OK, [v.message for v in res.validations]
+    plan = res.plan_result
+    code = GCodeWriter().write(plan)
+    assert "PROGRAM_END" in run_rs274(code, [OD_TOOL])
+    errors, _notes = operator_findings(check_rapids(code, plan))
+    assert errors == [], errors
+    sections = compute_sections(code, plan)
+    assert sections.gouge.is_empty, sections.notes
+    assert sections.not_removed.is_empty, sections.notes
+    assert sections.ok, sections.notes
 
 
 @pytest.mark.needs_rs274

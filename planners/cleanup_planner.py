@@ -173,12 +173,19 @@ class CleanupPlanner:
         # no stock stands proud of Z0 (validation/rapid_collision
         # material_at_start, owner 2026-11-12), so comp treats it as air
         # (planners/comp_contour.py, the inward face-lead rule). A contour that
-        # starts at the centre (X0 faces, domes) is not this case: the centre
-        # entry handles it, and those programs are unchanged.
+        # starts at the centre and leaves the face level at once (a dome,
+        # issue #45) is reached the same way: inward to X0, where comp's centre
+        # entry takes the nose across the centreline, as on the finish pass.
+        # Without that leg its first arc ran from X start with I/K measured from
+        # X0, which LinuxCNC refuses ("radius to end of arc differs") or, under
+        # its tolerance, cuts as a spiral. A contour that starts at the centre
+        # ALONG the face (an X0 face line) is not this case: its line cuts from
+        # X start outward, connected, and those programs are unchanged.
         # Inward by any amount the program could show (1e-6, far below the
         # writer's .0001 in / .001 mm): a shorter skipped leg leaves a taper the
         # one-pass start check (pipeline._contour_start_missed) refuses.
-        od_inward = (mode == MachiningMode.OD and offset_x_dia > TOLERANCE
+        leaves_face = offset_edges[0][1][1] < z0_fin - TOLERANCE
+        od_inward = (mode == MachiningMode.OD and (offset_x_dia > TOLERANCE or leaves_face)
                      and x_start_fin_dia - offset_x_dia > _INWARD_LEG_MIN)
         ext = self._face_level_extension(offset_edges[0], z0_fin,
                                          0.0 if od_inward else x_start_fin_dia) \
