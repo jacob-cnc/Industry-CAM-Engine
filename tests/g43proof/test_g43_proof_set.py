@@ -130,7 +130,8 @@ def test_g43_proof_set(tmp_path, monkeypatch, record_property):
                     fails.append(f"{name} zero: cycle time differs from base")
             else:
                 # the preview converts G21 output to inches; the replay keeps program units
-                k = 1 / 25.4 if "CANON_UNITS_MM" in canon else 1.0
+                units = re.findall(r"USE_LENGTH_UNITS\((\w+)\)", canon)   # rs274 starts in MM, then G20 / G21
+                k = 1 / 25.4 if units and units[-1] == "CANON_UNITS_MM" else 1.0
                 ends = [((m.pts[0][0] * k, m.pts[0][1] * k), (m.pts[-1][0] * k, m.pts[-1][1] * k))
                         for m in new_r]
                 if len(ends) != len(new_s) or any(
