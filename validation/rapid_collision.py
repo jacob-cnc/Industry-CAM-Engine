@@ -245,11 +245,12 @@ def _replay(moves, tools, remaining) -> List[RapidReport]:
                 x0, z0, x1, z1 = hit.bounds
                 b = (2 * x0, 2 * x1, z0, z1)
             if depth > HIT_ERROR and body.tier == ENVELOPE:
-                # Said only when the envelope beyond the cutting edges is what
-                # hits: the nose and the edges near it hit nothing this deep.
-                near = _sweep(t, mv.pts, body.cut).intersection(remaining)
-                if _depth(near) <= HIT_ERROR:
-                    assumed = body.note
+                # Every tier-2 refusal says what the check assumed (PR #40
+                # review): the whole body - the cut's .25 of edge as much as
+                # the run-out beyond it - is an assumption when the size is
+                # not on the card, so the operator is always told how to give
+                # the check the real shape. The simple, honest rule.
+                assumed = body.note
             out.append(RapidReport(len(out), mv.section, (2 * mv.pts[0][0], mv.pts[0][1]),
                                    (2 * mv.pts[-1][0], mv.pts[-1][1]), area, depth, clear, b,
                                    hit if depth > HIT_DEPTH else None,

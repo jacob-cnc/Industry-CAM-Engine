@@ -177,3 +177,64 @@ def test_feeds_remove_the_cut_and_rapids_hit_with_the_contact():
     assert len(reports) == 1
     assert out.cut.area < out.contact.area
     assert CUT_REACH == 0.25
+
+
+# --- PR #40 review: one removal shape in every replay; the assumption text ----
+
+BODIES = {
+    "tier1": lambda: _tool(2, shape="C", ic=0.375),
+    "tier2": lambda: _tool(2, 60.0, 120.0),
+    "tier2-q4": lambda: _tool(4, nose=0.008),
+    "groove": lambda: _tool(2, front=0.0, back=0.0, shape="groove", blade_width=0.05),
+}
+
+
+@pytest.mark.parametrize("name", list(BODIES))
+def test_every_replay_removes_with_the_same_cut_shape(name, monkeypatch):
+    """Cut regions (tool_body(t).cut), the rapid replay (tool_body(t, reach)
+    .cut for feeds, .contact for rapids) and the facing-only check
+    (cut_outline for feeds, outline for rapids) remove with one shape,
+    whatever the reach the envelope runs out to."""
+    import validation.rapid_collision as rc
+    from validation.cut_regions import swept_regions
+    from validation.material_sweep import sweep
+    tool = BODIES[name]()
+    cut = tool_body(tool).cut
+    for reach in (CUT_REACH, 1.0, 10.0):
+        b = tool_body(tool, reach)
+        assert b.cut.equals(cut)
+        assert outline_polygon(b.cut_outline).symmetric_difference(cut).area < 1e-9
+        if b.tier == OUTLINE:
+            assert b.contact.equals(cut) and b.cut_outline is b.outline
+    feed = CanonMove("rough", 4, False, [(0.6, 0.0), (0.6, -0.3)], "od_profile")
+    rapid = CanonMove("rough", 4, True, [(0.6, -0.3), (0.8, -0.3)], "od_profile")
+    _nose, body = swept_regions([feed], {4: tool})
+    assert body["rough"].symmetric_difference(sweep(cut, feed.pts)).area < 1e-9
+    seen = []
+    real = rc._sweep
+    monkeypatch.setattr(rc, "_sweep", lambda t, pts, shape: seen.append(shape) or real(t, pts, shape))
+    rc._replay([feed, rapid], {4: tool}, box(0.0, -1.0, 0.5, 0.0))
+    assert seen[0].equals(cut)                                  # the feed removes the cut
+    assert seen[1].equals(tool_body(tool, rc.reach_over(box(0.0, -1.0, 0.5, 0.0),
+                                                       [feed.pts, rapid.pts])).contact)
+
+
+def test_every_tier2_refusal_carries_the_assumption_text():
+    """PR #40 review probe: T4 Q4 R.008 I95 J175, no size; a patch inside the
+    first .25 of edge (in the cut, outside a real IC .0625 insert) is hit by
+    a rapid. Tier 2 refuses and says what it assumed; tier 1 with IC .0625
+    clears."""
+    tier2 = _tool(4, 95.0, 175.0, 0.008, shape="C")
+    tier1 = replace(tier2, insert_ic=0.0625)
+    b2, b1 = tool_body(tier2, 1.0), tool_body(tier1, 1.0)
+    region = b2.cut.difference(b1.contact.buffer(0.001)).buffer(-0.004)
+    assert not region.is_empty
+    p = region.representative_point()
+    origin = (0.5, 0.0)
+    material = Point(origin[0] + p.x, origin[1] + p.y).buffer(0.004)
+    move = CanonMove("rough", 4, True, [origin, (origin[0], origin[1] + 0.0001)], "id_profile")
+    r2 = _replay([move], {4: tier2}, material)[0]
+    assert r2.hit_depth > HIT_ERROR and r2.assumed == b2.note
+    errors, _ = operator_findings([r2])
+    assert "filling its edge angles (I95 J175) all the way back" in errors[0]
+    assert _replay([move], {4: tier1}, material)[0].hit_depth <= HIT_ERROR
