@@ -335,6 +335,14 @@ def rect_nose_limits(tool: ToolDef, mode: MachiningMode, x_start: float, x_end: 
     - an OD X end on the centreline: the nose centre goes to the axis (the far
       side is the same face, already cut), or it would leave a nib there."""
     R = tool.nose_radius
+    # HAND-MATH EXCEPTION (owner-approved 2026-12-11, audit 3.3)
+    #   Computes: the nose-centre X limits of a facing-only rectangle: X start, X end and the
+    #     bar edge moved by the nose radius (axis-aligned), with the two clamps above.
+    #   Kernel equivalent: the X extents of geometry.kernel_offset.offset_face of the rectangle
+    #     by -R (reflected across the axis for an OD X end on it) and of the bar by +R.
+    #   Cross-checked by: tests/unit/test_hand_math_kernel.py::test_rect_nose_limits_vs_offset_face
+    #   To remove: take the limits from those offset_face extents here (callers: plan_rect,
+    #     pipeline's facing-only finish, model_builder._check_facing_tool).
     xs_r, xe_r, edge_r = x_start / 2.0, x_end / 2.0, bar_edge / 2.0
     if mode == MachiningMode.OD:
         c_xs = max(xs_r - R, edge_r + R) if xs_r >= edge_r - TOLERANCE / 2.0 else xs_r - R
