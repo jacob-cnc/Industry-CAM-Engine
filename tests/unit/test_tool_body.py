@@ -8,7 +8,7 @@ ruling 2026-12-11: validation/tool_body). Invariants, no rs274:
 - the envelope holds the old .25" wedge wherever the old wedge's side / hand
   frame agreed with Q, and the old wedge's nose region for every Q;
 - what a tier-2 feed removes (its `cut`) is inside what it may hit
-  (`contact`), and is the old wedge turned into the Q frame;
+  (`contact`), holds the old wedge, and shares the contact's edge lines;
 - a Q4 body hit the old wedge missed is now refused, and the refusal says
   what the check assumed.
 """
@@ -91,8 +91,33 @@ def test_the_envelope_holds_the_old_wedge_where_its_frame_was_right(q, mode_id, 
     body = tool_body(tool, 1.0)
     old = _old_wedge(tool, mode_id)
     assert old.difference(body.contact.buffer(TOL)).area < 1e-10
-    # removal: the old wedge's shape, now in the Q frame
-    assert old.symmetric_difference(body.cut).area < 1e-6
+    # removal holds the old wedge too (it is the envelope cut off at .25)
+    assert old.difference(body.cut.buffer(TOL)).area < 1e-10
+    assert body.cut.difference(body.contact.buffer(TOL)).area < 1e-10
+
+
+@pytest.mark.parametrize("q", range(1, 9))
+@pytest.mark.parametrize("front,back", [(95.0, 175.0), (72.5, 107.5), (60.0, 120.0), (5.0, 85.0)])
+@pytest.mark.parametrize("nose", [0.0, 0.008, 0.031])
+def test_tier2_removal_and_contact_share_the_edge_lines(q, front, back, nose):
+    """CI probe 2026-12-11 (kiro/probe-id-ring): a removal shape whose edges
+    ran from the nose centre left a strip one nose radius wide between them
+    and the contact's tangent edges, which the next rapid hit. Removal is now
+    the contact cut off at CUT_REACH: along both edges, out to CUT_REACH, every
+    point of the removal's edge line is on the contact's edge line."""
+    from validation.tool_body import _edges
+    tool = _tool(q, front, back, nose)
+    body = tool_body(tool, 2.0)
+    assert body.tier == ENVELOPE
+    c, uf, ub = _edges(tool)
+    for u, other in ((uf, ub), (ub, uf)):
+        n = (u[1], -u[0])                        # unit normal, pointed away from the other edge
+        if n[0] * other[0] + n[1] * other[1] > 0:
+            n = (-n[0], -n[1])
+        for s in (0.02, 0.1, 0.2, CUT_REACH - 0.01):
+            p = Point(c[0] + s * u[0] + nose * n[0], c[1] + s * u[1] + nose * n[1])
+            assert body.cut.exterior.distance(p) < TOL, (s, "cut")
+            assert body.contact.exterior.distance(p) < TOL, (s, "contact")
     assert body.cut.difference(body.contact.buffer(TOL)).area < 1e-10
 
 

@@ -1941,8 +1941,12 @@ class ProgramTab(QWidget):
         from models.tool_policy import check_thread_tool
         check_thread_tool(tool_def, block.display_label, internal).raise_if_refused()
         if internal:
+            # the bore the insert works in: out to the thread's root (audit 1.2,
+            # the edge-angle envelope for a tool of unknown size)
             self._refuse_below_pilot(block, "ID thread", min(params.start_z, params.end_z),
-                                     thread_tool=tool_def)
+                                     thread_tool=tool_def,
+                                     bore_dia=max(params.x_start, params.x_end)
+                                     + max(0.0, params.root_offset))
         # Z speed / acceleration limits from the INI LinuxCNC runs (audit 1.4):
         # online the active INI or nothing (fail closed), offline the repo's.
         cfg = self._active_machine_config()
@@ -2152,7 +2156,7 @@ class ProgramTab(QWidget):
 
     @staticmethod
     def _refuse_below_pilot(block, operation: str, end_z: float = 0.0, thread_tool=None,
-                            groove=None) -> None:
+                            groove=None, bore_dia=None) -> None:
         """Stop Generate, before the block is written, when an ID groove or ID
         thread reaches below its own Pilot Depth (F6). Both are measured from
         the Z the G-code prints: a groove from the blade interval of its
@@ -2170,7 +2174,7 @@ class ProgramTab(QWidget):
                                                     unit_state.mode.value)
         else:
             errors = validate_id_thread_pilot_depth(thread_tool, block.display_label, end_z,
-                                                    pilot, unit_state.mode.value)
+                                                    pilot, unit_state.mode.value, bore_dia)
         if errors:
             raise ValueError(f"{errors[0].message} {errors[0].recommendation}")
 

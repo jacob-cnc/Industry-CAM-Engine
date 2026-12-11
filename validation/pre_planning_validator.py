@@ -268,8 +268,22 @@ def validate_id_groove_pilot_depth(block_label: str, plunges, pilot_depth_z,
                 f"{groove_point(plunges.orientation)} (Q{plunges.orientation})."))
 
 
+def _envelope_reach_toward_chuck(tool, bore_dia: float) -> float:
+    """How far a tool of unknown size reaches toward the chuck past its
+    controlled point (audit 1.2 tier 2, validation/tool_body): the edge-angle
+    envelope with the tip on the bore wall (radius bore_dia / 2), cut off at
+    the far wall across the axis - the bore is all the room the tool has."""
+    from shapely.geometry import box
+    from validation.tool_body import edge_envelope
+    R = bore_dia / 2.0
+    env = edge_envelope(tool, 4.0 * R + 1.0)
+    across = env.intersection(box(-2.0 * R, -1e3, 1e3, 1e3))     # tip at r = R, far wall at -R
+    return max(0.0, -across.bounds[1]) if not across.is_empty else 0.0
+
+
 def validate_id_thread_pilot_depth(tool, block_label: str, end_z: float, pilot_depth_z,
-                                   unit_mode: str = "inch") -> List[ValidationResult]:
+                                   unit_mode: str = "inch",
+                                   bore_dia: float | None = None) -> List[ValidationResult]:
     """Gate 1 for an ID thread with a Pilot Depth: the whole insert, not
     only its controlled tip, must stay at or above the pilot's bottom (PR #29
     review). G76 runs each pass to Z end with no axial pull-out (E0 L0), so
@@ -280,21 +294,35 @@ def validate_id_thread_pilot_depth(tool, block_label: str, end_z: float, pilot_d
     laydown triangular insert; an on-edge insert is a different body and is
     not modelled (R-017).
 
-    With Pilot Depth blank (through) nothing is checked. With no insert size
-    in the tool table the reach is unknown, so the block is refused (never a
-    guessed size).
+    With Pilot Depth blank (through) nothing is checked. The insert's body
+    comes in the tiers of every other check (audit 1.2, owner ruling
+    2026-12-11, validation/tool_body): with its size on the card, the true
+    shape; with no size but its edge angles, the edge-angle envelope across
+    the thread's bore (bore_dia, its largest diameter; never a guessed IC);
+    with neither, or no bore_dia, the block is refused as before.
     """
     if pilot_depth_z is None:
         return []
     from geometry.tool_outline import insert_reach_toward_chuck
-    from models.tool import tool_insert
+    from models.tool import insert_size_known, tool_insert
+    from models.tool_policy import edge_angles_known
     name = f"T{tool.tool_number}"
     reason = "its insert size (IC) is not in the tool table"
     reach = None
+    assumed = ""
     try:
         reach = insert_reach_toward_chuck(tool_insert(tool))
     except ValueError as exc:
         reason = f"its insert can't be built from the tool table ({exc})"
+    if reach is None and not insert_size_known(tool) and edge_angles_known(tool) \
+            and bore_dia is not None and bore_dia > 0:
+        reach = _envelope_reach_toward_chuck(tool, bore_dia)
+        assumed = (f" {name}'s size is not on its tool card, so the check took the insert as "
+                   f"filling its edge angles (I{tool.front_angle:g} J{tool.back_angle:g}) all "
+                   f"the way back, across the \u00d8{bore_dia:.4f} bore. Enter its size on "
+                   f"{name}'s Tools-tab card (the ISO code or IC for an insert; for a custom "
+                   "tool, its width across its edges in the IC field) and the check uses its "
+                   "real shape.")
     if reach is None:
         return [ValidationResult(
             severity=Severity.ERROR,
@@ -311,6 +339,6 @@ def validate_id_thread_pilot_depth(tool, block_label: str, end_z: float, pilot_d
     unit, d = ("mm", 3) if unit_mode == "metric" else ("in", 4)
     detail = (f"{name}'s insert reaches {reach * conv:.{d}f} {unit} toward the chuck past the "
               f"thread's Z end Z{printed(end_z, unit_mode):.{d}f} {unit}. "
-              f"{LAYDOWN_THREAD_NOTE}")
+              f"{LAYDOWN_THREAD_NOTE}{assumed}")
     return validate_id_pilot_depth(block_label, "ID thread", end_z, pilot_depth_z,
                                    unit_mode, detail, reach=reach)

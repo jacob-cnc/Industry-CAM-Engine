@@ -25,11 +25,15 @@ in three tiers:
 
 Contact and removal are separate shapes. `contact` is what a rapid may hit.
 `cut` is what a feed takes off besides the nose: tier 1, the outline (the
-insert removes what it sweeps); tier 2, the edges out to CUT_REACH from the
-nose. shortcut: how much of a tier-2 tool's edge cuts is not known, so a feed
-is counted as removing only what the old wedge removed - the material the
-rapid check carries forward is never less than before; enter the tool's size
-to have the true shape remove what it really sweeps.
+insert removes what it sweeps); tier 2, the same envelope (the same two
+nose-tangent edge lines) cut off CUT_REACH from the nose. Removal and contact
+share their edge lines, as the true outline does (2026-12-11 CI probe on
+kiro/probe-id-ring: with the old wedge's centre-line edges as removal, a
+cleanup feed left a .006-.008 strip between the two lines, one nose radius
+wide, and the next rapid's tangent edge hit it; a real C insert of IC .375 or
+.250 cleared all 50 cases). shortcut: how far a tier-2 tool's edge cuts is not
+known, so a feed is counted as removing only CUT_REACH of it; enter the
+tool's size to have the true shape remove what it really sweeps.
 
 Frame: the controlled point (rs274's imaginary tip) at (0, 0), (r, z) inches,
 the frame of geometry/tool_outline and validation/material_sweep.
@@ -41,7 +45,7 @@ from dataclasses import dataclass, replace
 from typing import Iterable, Optional
 
 from shapely.affinity import rotate
-from shapely.geometry import MultiPoint, Point, Polygon
+from shapely.geometry import Point, Polygon
 from shapely.ops import unary_union
 
 OUTLINE, ENVELOPE, NOSE = 1, 2, 3
@@ -89,15 +93,6 @@ def edge_envelope(tool, reach: float) -> Polygon:
     R = tool.nose_radius
     far = [(c[0] + reach * u[0], c[1] + reach * u[1]) for u in (uf, ub)]
     return unary_union([_disk(c, R)] + [_disk(p, R) for p in far]).convex_hull
-
-
-def edge_wedge(tool, reach: float = CUT_REACH) -> Polygon:
-    """The nose circle and the two edges out to `reach` from its centre,
-    convex: the cutting part of a tier-2 tool, the old .25" wedge's shape
-    turned into the tool's Q frame."""
-    c, uf, ub = _edges(tool)
-    far = [(c[0] + reach * u[0], c[1] + reach * u[1]) for u in (uf, ub)]
-    return unary_union([_disk(c, tool.nose_radius), MultiPoint([c] + far)]).convex_hull
 
 
 def _outline_of(polygon: Polygon, tool, note: str):
@@ -157,7 +152,8 @@ def tool_body(tool, reach: float = CUT_REACH) -> ToolBody:
     if edge_angles_known(tool):
         note = envelope_note(tool)
         contact = edge_envelope(tool, reach)
-        return ToolBody(ENVELOPE, contact, edge_wedge(tool), _outline_of(contact, tool, note), note)
+        return ToolBody(ENVELOPE, contact, edge_envelope(tool, CUT_REACH),
+                        _outline_of(contact, tool, note), note)
     return ToolBody(NOSE, Polygon(), Polygon())
 
 

@@ -41,7 +41,17 @@ def test_uncut_region_shaded_with_the_drawn_profile(tab):
     tab._update_preview()
     tab._on_generate_clicked()
     _app.processEvents()
-    assert "note" in tab._status_label.text()
+    # Audit 1.2: the CNMG here has no size on its card, so the rapid check
+    # takes it as filling its edge angles all the way back (tier 2); the
+    # retract out of the neck then runs that envelope's back edge into the
+    # wall .49 behind the nose (CI probe 2026-12-11: a real C insert of IC
+    # .375 or .250 clears it). Refused, saying what was assumed; the uncut
+    # shading is still drawn.
+    assert "NOT sent to Edit/Run" in tab._status_label.text()
+    rapid = [e for e in tab._program_errors if e.startswith("A rapid")]
+    assert len(rapid) == 1, tab._program_errors
+    assert "from X0.9500 Z-0.7950 to X1.4050 Z-0.7598" in rapid[0], rapid
+    assert "filling its edge angles (I95 J175) all the way back" in rapid[0], rapid
     assert any("Left uncut" in n for n in tab._generate_notes)
     assert len(tab._uncut_outlines) == 1
     xs = [p[0] for p in tab._uncut_outlines[0]]
