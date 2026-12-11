@@ -288,6 +288,13 @@ def _drill(spec, r, ic, size_known, notes) -> ToolOutline:
     """
     rad = r if r > 0.0 else max(ic / 2.0, 0.03125)
     point = spec.point_angle if spec.point_angle > 0.0 else 118.0
+    # HAND-MATH EXCEPTION (owner-approved 2026-12-11, audit 3.3)
+    #   Computes: the drill point's axial length, radius / tan(point / 2) (closed-form
+    #     cone); the outline also feeds the rapid / gouge checks' tier-1 drill body.
+    #   Kernel equivalent: the point edge from the tip at half the point angle to the
+    #     axis (gp_Dir2d.Angle), cut at the drill radius.
+    #   Cross-checked by: tests/unit/test_hand_math_kernel.py::test_drill_point_lengths_vs_kernel_angle
+    #   To remove: intersect that edge with the line at the drill radius on the kernel.
     tl = 0.0 if point >= 180.0 else rad / math.tan(math.radians(point / 2.0))
     body = max(4.0 * rad, 0.5)                         # cosmetic shank length
     z_shoulder, z_back = tl, tl + body

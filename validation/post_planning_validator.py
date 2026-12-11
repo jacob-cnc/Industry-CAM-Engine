@@ -331,6 +331,13 @@ def _nose_check(i, move, prev_x, prev_z, tool, finished_part, tol):
         tips = [segs[0].coords[0]] + [sg.coords[-1] for sg in segs] if segs else [end]
     else:
         tips = [(prev_x / 2.0, prev_z), end]
+    # HAND-MATH EXCEPTION (owner-approved 2026-12-11, audit 3.3)
+    #   Computes: nose centres as tip + nose_centre_offset, and the gouge depth as R minus
+    #     the centre path's Shapely distance to the part (R plus the depth inside it).
+    #   Kernel equivalent: Shapely's swept nose: the translated centre path buffered by R,
+    #     intersected with the part.
+    #   Cross-checked by: tests/unit/test_hand_math_kernel.py::test_nose_check_vs_shapely_swept_disk
+    #   To remove: judge the move with that buffered path (keep the tolerance shrink).
     centres = [(r + off[0], z + off[1]) for r, z in tips]
     path = LineString(centres) if len(centres) > 1 and LineString(centres).length > 0 \
         else Point(centres[-1])

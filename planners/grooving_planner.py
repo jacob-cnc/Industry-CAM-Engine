@@ -36,6 +36,13 @@ def groove_plunges(params: GroovingParams, tool, block_label: str = "groove") ->
     w = float(tool.blade_width)
     q = int(getattr(tool.orientation, "value", tool.orientation))
     positions = GroovingPlanner().corner_plunge_positions(params.z_start, params.z_end, w, q)
+    # HAND-MATH EXCEPTION (owner-approved 2026-12-11, audit 3.3)
+    #   Computes: chuck_reach = w + groove_corner_z: how far the blade extends toward the
+    #     chuck past the programmed point (an axis-aligned blade-width offset).
+    #   Kernel equivalent: minus the lowest Z of the kernel blade rectangle
+    #     (geometry/tool_outline._groove) about its controlled point.
+    #   Cross-checked by: tests/unit/test_hand_math_kernel.py::test_groove_blade_vs_kernel_outline
+    #   To remove: take it from that outline's Z bounds.
     return GroovePlunges(blade_width=w, orientation=q, corner=groove_corner(q),
                          positions=tuple(positions),
                          chuck_reach=w + groove_corner_z(q, w))
@@ -112,4 +119,11 @@ class GroovingPlanner:
         plunge's -Z edge at z_end."""
         from models.tool import groove_corner_z
         shift = groove_corner_z(orientation, blade_width)
+        # HAND-MATH EXCEPTION (owner-approved 2026-12-11, audit 3.3)
+        #   Computes: each plunge's programmed Z: the blade's +Z edge moved by the Q corner's
+        #     offset (z + shift).
+        #   Kernel equivalent: the controlled point of the kernel blade rectangle
+        #     (geometry/tool_outline._groove) placed with its +Z edge on that edge.
+        #   Cross-checked by: tests/unit/test_hand_math_kernel.py::test_groove_blade_vs_kernel_outline
+        #   To remove: place the kernel blade outline and read its controlled point.
         return [z + shift for z in self.compute_plunge_positions(z_start, z_end, blade_width)]

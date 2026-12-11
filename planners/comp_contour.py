@@ -23,7 +23,9 @@ writer's, unchanged (each one's history is in its comment):
 Geometry answers come from the kernel (a sharpened corner = the kernel's
 line intersection); what remains is move arithmetic (directions, back-off
 along a move) and check_concave_corners, which predicts LinuxCNC's OWN comp
-arithmetic (R*tan(turn/2)) rather than part geometry.
+arithmetic (R*tan(turn/2)) rather than part geometry. The closed-form sliver and
+collinearity tests are owner-approved hand-math exceptions (marked HAND-MATH
+EXCEPTION; listed in .kiro/steering/architecture-rules.md).
 
 Points are (X diameter, Z).
 """
@@ -116,6 +118,12 @@ def plan_comp_contour(moves, start: Point, tool, is_id: bool, z_clear_stock: flo
         # feed in concave corner cannot be reached", owner's .194 bore
         # 2026-11-19). Below the nose radius, at or in front of the face, it
         # is the same air lead and goes the same way.
+        # HAND-MATH EXCEPTION (owner-approved 2026-12-11, audit 3.3)
+        #   Computes: the length of an ID mouth lead (math.hypot in radius space), compared
+        #     with the nose radius to treat a lead shorter than the nose as air.
+        #   Kernel equivalent: Edge.make_line(start, end).length (BRepGProp).
+        #   Cross-checked by: tests/unit/test_hand_math_kernel.py::test_mouth_lead_vs_kernel_length
+        #   To remove: take the length from that kernel edge.
         lead_len = math.hypot((mv.x - px) / 2.0, mv.z - pz)
         short_mouth_lead = (lead_len < r and abs(mv.x - px) > 1e-9
                             and mv.z >= -1e-9 and pz >= -1e-9)
@@ -217,6 +225,14 @@ def plan_comp_contour(moves, start: Point, tool, is_id: bool, z_clear_stock: flo
                     and (od_air_lead or sx >= px - 1e-9))
     edge_sliver = 0.0
     if chamfer_drop and comp_code != "G40":
+        # HAND-MATH EXCEPTION (owner-approved 2026-12-11, audit 3.3)
+        #   Computes: the first cut's angle from the -Z comp entry (atan2 of its direction),
+        #     fed to entry_corner_sliver.
+        #   Kernel equivalent: OCP gp_Dir2d(0, -1).Angle(gp_Dir2d(first cut)); or the sliver
+        #     measured on the kernel straight from (px, pz) and the first cut, as the test does.
+        #   Cross-checked by: tests/unit/test_hand_math_kernel.py::test_comp_entry_sliver_vs_kernel
+        #   To remove: measure the sliver on the kernel from the points, then delete this line
+        #     and entry_corner_sliver.
         turn = math.atan2((first.x - px) / 2.0, pz - first.z)     # from the -Z entry
         sliver = entry_corner_sliver(r, turn)
         if sliver >= EDGE_SLIVER_LIMIT:
@@ -225,6 +241,13 @@ def plan_comp_contour(moves, start: Point, tool, is_id: bool, z_clear_stock: flo
         # Comp off: LinuxCNC drives the imaginary tip. Put the nose's lowest X
         # on the chamfer start's X (nose centre one R outside it); for the OD
         # corners Q1/Q2/Q6 that tip X IS the chamfer start's X.
+        # HAND-MATH EXCEPTION (owner-approved 2026-12-11, audit 3.3)
+        #   Computes: the comp-off entry tip X that puts the nose's lowest X on the chamfer
+        #     start's X (nose centre one R outside it, minus the tip's nose_centre_offset).
+        #   Kernel equivalent: the tip whose kernel nose disk has bounding-box min X at the
+        #     chamfer start's X.
+        #   Cross-checked by: tests/unit/test_hand_math_kernel.py::test_comp_off_chamfer_drop_vs_kernel
+        #   To remove: take that X from the kernel disk's bounding box.
         entry_x = px + 2.0 * (r - nose_centre_offset(tool)[0])
         od_face_entry = abs(entry_x - px) > 1e-9   # then step onto the chamfer start
     if (comp_code != "G40" and not od_face_entry and not chamfer_drop and first is not None
@@ -324,12 +347,28 @@ def entry_corner_sliver(r: float, turn: float) -> float:
     """
     if r <= 0.0 or not 0.0 < turn < math.pi / 2.0:
         return 0.0
+    # HAND-MATH EXCEPTION (owner-approved 2026-12-11, audit 3.3)
+    #   Computes: the face-edge sliver a straight -Z comp entry leaves: where the nose circle
+    #     crosses the face plane, measured normal to the chamfer (closed form, docstring).
+    #   Kernel equivalent: the face/chamfer wedge minus the nose disk at LinuxCNC's G42
+    #     inside-corner centre (offset_2d corner); thickness normal to the chamfer (BRepExtrema).
+    #   Cross-checked by: tests/unit/test_hand_math_kernel.py::test_sliver_formula_vs_kernel
+    #   Cross-checked by: tests/unit/test_hand_math_kernel.py::test_sliver_limit_side_vs_kernel
+    #   To remove: compute the sliver with that kernel boolean here (0.6-5 ms a call, measured
+    #     2026-12-11) and keep the tests.
     t = math.tan(turn / 2.0)
     return r * (1.0 - math.sqrt(1.0 - t * t)) * math.cos(turn)
 
 
 def _collinear_on(start: Point, a, b, tol: float = 1e-6) -> bool:
     """Do the lines start->a and a->b run on one line, the same way?"""
+    # HAND-MATH EXCEPTION (owner-approved 2026-12-11, audit 3.3)
+    #   Computes: whether two moves run on one line the same way (normalised cross product
+    #     below tol, dot product positive), in radius space.
+    #   Kernel equivalent: OCP gp_Dir2d(d1).IsEqual(gp_Dir2d(d2), asin(tol)).
+    #   Cross-checked by: tests/unit/test_hand_math_kernel.py::test_collinear_on_vs_occt
+    #   To remove: return gp_Dir2d(d1).IsEqual(gp_Dir2d(d2), math.asin(tol)) after the
+    #     zero-length check.
     d1 = ((a.x - start[0]) / 2.0, a.z - start[1])
     d2 = ((b.x - a.x) / 2.0, b.z - a.z)
     l1, l2 = math.hypot(*d1), math.hypot(*d2)

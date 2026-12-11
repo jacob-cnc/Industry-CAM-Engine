@@ -792,6 +792,19 @@ def _execute_facing_only(profile: ClosedProfile, stock: StockDef, tool: ToolDef,
         return ToolMove(move_type=kind, x=x, z=zt, pass_type=PassType.FINISH, pass_index=k,
                         feed=feed if kind == MoveType.FEED else 0.0)
 
+    # HAND-MATH EXCEPTION (owner-approved 2026-12-11, audit 3.3)
+    #   Computes: the finish face passes' nose centres (level + R, the clearance + R; the
+    #     levels step uniformly from Z end + the allowance to Z end, the allowed
+    #     pass-level pattern), the 45 deg pull-off (c_xs +/- pull, level + R + pull),
+    #     and the fail-closed check
+    #     below (nose centre within the X limits and at or above Z end + R; a rapid's nose
+    #     in front of Z start: centre - R >= Z start).
+    #   Kernel equivalent: kernel nose disks at each centre: lowest Z on the level / the
+    #     clearance, and no overlap with the part below Z end or the bar outside the
+    #     rectangle (kernel booleans).
+    #   Cross-checked by: tests/unit/test_hand_math_kernel.py::test_facing_only_finish_vs_kernel
+    #   To remove: place the centres by kernel offsets of the level lines and run the check
+    #     as a kernel boolean of each nose disk with the forbidden material.
     finish_passes: List[TurningPass] = []
     n = finishing_params.passes
     for k in range(n + int(finishing_params.spring_pass)):
