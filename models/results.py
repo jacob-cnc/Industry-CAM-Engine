@@ -127,7 +127,7 @@ class PlanResult:
     finished_part_boundary: List[Tuple[float, float]]
     finish_allowance_boundary: List[Tuple[float, float]]
     material_to_rough_boundary: List[Tuple[float, float]]
-    stock_boundary: List[Tuple[float, float]]
+    stock_boundary: List[Tuple[float, float]]   # approach envelope up to Z start, not the material (audit 1.6)
     profile_boundary: List[Tuple[float, float]]
 
     # Validation results

@@ -1428,7 +1428,8 @@ class ProgramTab(QWidget):
         shade only the uncut regions (never a guessed picture)."""
         from validation.cut_regions import compute_sections, CutRegionsUnavailable, geom_rings
         from shapely.ops import unary_union
-        from validation.rapid_collision import (HIT_ERROR, check_program_rapids, operator_findings,
+        from validation.rapid_collision import (HIT_ERROR, band_at_start, check_program_rapids,
+                                                leftover_at_start, operator_findings,
                                                 program_material)
         from models.tool_policy import reference_tool_findings
         parts = {k: [] for k in ("face", "rough", "cleanup", "finish", "finished", "uncut",
@@ -1469,11 +1470,11 @@ class ProgramTab(QWidget):
             # changes, block-to-block moves, threads and grooves included.
             combined = getattr(self, "_combined_for_check", "")
             if combined:
-                material = program_material(
-                    [pr for _g, pr, _o in getattr(self, "_section_inputs", [])],
-                    getattr(self, "_program_ops", []))
+                prs = [pr for _g, pr, _o in getattr(self, "_section_inputs", [])]
+                material = program_material(prs, getattr(self, "_program_ops", []))
                 reports = check_program_rapids(combined, getattr(self, "_program_tools", {}),
-                                               material, **machine)
+                                               material, leftover=leftover_at_start(prs),
+                                               band=band_at_start(prs), **machine)
                 errors, notes = operator_findings(reports)
                 self._program_errors.extend(errors)
                 self._generate_notes.extend(notes)
