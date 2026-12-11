@@ -287,6 +287,10 @@ class ProgramTab(QWidget):
                       by number from the tool table.
         """
         self._tool_resolver = resolver
+        # the groove panels show the selected tool's tool-table blade width (F18)
+        for panel in (getattr(self, "_grooving_panel", None), getattr(self, "_parting_panel", None)):
+            if panel is not None:
+                panel.set_tool_resolver(resolver)
 
     @property
     def graph_widget(self) -> MachiningGraphWidget:
@@ -553,7 +557,6 @@ class ProgramTab(QWidget):
 
     def _build_block_type_content(self, section):
         """Populate the Toolpath Type section."""
-        from PyQt5.QtWidgets import QFormLayout
         form = QFormLayout()
         form.setContentsMargins(4, 2, 4, 2)
         form.setSpacing(2)
@@ -569,7 +572,6 @@ class ProgramTab(QWidget):
 
     def _build_stock_content(self, section):
         """Populate the Stock section."""
-        from PyQt5.QtWidgets import QFormLayout
         form = QFormLayout()
         form.setContentsMargins(4, 2, 4, 2)
         form.setSpacing(2)
@@ -645,7 +647,6 @@ class ProgramTab(QWidget):
     def _build_facing_content(self, section):
         """Populate the Facing section (issue #26). Feed, speed and DOC come from
         the block's Roughing / Finishing settings; the finished face is Z0."""
-        from PyQt5.QtWidgets import QFormLayout, QCheckBox
         form = QFormLayout()
         form.setContentsMargins(4, 2, 4, 2)
         form.setSpacing(2)
@@ -814,7 +815,6 @@ class ProgramTab(QWidget):
 
     def _build_roughing_content(self, section):
         """Populate the Roughing section."""
-        from PyQt5.QtWidgets import QFormLayout
         form = QFormLayout()
         form.setContentsMargins(4, 2, 4, 2)
         form.setSpacing(2)
@@ -876,7 +876,6 @@ class ProgramTab(QWidget):
 
     def _build_finishing_content(self, section):
         """Populate the Finishing section."""
-        from PyQt5.QtWidgets import QFormLayout
         form = QFormLayout()
         form.setContentsMargins(4, 2, 4, 2)
         form.setSpacing(2)
@@ -1263,6 +1262,8 @@ class ProgramTab(QWidget):
         data = block.params_data
         if block.is_threading and not data:
             self._threading_panel.set_side(block.block_type == "threading_id")
+        if block.is_grooving and block.block_type != "parting":
+            self._grooving_panel.set_internal(block.block_type == "grooving_id")
         if not data and not block.is_profile:
             return
 
@@ -1428,7 +1429,8 @@ class ProgramTab(QWidget):
         from validation.cut_regions import compute_sections, CutRegionsUnavailable, geom_rings
         from shapely.ops import unary_union
         from validation.rapid_collision import (HIT_ERROR, check_program_rapids, operator_findings,
-                                                program_material, reference_tool_findings)
+                                                program_material)
+        from models.tool_policy import reference_tool_findings
         parts = {k: [] for k in ("face", "rough", "cleanup", "finish", "finished", "uncut",
                                  "gouge", "not_removed")}
         self._program_errors = list(getattr(self, "_thread_errors", []))
@@ -1438,9 +1440,22 @@ class ProgramTab(QWidget):
         ref_errors, ref_notes = reference_tool_findings(getattr(self, "_program_tools", {}))
         self._program_errors.extend(ref_errors)
         self._generate_notes.extend(ref_notes)
+        # Audit 1.4: online the check judges with LinuxCNC's active INI and the
+        # tool table it names (real offsets / nose / orientation); unreadable ->
+        # FAIL CLOSED, never the checkout's files. Offline: as before (repo
+        # INI, a table of the program's own tools).
+        cfg = self._active_machine_config()
+        if not cfg.usable:
+            self._program_errors.append(
+                f"The gouge / rapid check could not run, so the program was not checked: "
+                f"{cfg.note()}")
+            self._sim_viewer.set_uncut_overlay(getattr(self, "_uncut_outlines", []))
+            return
+        machine = ({"ini_path": cfg.ini_path, "tool_table": cfg.tool_table_path}
+                   if cfg.online else {})
         try:
             for gcode_text, plan_result, outlines in getattr(self, "_section_inputs", []):
-                sec = compute_sections(gcode_text, plan_result, outlines)
+                sec = compute_sections(gcode_text, plan_result, outlines, **machine)
                 for k in parts:
                     parts[k].append(getattr(sec, k))
                 # The program as LinuxCNC runs it may not cut into the part
@@ -1458,7 +1473,7 @@ class ProgramTab(QWidget):
                     [pr for _g, pr, _o in getattr(self, "_section_inputs", [])],
                     getattr(self, "_program_ops", []))
                 reports = check_program_rapids(combined, getattr(self, "_program_tools", {}),
-                                               material)
+                                               material, **machine)
                 errors, notes = operator_findings(reports)
                 self._program_errors.extend(errors)
                 self._generate_notes.extend(notes)
@@ -1563,6 +1578,7 @@ class ProgramTab(QWidget):
             all_gcode_sections = []
             self._generate_notes = []
             self._thread_errors = []
+            self._machine_config = None        # resolved afresh for every Generate
             self._uncut_outlines = []
             self._section_inputs = []          # (standalone gcode, plan_result, uncut outlines) per profile block
             self._arc_split_notes = []
@@ -1646,7 +1662,8 @@ class ProgramTab(QWidget):
 
             stage = "sim_load"
             from gui.components.sim_viewer import build_sim_moves
-            sim_moves, sim_note = build_sim_moves(combined_gcode)
+            sim_moves, sim_note = build_sim_moves(combined_gcode,
+                                                  config=self._active_machine_config())
             self._sim_viewer.load(graph_data, combined_gcode, sim_moves, sim_note)
 
             if hasattr(self, '_profile_contour_segments') and self._profile_contour_segments:
@@ -1686,12 +1703,17 @@ class ProgramTab(QWidget):
                      f"{len(sim_moves)} moves")
             # Cycle-time estimate from the program as LinuxCNC runs it (validation/cycle_time.py)
             self._cycle_estimate = None
-            try:
-                from validation.cycle_time import estimate_for_machine
-                self._cycle_estimate = estimate_for_machine(combined_gcode)
-                ready += f" — {self._cycle_estimate.text()}"
-            except Exception:
-                logger.exception("cycle-time estimate failed")
+            cfg = self._active_machine_config()
+            if not cfg.usable:
+                ready += " — cycle time unavailable"      # reason: cfg.note() in the tooltip
+            else:
+                try:
+                    from validation.cycle_time import estimate
+                    self._cycle_estimate = estimate(combined_gcode, cfg.ini_path,
+                                                    cfg.tool_table_path)
+                    ready += f" — {self._cycle_estimate.text()}"
+                except Exception:
+                    logger.exception("cycle-time estimate failed")
             notes = getattr(self, "_generate_notes", [])
             if notes:
                 # Not an error: the program runs. The part differs from the
@@ -1727,11 +1749,17 @@ class ProgramTab(QWidget):
             self.set_state(ProgramState.READY)
 
     def _estimate_details(self) -> list:
+        """Tooltip lines: the cycle-time breakdown, then (once) which INI /
+        tool table the threading limits, preview and estimate used."""
+        out = []
         est = getattr(self, "_cycle_estimate", None)
-        if est is None:
-            return []
-        from validation.cycle_time import details
-        return [details(est)]
+        if est is not None:
+            from validation.cycle_time import details
+            out.append(details(est))
+        cfg = getattr(self, "_machine_config", None)
+        if cfg is not None:
+            out.append(cfg.note())
+        return out
 
     def _generate_profile_block(self, block, writer, first=True, last=True):
         """Generate a profile block through the full pipeline.
@@ -1803,7 +1831,6 @@ class ProgramTab(QWidget):
             peck_length=roughing.get("peck_length", None),
             spindle_rpm=roughing.get("spindle_rpm", 1200.0),
             finish_passes=finishing.get("passes", 1),
-            finish_doc_dia=finishing.get("doc_dia", 0.002),
             finish_feed=(roughing.get("feed", 0.005) if zero_allowance
                          else finishing.get("feed", 0.003)),
             finish_spring_pass=bool(finishing.get("spring_pass", False)),
@@ -1836,14 +1863,19 @@ class ProgramTab(QWidget):
                     description=f"Finish T{finish_tool_num}",
                 )
 
+        # The tool policy (audit 1.3): the pipeline refuses the same tools, but
+        # Generate stops here first, with the refusal as its error.
+        from models.profile import MachiningMode
+        from models.tool_policy import check_profile_tool
         for role, td in (("roughing", tool_def), ("finishing", finish_tool_def)):
             if td is not None:
-                self._check_tool_suits_mode(td, mode, block, role)
+                check_profile_tool(td, MachiningMode(mode), block.display_label,
+                                   role).raise_if_refused()
 
         pipeline_result = pipeline_execute(
             profile=profile, stock=stock_def, tool=tool_def,
             roughing_params=roughing_params, finishing_params=finishing_params,
-            finish_tool=finish_tool_def,
+            finish_tool=finish_tool_def, block_label=block.display_label,
         )
 
         if pipeline_result.status not in (PipelineStatus.SUCCESS, PipelineStatus.SUCCESS_WITH_WARNINGS):
@@ -1906,19 +1938,34 @@ class ProgramTab(QWidget):
         params = thread_data.params_from_fields(fields, internal)
         block.tool_number = params.tool_number          # the panel's Tool field
         tool_def = self._resolve_tool_for_block(block)
-        self._refuse_reference_tool(tool_def, "threading")
-        self._refuse_wrong_tool_type(tool_def, "ID thread" if internal else "OD thread")
+        from models.tool_policy import check_thread_tool
+        check_thread_tool(tool_def, block.display_label, internal).raise_if_refused()
         if internal:
-            self._refuse_od_tool_in_bore(tool_def, block, "ID thread", "threading")
+            self._refuse_below_pilot(block, "ID thread", min(params.start_z, params.end_z),
+                                     thread_tool=tool_def)
+        # Z speed / acceleration limits from the INI LinuxCNC runs (audit 1.4):
+        # online the active INI or nothing (fail closed), offline the repo's.
+        cfg = self._active_machine_config()
+        not_generated = [f"; === THREADING ({params.designation}) NOT GENERATED - see the checks ==="]
+        if not cfg.usable:
+            self._thread_errors.append(
+                f"{block.display_label}: the threading speed can't be checked - {cfg.note()}")
+            return not_generated
         try:
-            lim = _limits(self._ini_path())
+            lim = _limits(cfg.ini_path)
         except OSError as exc:
             self._thread_errors.append(
-                f"{block.display_label}: can't read the Z limits from industry-cam.ini ({exc}) - "
+                f"{block.display_label}: can't read the Z limits from {cfg.ini_path} ({exc}) - "
                 f"the threading speed can't be checked")
-            return [f"; === THREADING ({params.designation}) NOT GENERATED - see the checks ==="]
+            return not_generated
         vz, az = lim.vz, lim.az
-        plan = ThreadingPlanner().plan_thread(params, vz, az, tool=tool_def)
+        if not (vz < 1e9 and az < 1e9):          # _limits' default: no limit in the INI
+            self._thread_errors.append(
+                f"{block.display_label}: {cfg.ini_path} gives no Z speed / acceleration limit "
+                f"([AXIS_Z] or [TRAJ]) - the threading speed can't be checked")
+            return not_generated
+        plan = ThreadingPlanner().plan_thread(params, vz, az, tool=tool_def,
+                                              block_label=block.display_label)
         for w in plan.warnings:
             self._generate_notes.append(f"{block.display_label}: {w}")
         if plan.errors:
@@ -1990,10 +2037,14 @@ class ProgramTab(QWidget):
             "park_x": park[0], "park_z": park[1],
         }
 
-    def _ini_path(self):
-        import os
-        return os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-                            "industry-cam.ini")
+    def _active_machine_config(self):
+        """The INI / tool table this Generate trusts (hal/machine_config),
+        resolved once per Generate."""
+        cfg = getattr(self, "_machine_config", None)
+        if cfg is None:
+            from hal.machine_config import active_machine_config
+            cfg = self._machine_config = active_machine_config()
+        return cfg
 
     def _generate_grooving_block(self, block, writer, clear_x=None, first=False,
                                  marker="", env=None):
@@ -2008,22 +2059,11 @@ class ProgramTab(QWidget):
         if data.get("tool_number"):
             block.tool_number = int(data["tool_number"])
         tool_def = self._resolve_tool_for_block(block)
-        self._refuse_reference_tool(tool_def, "grooving")
-        self._refuse_wrong_tool_type(
-            tool_def, "ID groove" if block.block_type == "grooving_id" else "OD groove")
-        if block.block_type == "grooving_id":
-            self._refuse_od_tool_in_bore(tool_def, block, "ID groove", "grooving")
-            from validation.pre_planning_validator import validate_id_groove_corner
-            errors = validate_id_groove_corner(tool_def, block.display_label)
-            if errors:
-                raise ValueError(f"{errors[0].message} {errors[0].recommendation}")
-        self._program_tools[tool_def.tool_number] = tool_def
-        self._program_ops.append((block.block_type == "grooving_id",
-                                  float(data.get("start_diameter", 1.0)),
-                                  min(float(data.get("z_start", -0.5)), float(data.get("z_end", -0.625)))))
-        lines = self._block_entry(writer, tool_def, data.get("spindle_rpm", 800),
-                                  first, marker, env)
-
+        internal = block.block_type == "grooving_id"
+        from models.tool_policy import check_groove_tool
+        groove_width = abs(float(data.get("z_start", -0.5)) - float(data.get("z_end", -0.625)))
+        check_groove_tool(tool_def, block.display_label, internal,
+                          groove_width).raise_if_refused()
         params = GroovingParams(
             groove_type=data.get("groove_type", "single"),
             is_internal=block.block_type == "grooving_id",
@@ -2037,15 +2077,40 @@ class ProgramTab(QWidget):
             feed=data.get("feed", 0.002),
             spindle_rpm=data.get("spindle_rpm", 800),
             tool_number=block.tool_number,
-            blade_width=data.get("blade_width", 0.125),
+            # F18: always the tool table's blade (check_groove_tool refused
+            # a non-grooving tool, a missing width and a too-narrow groove)
+            blade_width=tool_def.blade_width,
         )
+        # ONE groove result (audit 1.1): the tool table's blade width, the
+        # point the Q names, the programmed plunge Z and the blade's physical
+        # Z interval at each plunge. The writer emits it and the pilot-depth
+        # check measures it; neither recomputes it.
+        from planners.grooving_planner import groove_plunges
+        from models.tool import groove_point, groove_touch_off
+        plunges = groove_plunges(params, tool_def, block.display_label)
+        if internal:
+            self._refuse_below_pilot(block, "ID groove", groove=plunges)
+        self._program_tools[tool_def.tool_number] = tool_def
+        self._program_ops.append((params.is_internal, float(params.start_diameter),
+                                  min(float(params.z_start), float(params.z_end))))
+        lines = self._block_entry(writer, tool_def, data.get("spindle_rpm", 800),
+                                  first, marker, env)
 
         stock_dia = data.get("start_diameter", 1.0) + 0.25   # legacy; clear_x wins
-        from planners.grooving_planner import GroovingPlanner
-        plunge_positions = GroovingPlanner().compute_plunge_positions(
-            params.z_start, params.z_end, params.blade_width)
+        label = block.display_label
+        q = plunges.orientation
+        self._generate_notes.append(
+            f"{label}: T{tool_def.tool_number} Q{q} - the program drives the blade's "
+            f"{groove_point(q)}; {groove_touch_off(q)}. Blade width "
+            f"{plunges.blade_width:.4f} from the tool table.")
+        saved_w = data.get("blade_width")        # files saved before F18 carry a panel width
+        if saved_w is not None and abs(float(saved_w) - plunges.blade_width) > 1e-4:
+            self._generate_notes.append(
+                f"{label}: the blade width {float(saved_w):.4f} saved with this groove is "
+                f"ignored; T{tool_def.tool_number}'s tool-table blade width "
+                f"{plunges.blade_width:.4f} is used.")
         lines.extend(writer.write_grooving_block(
-            params, plunge_positions, tool_def, stock_dia=stock_dia,
+            params, plunges, tool_def, stock_dia=stock_dia,
             unit_mode=unit_state.mode.value, clear_x=clear_x,
         ))
         return lines
@@ -2058,8 +2123,8 @@ class ProgramTab(QWidget):
         Z start); the caller departs along the centreline to park.
 
         No stock: the path needs none. Fails closed on a missing tool, a tool
-        that can't drill on center, or nonsense input (planners/drilling_planner),
-        with the raw error chained."""
+        that can't drill on center (models.tool_policy.check_drill_tool),
+        or nonsense input (planners/drilling_planner, with the raw error chained)."""
         from models.program import DrillingParams
         from planners.drilling_planner import DrillingPlanner
 
@@ -2086,81 +2151,28 @@ class ProgramTab(QWidget):
         return lines
 
     @staticmethod
-    def _refuse_reference_tool(tool_def, kind: str) -> None:
-        """Stop Generate, before planning, when a groove or thread block has a
-        Reference tool (F9). Its moves are left out of the gouge / rapid checks,
-        so its plunges would post unchecked; only profile blocks (the owner's
-        reference programs) may use one. Drilling refuses it in its planner."""
-        if tool_def.is_reference:
-            raise ValueError(
-                f"T{tool_def.tool_number} is a reference tool; reference tools are only "
-                f"allowed in profile blocks, whose moves are not gouge-checked. Pick a real "
-                f"{kind} tool.")
-
-    @staticmethod
-    def _refuse_wrong_tool_type(tool_def, block_kind: str) -> None:
-        """Stop Generate, before planning, when a groove or thread block has a
-        Tools-tab type that clearly can't do it (a drill, the other side's
-        grooving blade): validation.pre_planning_validator.validate_block_tool_type."""
-        from validation.pre_planning_validator import validate_block_tool_type
-        errors = validate_block_tool_type(tool_def, block_kind)
-        if errors:
-            raise ValueError(errors[0].message)
-
-    @staticmethod
-    def _refuse_od_tool_in_bore(tool_def, block, operation: str, role: str) -> None:
-        """Stop Generate, before planning, when an inside block has an OD tool
-        (validation.pre_planning_validator.validate_id_block_tool, F5)."""
-        from validation.pre_planning_validator import validate_id_block_tool
-        errors = validate_id_block_tool(tool_def, block.display_label, operation, role)
+    def _refuse_below_pilot(block, operation: str, end_z: float = 0.0, thread_tool=None,
+                            groove=None) -> None:
+        """Stop Generate, before the block is written, when an ID groove or ID
+        thread reaches below its own Pilot Depth (F6). Both are measured from
+        the Z the G-code prints: a groove from the blade interval of its
+        deepest plunge (planners.grooving_planner.groove_plunges, the same
+        result the writer emits); a thread from its Z end and its insert's
+        reach (validation.pre_planning_validator.validate_id_groove/
+        thread_pilot_depth)."""
+        from validation.pre_planning_validator import (validate_id_groove_pilot_depth,
+                                                       validate_id_thread_pilot_depth)
+        # a file's value was checked on load (_load_program_data); the fields
+        # only hold blank or a Z of 0 or below
+        pilot = (block.params_data or {}).get("pilot_depth")
+        if groove is not None:
+            errors = validate_id_groove_pilot_depth(block.display_label, groove, pilot,
+                                                    unit_state.mode.value)
+        else:
+            errors = validate_id_thread_pilot_depth(thread_tool, block.display_label, end_z,
+                                                    pilot, unit_state.mode.value)
         if errors:
             raise ValueError(f"{errors[0].message} {errors[0].recommendation}")
-
-    def _check_tool_suits_mode(self, tool_def, mode: str, block, role: str) -> None:
-        """Refuse a tool that cannot cut this side of the part.
-
-        Owner slip 2026-11-09: a boring bar (T1, Q3) was selected for an OD
-        profile and the program generated without complaint. The orientation
-        says which way the cutting corner points; Q5/Q7/Q9 (pointing along Z,
-        round) are not checked.
-        """
-        from models.tool import ToolType, ToolDirection, ID_ORIENTATIONS
-        if tool_def.is_reference:
-            # F9: a reference tool (QCTP master) has no edge, hand or side to
-            # check here. Its moves are left out of the gouge / rapid checks and
-            # Generate says so; a "reference" tool WITH a cutting geometry is
-            # refused there (validation.rapid_collision.reference_tool_findings).
-            return
-        q = int(getattr(tool_def.orientation, "value", tool_def.orientation) or 0)
-        name = f"T{tool_def.tool_number}"
-        # campaign D9 (2026-12-08): a tool with no hand (card type Custom,
-        # Grooving, Threading, Knurling) gets a G40 contour - its nose radius
-        # is never compensated and tapers / arcs come out off size.
-        # campaign D8: with no edge angles (I/J both 0) geometry/tool_reach
-        # skips its check, so the insert's back edge could rub or gouge a flank
-        # falling toward the chuck with no warning.
-        if (abs(getattr(tool_def, "front_angle", 0.0)) < 1e-9
-                and abs(getattr(tool_def, "back_angle", 0.0)) < 1e-9):
-            from models.tool import reference_insert_warning
-            hint = (" " + reference_insert_warning(tool_def.tool_number)
-                    if tool_def.reference_insert_on_real_tool else "")
-            raise ValueError(
-                f"{name} ({role}) has no edge angles in the tool table (I and J are 0), so "
-                f"the engine can't tell which flanks of block '{block.display_label}' it can "
-                f"reach. Enter the insert's front and back angles for {name} in the Tools tab."
-                + hint)
-        if tool_def.direction == ToolDirection.NEUTRAL and tool_def.nose_radius > 1e-4:
-            raise ValueError(
-                f"{name} ({role}) has no cutting hand (its Tools-tab type is not Turning "
-                f"RH/LH or Boring Bar), so its R{tool_def.nose_radius:.4f} nose can't be "
-                f"compensated and block '{block.display_label}' would cut tapers and arcs off "
-                f"size. Set {name}'s type in the Tools tab, or choose a turning / boring tool.")
-        if mode == "od" and (tool_def.tool_type == ToolType.BORING or q in ID_ORIENTATIONS):
-            raise ValueError(
-                f"{name} ({role}) is an inside/boring tool (Q{q}) but block "
-                f"'{block.display_label}' is an OD profile. Choose an OD turning tool.")
-        if mode == "id":
-            self._refuse_od_tool_in_bore(tool_def, block, "ID profile", role)
 
     def _require_tool(self, tool_number: int, block, role: str):
         """Resolve a tool from the Tools tab table or fail generation clearly."""
@@ -2542,6 +2554,16 @@ class ProgramTab(QWidget):
                         f"Block {index + 1} (id {block_id}) was saved with roughing "
                         f"strategy {strategy!r}, which this version cannot run. "
                         "Supported strategies: staircase, offset_contour.")
+            pilot = params.get("pilot_depth")
+            if pilot is not None and not (
+                    block_type in ("grooving_id", "threading_id")
+                    and isinstance(pilot, (int, float)) and not isinstance(pilot, bool)
+                    and math.isfinite(pilot) and pilot <= 0.0):
+                # F6: never guess a hand-edited pilot (a field would clamp or blank it)
+                raise ValueError(
+                    f"Block {index + 1} (id {block_id}) has pilot_depth={pilot!r}. Only an "
+                    "ID groove or ID thread has a Pilot Depth, and it is the Z of the pilot's "
+                    "bottom: 0 or negative, or left out for a pilot drilled through.")
             block = ProgramBlock(block_id=block_id, block_type=block_type,
                 tool_number=entry.get("tool_number", 1), enabled=entry.get("enabled", True),
                 label=entry.get("label", ""), visible=entry.get("visible", True))

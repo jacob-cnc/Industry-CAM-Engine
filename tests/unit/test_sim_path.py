@@ -1,7 +1,6 @@
 """The sim path from LinuxCNC's interpreter (tool-graphic plan 2026-11-13, T4)."""
 import math
 import os
-import shutil
 
 import pytest
 from shapely.geometry import LineString, Point
@@ -11,7 +10,6 @@ from validation.sim_path import number_lines, parse_sim_canon, sim_path
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 INI = os.path.join(REPO, "industry-cam.ini")
-needs_rs274 = pytest.mark.skipif(shutil.which("rs274") is None, reason="LinuxCNC rs274 not installed")
 
 R = 0.015625                                   # nose radius in the test table
 TABLE = (f"T4 P4 X+0.100000 Z-0.250000 D{2 * R:f} I95.0 J175.0 Q2 ;\n"
@@ -53,7 +51,7 @@ def test_parse_canon_tools_offsets_kinds_and_mm():
     assert segs[-1].pts[-1] == pytest.approx((1.0, 1.0))
 
 
-@needs_rs274
+@pytest.mark.needs_rs274
 def test_tool_change_per_t_word_with_its_offset(table):
     prog = "G18 G20 G7 G90\nT4 M6 G43\nG0 X1.0 Z0.1\nG1 Z-0.5 F5\nT1 M6 G43\nG0 X0.5 Z0.1\nG0 X0.4\nM2\n"
     p = sim_path(prog, INI, table)
@@ -63,7 +61,7 @@ def test_tool_change_per_t_word_with_its_offset(table):
     assert p.segments[-1].tool_offset == pytest.approx((0.05, 0.3))
 
 
-@needs_rs274
+@pytest.mark.needs_rs274
 def test_tool_change_without_g43_has_no_offset(table):
     p = sim_path("G18 G20 G7 G90\nT4 M6\nG0 X1.0 Z0.1\nG0 X0.9\nM2\n", INI, table)
     assert p.segments[0].tool == 4 and p.segments[0].tool_offset is None
@@ -79,7 +77,7 @@ def _profile():
     return LineString(pts + arc[1:] + [(0.8, -0.5)])
 
 
-@needs_rs274
+@pytest.mark.needs_rs274
 def test_g42_nose_touches_the_programmed_profile(table):
     """Plan check 4.2: under LinuxCNC's G42 the nose circle (centre = canon
     tip - R x Q direction) is tangent to the programmed profile everywhere
@@ -105,7 +103,7 @@ def test_g42_nose_touches_the_programmed_profile(table):
     assert worst < 1e-4, worst
 
 
-@needs_rs274
+@pytest.mark.needs_rs274
 def test_g76_is_linuxcnc_s_own_passes(table):
     prog = ("G18 G20 G7 G90\nT2 M6 G43\nG0 X1.1 Z0.1\nS300 M3\n"
             "G76 P0.0625 Z-0.75 I-0.04 J0.02 K0.08 Q29.5 R2 E0.02 L2 H1\nG0 X1.2\nM2\n")
@@ -118,13 +116,13 @@ def test_g76_is_linuxcnc_s_own_passes(table):
     assert min(min(pt[0] for pt in s.pts) for s in threads) == pytest.approx(0.55 - 0.02 - 0.04, abs=1e-4)
 
 
-@needs_rs274
+@pytest.mark.needs_rs274
 def test_interpreter_error_is_reported_with_the_path_so_far(table):
     p = sim_path("G18 G20 G7 G90\nT4 M6 G43\nG0 X1 Z0.1\nG1 Z-0.5 F5\nG2 X1.2 Z-0.6\nM2\n", INI, table)
     assert "G2" in p.problem and len(p.segments) == 1
 
 
-@needs_rs274
+@pytest.mark.needs_rs274
 def test_comp_line_attribution_with_g42_alone_and_a_feed_only_line(table):
     prog = ("G18 G20 G7 G90 G95\nT4 M6 G43\nS500 M3\nG0 X0.7 Z0.05\nG42\n"
             "G1 X0.8 Z0.0 F.004\nG1 X1.0 Z-0.1\nF.002\n(note)\nG1 Z-0.4\nG40 G0 X2.0\nM2\n")

@@ -27,7 +27,6 @@ beyond an X start inside the stock), no rapid into material, nothing left.
 
 import dataclasses
 import itertools
-import shutil
 
 import pytest
 from shapely.geometry import LineString, Point, box
@@ -38,7 +37,8 @@ from models.params import FacingParams, FaceFeed
 from models.tool import ToolDef, ToolOrientation, ToolDirection, ToolType, nose_centre_offset
 from models.validation import PipelineStatus
 from outputs.gcode_writer import GCodeWriter
-from pipeline.model_builder import build_from_fields, facing_orientations
+from pipeline.model_builder import build_from_fields
+from models.tool_policy import facing_orientations
 from pipeline.pipeline import execute
 from models.profile import MachiningMode
 
@@ -80,7 +80,7 @@ def _run(side, q=None, fr=True, feed=FaceFeed.X, allow=0.010, ze=0.0, xs=None, x
         segments=[], stock_dia=s["stock"], x_start=0.0, z_start=0.0, z_end=0.0, mode=side,
         pilot_hole_dia=s["pilot"], doc_dia=doc, feed=ROUGH_FEED, strategy="staircase",
         fin_allowance=allow, peck_enabled=False, peck_length=None, spindle_rpm=900,
-        finish_passes=passes, finish_doc_dia=max(allow, 0.002) / passes,
+        finish_passes=passes,
         finish_feed=FINISH_FEED, finish_spring_pass=spring, tool_def=tool,
         facing=facing, stock_back_z=None)
     return execute(profile, stock, tool, roughing, finishing), tool
@@ -236,6 +236,21 @@ def test_nose_stays_in_the_rectangle_and_finishes_it_exactly(side, q, feed, allo
 
 
 @pytest.mark.parametrize("side", list(SIDES))
+@pytest.mark.parametrize("change", ["extra move", "missing move"])
+def test_writer_refuses_a_finish_face_pass_with_another_move_count(side, change):
+    """Audit 1.5: the writer labels a facing-only finish pass's 5 moves; a pass
+    with more or fewer is an engine fault, never a silently shortened program."""
+    res, _tool = _run(side)
+    plan = res.plan_result
+    p = plan.finish_passes[0]
+    moves = list(p.moves) + [p.moves[-1]] if change == "extra move" else list(p.moves)[:-1]
+    bad = dataclasses.replace(plan, finish_passes=[dataclasses.replace(p, moves=moves)]
+                              + list(plan.finish_passes[1:]))
+    with pytest.raises(ValueError, match=f"has {len(moves)} moves.*exactly 5.*engine fault"):
+        GCodeWriter().write(bad)
+
+
+@pytest.mark.parametrize("side", list(SIDES))
 @pytest.mark.parametrize("q", range(1, 10))
 def test_only_facing_orientations_are_accepted(side, q):
     if q in facing_orientations(MachiningMode(side)):
@@ -314,10 +329,6 @@ def test_face_roughing_off_skims_only_the_allowance():
     assert c[1][1] - tool.nose_radius == pytest.approx(0.0, abs=1e-12)
 
 
-needs_rs274 = pytest.mark.skipif(shutil.which("rs274") is None,
-                                 reason="LinuxCNC rs274 not installed")
-
-
 def _rs274_cases():
     for side in SIDES:
         for q, feed, allow, ze, xs in itertools.product(
@@ -330,7 +341,7 @@ def _rs274_cases():
                                    id=f"{side}-Q{q}-{feed.value}-fin{allow}-ze{ze}-xs{xs}-xe{xe}")
 
 
-@needs_rs274
+@pytest.mark.needs_rs274
 @pytest.mark.parametrize("side,q,feed,allow,ze,xs,xe", list(_rs274_cases()))
 def test_facing_only_block_runs_clean_in_linuxcnc(side, q, feed, allow, ze, xs, xe):
     from validation.cut_regions import compute_sections, run_rs274
@@ -379,7 +390,7 @@ def _run_tool(side, tool, feed=FaceFeed.X, xs=None, allow=0.010, xe=None):
         segments=[], stock_dia=s["stock"], x_start=0.0, z_start=0.0, z_end=0.0, mode=side,
         pilot_hole_dia=s["pilot"], doc_dia=0.04, feed=ROUGH_FEED, strategy="staircase",
         fin_allowance=allow, peck_enabled=False, peck_length=None, spindle_rpm=900,
-        finish_passes=1, finish_doc_dia=max(allow, 0.002), finish_feed=FINISH_FEED,
+        finish_passes=1, finish_feed=FINISH_FEED,
         tool_def=tool, facing=facing)
     return execute(profile, stock, tool, roughing, finishing)
 
@@ -473,10 +484,12 @@ def test_od_x_end_inside_the_bar_is_raw_beyond_it():
 
 
 def test_insert_without_edge_angles_is_refused():
+    """Refused before planning by the tool policy's profile rule (audit 1.3),
+    as the Program tab always did; the body check never sees it."""
     tool = dataclasses.replace(_insert_tool("od", 2), front_angle=0.0, back_angle=0.0)
     res = _run_tool("od", tool)
     assert res.plan_result is None
-    assert "can't be checked" in _errors(res)
+    assert "has no edge angles in the tool table (I and J are 0)" in _errors(res)
 
 
 def test_the_card_carries_the_insert_shape_and_ic():
@@ -491,7 +504,7 @@ def test_the_card_carries_the_insert_shape_and_ic():
     assert tool.insert_shape == "C"
 
 
-@needs_rs274
+@pytest.mark.needs_rs274
 @pytest.mark.parametrize("side,q,feed", [
     ("od", 2, FaceFeed.X), ("od", 2, FaceFeed.Z),
     ("id", 3, FaceFeed.Z), ("id", 8, FaceFeed.Z), ("id", 7, FaceFeed.X),

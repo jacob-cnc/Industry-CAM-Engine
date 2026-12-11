@@ -35,6 +35,7 @@ def _generate(blocks):
         _app.processEvents()
 
 
+@pytest.mark.needs_rs274
 def test_baseline_program_is_handed_on():
     code, errors, crit = _generate([_profile(1, OD_SEGS)])
     assert code and not errors and crit == 0
@@ -53,6 +54,7 @@ def test_check_failure_blocks_the_program(exc_factory):
     assert any("not checked" in e for e in errors), errors
 
 
+@pytest.mark.needs_rs274
 def test_rapid_check_failure_blocks_the_program():
     with mock.patch("validation.rapid_collision.check_program_rapids", side_effect=RuntimeError("boom")):
         code, errors, _ = _generate([_profile(1, OD_SEGS)])
@@ -68,17 +70,19 @@ def test_rapid_check_failure_blocks_the_program():
 from tests.integration.test_multiblock_program import _groove, _thread  # noqa: E402
 
 
+@pytest.mark.needs_rs274
 def test_groove_rapid_into_the_part_is_refused():
     """The groove says it starts at .7 but the part is .9 there: its rapid to
     'surface + clearance' (X.71) runs .1 into the part. Never checked before."""
     code, errors, crit = _generate([_profile(1, OD_SEGS),
-                                    _groove(2, tool=3, start_dia=0.7, z_start=-0.3,
+                                    _groove(2, tool=5, start_dia=0.7, z_start=-0.3,
                                             z_end=-0.35, depth=0.05)])
     assert code == ""
     assert crit == 1
     assert any("grooving_od" in e and "into material" in e for e in errors), errors
 
 
+@pytest.mark.needs_rs274
 def test_thread_on_unturned_stock_is_refused():
     """A .9 thread cut first, into 1.0 stock that hasn't been turned yet."""
     code, errors, _ = _generate([_thread(1, tool=2, major=0.9), _profile(2, OD_SEGS)])
@@ -86,8 +90,9 @@ def test_thread_on_unturned_stock_is_refused():
     assert any("threading_od" in e and "into material" in e for e in errors), errors
 
 
+@pytest.mark.needs_rs274
 def test_sensible_groove_and_thread_pass():
-    code, errors, crit = _generate([_profile(1, OD_SEGS), _groove(2, tool=3, start_dia=0.9),
+    code, errors, crit = _generate([_profile(1, OD_SEGS), _groove(2, tool=5, start_dia=0.9),
                                     _thread(3, tool=2)])
     assert code and not errors and crit == 0, errors
 

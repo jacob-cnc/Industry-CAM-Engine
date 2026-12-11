@@ -1,13 +1,16 @@
 """Cycle-time estimate from the G-code as LinuxCNC runs it (validation/cycle_time.py)."""
 import math
 import os
-import shutil
 
 import pytest
 
-from validation.cycle_time import _cap, _trapezoid, estimate_for_machine, fmt_duration, prepare
+from hal.machine_config import REPO_INI, REPO_TOOL_TABLE
+from validation.cycle_time import _cap, _trapezoid, estimate, fmt_duration, prepare
 
-needs_rs274 = pytest.mark.skipif(shutil.which("rs274") is None, reason="LinuxCNC rs274 not installed")
+
+def estimate_for_machine(gcode):
+    """The offline estimate the GUI makes: the repo INI and tool table."""
+    return estimate(gcode, REPO_INI, REPO_TOOL_TABLE)
 
 
 def test_trapezoid_and_triangle_profiles():
@@ -36,7 +39,7 @@ def test_fmt_duration():
     assert fmt_duration(65) == "1:05" and fmt_duration(3725) == "1:02:05"
 
 
-@needs_rs274
+@pytest.mark.needs_rs274
 def test_a_feed_move_is_timed_at_feed_per_rev_times_rpm():
     """G95 F.005 at S600 = 3 in/min = .05 in/s: a 1.2 in cut takes 24 s."""
     gcode = ("%\nN10 G20 G7 G18 G40 G49 G80\nN20 G90 G95\nN30 S600 M3\nN40 T4 M6\nN50 G43\n"
@@ -52,7 +55,7 @@ def test_a_feed_move_is_timed_at_feed_per_rev_times_rpm():
     assert est.remaining_after_line[cut - 1] == pytest.approx(24.0, rel=1e-6)
 
 
-@needs_rs274
+@pytest.mark.needs_rs274
 def test_interpreter_errors_make_an_incomplete_estimate():
     gcode = "%\nN10 G20 G7 G18\nN20 G95 S400 M3\nN30 G0 X0.3 Z0.1\nN40 G76 P0.05 Z-0.5 I0 J0.01 K0.03\nN50 M2\n%\n"
     est = estimate_for_machine(gcode)

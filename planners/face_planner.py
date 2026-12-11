@@ -24,11 +24,14 @@ if TYPE_CHECKING:
 # Feed in Z columns (issue #26): each starts this far in front of the stock face
 # (the roughing first-approach clearance, planners/rough_links.FIRST_Z_CLEAR),
 # and pulls off 45 deg by this much (radius, inches) toward the cleared side.
-_COLUMN_Z_CLEAR = 0.050
-_COLUMN_PULL = 0.010
+# A facing-only block's clearance is raised to Z start + FACE_Z_CLEAR, and its
+# finish pass pulls off by FACE_PULL (pipeline._execute_facing_only).
+FACE_Z_CLEAR = 0.050
+FACE_PULL = 0.010
 # Facing-only Feed in X: the first level rapids down to this far in front of
-# Z start, then feeds (issue #26).
-_RECT_ENTRY = 0.010
+# Z start, then feeds (issue #26). A clearance closer than this to Z start is
+# raised to FACE_Z_CLEAR (pipeline._execute_facing_only).
+RECT_ENTRY = 0.010
 
 
 class FacePlanner:
@@ -211,7 +214,7 @@ class FacePlanner:
                             feed=params.feed if kind == MoveType.FEED else 0.0)
 
         def pull_from(r):                       # toward X start, never past it
-            return min(_COLUMN_PULL, abs(c_xs - r))
+            return min(FACE_PULL, abs(c_xs - r))
 
         passes = []
         if feed_direction == FaceFeed.Z:
@@ -238,7 +241,7 @@ class FacePlanner:
 
         levels = self._levels(z_start, zb, params.doc_dia / 2.0, z_start + 1.0)
         for i, z in enumerate(levels):
-            above = levels[i - 1] if i else min(z_start + _RECT_ENTRY, z_clear)
+            above = levels[i - 1] if i else min(z_start + RECT_ENTRY, z_clear)
             p = pull_from(c_xe)
             moves = [mv(MoveType.RAPID, c_xs, clr, i), mv(MoveType.RAPID, c_xs, above + R, i),
                      mv(MoveType.FEED, c_xs, z + R, i), mv(MoveType.FEED, c_xe, z + R, i),
@@ -280,7 +283,7 @@ class FacePlanner:
             return []
         step = params.doc_dia                      # DOC on the radius = doc_dia on X
         away = 1.0 if mode == MachiningMode.OD else -1.0   # toward the cleared side
-        z_clear = z_top + _COLUMN_Z_CLEAR
+        z_clear = z_top + FACE_Z_CLEAR
         columns = []
         prev = x_from_dia
         k = 1
@@ -297,13 +300,13 @@ class FacePlanner:
             k += 1
         passes = []
         for i, x in enumerate(columns):
-            pull_x = max(0.0, x + away * 2.0 * _COLUMN_PULL)
+            pull_x = max(0.0, x + away * 2.0 * FACE_PULL)
             moves = [
                 ToolMove(move_type=MoveType.RAPID, x=x, z=z_clear,
                          pass_type=PassType.FACE, pass_index=i),
                 ToolMove(move_type=MoveType.FEED, x=x, z=z_bottom, feed=params.feed,
                          pass_type=PassType.FACE, pass_index=i),
-                ToolMove(move_type=MoveType.RAPID, x=pull_x, z=z_bottom + _COLUMN_PULL,
+                ToolMove(move_type=MoveType.RAPID, x=pull_x, z=z_bottom + FACE_PULL,
                          pass_type=PassType.FACE, pass_index=i),
                 ToolMove(move_type=MoveType.RAPID, x=pull_x, z=z_clear,
                          pass_type=PassType.FACE, pass_index=i),

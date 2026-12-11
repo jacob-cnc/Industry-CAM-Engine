@@ -34,6 +34,7 @@ def tab():
     w.deleteLater()
 
 
+@pytest.mark.needs_rs274
 def test_uncut_region_shaded_with_the_drawn_profile(tab):
     tab._load_program_data(NECK)
     tab.show()

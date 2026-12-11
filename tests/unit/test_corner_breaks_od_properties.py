@@ -200,7 +200,7 @@ def test_chamfers_run_through_full_pipeline(size):
     profile = _profile(pts, [ch, ch, ch])
     stock = StockDef(diameter=2.2, x_start=2.2, z_start=0.05, z_end=-2.0)
     tool = ToolDef(tool_number=1, nose_radius=0.016, tip_angle=55.0, edge_length=0.5,
-                   orientation=ToolOrientation.OD_FRONT_RIGHT, direction=ToolDirection.RIGHT)
+                   orientation=ToolOrientation.OD_FRONT_RIGHT, direction=ToolDirection.RIGHT, front_angle=93, back_angle=148)
     res = execute(profile, stock, tool,
                   RoughingParams(doc_dia=0.05, feed=0.008, strategy=RoughingStrategy.STAIRCASE,
                                  fin_allowance=0.01, spindle_rpm=1200.0),

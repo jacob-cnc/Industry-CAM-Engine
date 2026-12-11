@@ -330,7 +330,6 @@ class SegmentListWidget(QWidget):
         self._updating = True
         self._table.blockSignals(True)
         try:
-            decimals = unit_state.decimals
             for row in range(self._table.rowCount()):
                 if self._is_corner_break_row(row):
                     continue

@@ -14,7 +14,7 @@ from pipeline.pipeline import execute, PipelineStatus
 
 TOOL = ToolDef(tool_number=2, nose_radius=0.016, tip_angle=80.0, edge_length=0.375,
                orientation=ToolOrientation(2), direction=ToolDirection.RIGHT,
-               tool_type=ToolType.TURNING, description="T2")
+               tool_type=ToolType.TURNING, description="T2", front_angle=95, back_angle=175)
 STUB = [dict(x=0.5, z=0), dict(x=0.5, z=-0.3), dict(x=0.8, z=-0.3), dict(x=0.8, z=-0.6)]
 STEP = STUB + [dict(x=1.0, z=-0.6)]
 
@@ -24,7 +24,7 @@ def _run(segments, back=-1.0):
         segments=segments, stock_dia=1.0, x_start=0.0, z_start=0.1, z_end=-1.0,
         stock_back_z=back, mode="od", pilot_hole_dia=0.0, strategy="staircase",
         peck_enabled=False, peck_length=None, spindle_rpm=500, finish_passes=1,
-        finish_doc_dia=0.002, finish_feed=0.003, doc_dia=0.05, feed=0.006,
+        finish_feed=0.003, doc_dia=0.05, feed=0.006,
         fin_allowance=0.01, tool_def=TOOL, x_park=1.5, z_park=1.0)
     return execute(p, s, TOOL, r, f)
 

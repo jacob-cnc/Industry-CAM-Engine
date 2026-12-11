@@ -24,7 +24,8 @@ from typing import List
 
 from models.moves import MoveType, PassType, ToolMove
 from models.program import DrillingParams
-from models.tool import ToolDef, ToolDirection, ToolType
+from models.tool import ToolDef
+from models.tool_policy import check_drill_tool
 
 # LinuxCNC 2.9.6 G83: after the retract to R the tool rapids back to this far
 # above the previous peck (src/emc/rs274ngc/interp_internal.hh G83_RAPID_DELTA).
@@ -44,8 +45,14 @@ class DrillingPlanner:
     """
 
     def plan(self, params: DrillingParams, tool: ToolDef) -> List[ToolMove]:
-        """Raises ValueError (operator wording) on input the cycle can't run."""
-        self._validate(params, tool)
+        """Raises ValueError (operator wording), before planning, for a tool
+        that can't drill on center (models.tool_policy.check_drill_tool) or
+        input the cycle can't run."""
+        if tool is None:
+            raise ValueError("A hole can't be planned without a tool: choose the drill for "
+                             "this block.")
+        check_drill_tool(tool).raise_if_refused()
+        self._validate(params)
         zs, ze = params.z_start, params.z_end
         moves = [self._move(MoveType.RAPID, zs)]
         if params.peck_style == "none":
@@ -73,24 +80,8 @@ class DrillingPlanner:
         return ToolMove(kind, x=0.0, z=z, feed=feed, pass_type=PassType.DRILLING)
 
     @staticmethod
-    def _validate(params: DrillingParams, tool: ToolDef) -> None:
-        """Refuse only what would damage the machine or is nonsense input."""
-        t = f"T{tool.tool_number}"
-        # A Reference tool (F9, the QCTP master) has no cutting edge, and its
-        # moves are left out of the gouge / rapid checks: it can't drill.
-        if tool.is_reference:
-            raise ValueError(
-                f"{t} is a reference tool (no cutting edge) and can't drill on center. "
-                f"Choose a drill for this block.")
-        # A handed turning / boring insert, a threading insert or a grooving
-        # blade fed along the centreline plunges its edge into the face. Drill
-        # types and Custom / Knurling (neutral, typed TURNING) are accepted.
-        if (tool.tool_type in (ToolType.THREADING, ToolType.GROOVING, ToolType.BORING)
-                or (tool.tool_type == ToolType.TURNING
-                    and tool.direction != ToolDirection.NEUTRAL)):
-            raise ValueError(
-                f"{t} is a {tool.tool_type.value} tool and can't drill on center. Choose a "
-                f"drill (or set {t}'s type to a drill type in the Tools tab).")
+    def _validate(params: DrillingParams) -> None:
+        """Refuse nonsense input (the tool is checked by plan, first)."""
         if params.spindle_rpm <= 0.0:
             raise ValueError(f"RPM must be greater than 0 (got {params.spindle_rpm:g}).")
         if params.feed <= 0.0:

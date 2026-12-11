@@ -24,7 +24,7 @@ def _without_comp_entries(gcode: str) -> str:
 def test_counterbore_finish_stays_on_requested_wall(strategy, x_start):
     tool = ToolDef(
         1, 0.008, 55.0, 0.25, ToolOrientation.ID_FRONT_RIGHT,
-        ToolDirection.RIGHT, ToolType.BORING,
+        ToolDirection.RIGHT, ToolType.BORING, front_angle=93, back_angle=148,
     )
     profile, stock, roughing, finishing = build_from_fields(
         segments=[{"type": "line", "x": 3.117, "z": 0.0},
@@ -33,7 +33,7 @@ def test_counterbore_finish_stays_on_requested_wall(strategy, x_start):
         mode="id", pilot_hole_dia=2.995, doc_dia=0.02, feed=0.003,
         strategy=strategy, fin_allowance=0.002, peck_enabled=False,
         peck_length=None, spindle_rpm=300, finish_passes=1,
-        finish_doc_dia=0.002, finish_feed=0.002, tool_def=tool,
+        finish_feed=0.002, tool_def=tool,
     )
     result = execute(profile, stock, tool, roughing, finishing)
     assert result.status in (PipelineStatus.SUCCESS, PipelineStatus.SUCCESS_WITH_WARNINGS)
@@ -68,13 +68,13 @@ def test_stepped_id_finish_follows_ground_truth_profile():
         (Path(__file__).parents[1] / "ground_truth" / "stepped_id.json").read_text()
     )
     tool = ToolDef(1, 0.008, 55.0, 0.25, ToolOrientation.ID_FRONT_RIGHT,
-                   ToolDirection.RIGHT, ToolType.BORING)
+                   ToolDirection.RIGHT, ToolType.BORING, front_angle=93, back_angle=148)
     profile, stock, roughing, finishing = build_from_fields(
         segments=fixture["segments"], stock_dia=2.0, x_start=1.2,
         z_start=0.05, z_end=-1.5, mode="id", pilot_hole_dia=0.5,
         doc_dia=0.05, feed=0.003, strategy="staircase", fin_allowance=0.002,
         peck_enabled=False, peck_length=None, spindle_rpm=300,
-        finish_passes=1, finish_doc_dia=0.002, finish_feed=0.002, tool_def=tool,
+        finish_passes=1, finish_feed=0.002, tool_def=tool,
     )
     query = ZoneQueryAPI(build_zones(profile, stock, tool, roughing))
     finish = FinishPlanner().plan(query, tool, finishing, stock, profile.mode, profile)[0]

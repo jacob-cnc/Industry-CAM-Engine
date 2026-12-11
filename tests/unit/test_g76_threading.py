@@ -8,7 +8,6 @@ G76 makes. The depth comes from the standard and class, never typed.
 """
 import os
 import re
-import shutil
 
 import pytest
 
@@ -17,7 +16,6 @@ from planners.threading_planner import ThreadingPlanner, pass_depths
 from tests.fixture_paths import TEST_TOOL_TABLE
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-needs_rs274 = pytest.mark.skipif(shutil.which("rs274") is None, reason="LinuxCNC rs274 not installed")
 
 
 def _fields(**kw):
@@ -29,9 +27,21 @@ def _fields(**kw):
     return f
 
 
+def thread_tool(internal=False, angle=60.0):
+    """A real threading tool as the Tools tab builds it (plan_thread requires a
+    tool and runs the tool policy on it): External Q6 / Internal Q8."""
+    from tools.tool_card_data import ToolCardData, tool_card_to_tool_def
+    half = angle / 2.0
+    return tool_card_to_tool_def(ToolCardData(
+        tool_number=2, tool_type="Threading Internal" if internal else "Threading External",
+        insert_code="60\u00b0 UN/Metric", orientation=8 if internal else 6, description="",
+        nose_radius=0.0, front_angle=90.0 - half, back_angle=90.0 + half, x_offset=0.0,
+        z_offset=0.0, x_wear=0.0, z_wear=0.0))
+
+
 def _plan(internal=False, **kw):
     p = td.params_from_fields(_fields(**kw), internal)
-    return p, ThreadingPlanner().plan_thread(p)
+    return p, ThreadingPlanner().plan_thread(p, tool=thread_tool(internal))
 
 
 def _npt(internal=False, z0=0.1, z1=-0.40, **kw):
@@ -89,11 +99,16 @@ def test_lead_in_warning():
 
 
 def test_tool_angle_warning():
-    class T:
-        tool_number, tip_angle = 2, 60.0
+    # a real 60 deg external threading tool (plan_thread runs the tool policy)
+    from tools.tool_card_data import ToolCardData, tool_card_to_tool_def
+    tool = tool_card_to_tool_def(ToolCardData(
+        tool_number=2, tool_type="Threading External", insert_code="60\u00b0 UN/Metric",
+        orientation=6, description="", nose_radius=0.0, front_angle=60.0, back_angle=120.0,
+        x_offset=0.0, z_offset=0.0, x_wear=0.0, z_wear=0.0))
+    assert tool.tip_angle == 60.0
     p = td.params_from_fields(_fields(thread_type="Custom", designation="Custom", thread_class="",
                                       form="acme", pitch=0.2, x_start=1.0, x_end=1.0), False)
-    plan = ThreadingPlanner().plan_thread(p, tool=T())
+    plan = ThreadingPlanner().plan_thread(p, tool=tool)
     assert any("29 deg" in w for w in plan.warnings)
 
 
@@ -135,7 +150,7 @@ def _canon_moves(p, plan):
     return cuts, other
 
 
-@needs_rs274
+@pytest.mark.needs_rs274
 @pytest.mark.parametrize("internal", [False, True], ids=["external", "internal"])
 def test_linuxcnc_straight_thread_reaches_the_root_and_stays_clear(internal):
     if internal:
@@ -154,7 +169,7 @@ def test_linuxcnc_straight_thread_reaches_the_root_and_stays_clear(internal):
     assert min(z for _, z in cuts) == pytest.approx(p.end_z, abs=1e-4)      # pulls out at Z end
 
 
-@needs_rs274
+@pytest.mark.needs_rs274
 @pytest.mark.parametrize("internal", [False, True], ids=["external", "internal"])
 def test_linuxcnc_npt_taper(internal):
     p, plan = _npt(internal)
@@ -170,7 +185,7 @@ def test_linuxcnc_npt_taper(internal):
             assert x == pytest.approx(plan.retract_x, abs=2e-4), (x, z)   # canon prints radius .0001
 
 
-@needs_rs274
+@pytest.mark.needs_rs274
 def test_g33_passes_match_g76_for_a_straight_thread():
     """The taper path's pass maths (depth schedule, compound shift) equals what
     LinuxCNC's own G76 does: build the G33 passes for a straight thread and
@@ -181,7 +196,7 @@ def test_g33_passes_match_g76_for_a_straight_thread():
     cuts_g76, other_g76 = _canon_moves(p, plan)
     # G33 version of the same thread (taper slope 0)
     p2 = dataclasses.replace(p, x_end=p.x_start + 1e-6)
-    plan2 = ThreadingPlanner().plan_thread(p2)
+    plan2 = ThreadingPlanner().plan_thread(p2, tool=thread_tool(p2.is_internal))
     starts_g33 = [(tp.x_start, tp.z_start) for tp in plan2.passes[0]]
     # G76 pass starts = the traverse just before each synced cut
     g76_starts = []
@@ -212,7 +227,7 @@ def test_every_listed_size_plans_cleanly(internal):
                 pilot_dia=s.tap_drill[1] if internal else 0.0, num_passes=8, spring_passes=1,
                 num_starts=1, entry_angle=td.FORMS[s.form][1], spindle_rpm=60, tool_number=2),
                 internal)
-            plan = ThreadingPlanner().plan_thread(p)
+            plan = ThreadingPlanner().plan_thread(p, tool=thread_tool(internal))
             if plan.errors:
                 bad.append((s.label, plan.errors))
     assert not bad, bad

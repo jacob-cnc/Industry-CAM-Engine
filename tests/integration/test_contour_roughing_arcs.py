@@ -21,14 +21,13 @@ from models.tool import ToolDef, ToolDirection, ToolOrientation, ToolType
 from outputs.gcode_writer import GCodeWriter
 from pipeline.model_builder import build_from_fields
 from pipeline.pipeline import execute
-from tests.fixture_paths import machine_file
+from tests.fixture_paths import machine_file, RS274
 
 _app = QApplication.instance() or QApplication([])
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-RS274 = shutil.which("rs274")
 CNMG = ToolDef(tool_number=4, nose_radius=0.016, tip_angle=80.0, edge_length=0.375,
                orientation=ToolOrientation(2), direction=ToolDirection.RIGHT,
-               tool_type=ToolType.TURNING, description="CNMG")
+               tool_type=ToolType.TURNING, description="CNMG", front_angle=95, back_angle=175)
 
 
 def _step_with_concave_fillet(radius):
@@ -38,7 +37,7 @@ def _step_with_concave_fillet(radius):
     return dict(segments=segs, stock_dia=1.6, x_start=0.0, z_start=0.05, z_end=-1.5,
                 stock_back_z=None, mode="od", pilot_hole_dia=0.0, doc_dia=0.04, feed=0.006,
                 strategy="offset_contour", fin_allowance=0.01, peck_enabled=False,
-                peck_length=None, spindle_rpm=1000.0, finish_passes=1, finish_doc_dia=0.002,
+                peck_length=None, spindle_rpm=1000.0, finish_passes=1,
                 finish_feed=0.003, finish_spring_pass=False, tool_def=CNMG, x_park=2.0,
                 z_park=1.0,
                 corner_breaks=[None, {"type": "fillet", "radius": radius, "size": 0.0,
@@ -78,7 +77,7 @@ def test_rough_arcs_are_canonical_short_pieces(radius):
     assert n > 0
 
 
-@pytest.mark.skipif(RS274 is None, reason="LinuxCNC rs274 not installed")
+@pytest.mark.needs_rs274
 def test_linuxcnc_never_runs_a_long_way_round_rough_arc(tmp_path):
     code = GCodeWriter().write(_plan(_step_with_concave_fillet(0.12)))
     for name in ("industry-cam.ini", "tool.tbl"):

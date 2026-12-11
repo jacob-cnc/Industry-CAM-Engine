@@ -36,8 +36,6 @@ from tests.integration.test_multiblock_program import (
 from tests.unit.test_write_drilling_block import moves_of
 
 _app = QApplication.instance() or QApplication([])
-needs_rs274 = pytest.mark.skipif(RS274 is None, reason="LinuxCNC rs274 not installed "
-                                 "(Generate fails closed without it)")
 
 # T6: a 1/4 118 deg twist drill (Q9, D = drill diameter); T7: a Custom tool
 # (Q9, no edge angles), added to a copy of the frozen fixture table. T7 has a
@@ -53,10 +51,19 @@ PARK = (3.0, 3.0)
 
 
 def _table_path(d):
+    """The fixture table with EXTRA_TOOLS in place of any fixture row of the
+    same number (F18 put grooving tools at T5/T6), in tool-number order:
+    rs274's CHANGE_TOOL(n) reports the table row, and the checks compare it
+    with the tool number."""
     os.makedirs(d, exist_ok=True)
     path = os.path.join(d, "tool.tbl")
-    with open(TEST_TOOL_TABLE) as src, open(path, "w") as dst:
-        dst.write(src.read().rstrip("\n") + "\n" + EXTRA_TOOLS)
+    extra = EXTRA_TOOLS.splitlines()
+    numbers = {ln.split()[0] for ln in extra}
+    with open(TEST_TOOL_TABLE) as src:
+        rows = [ln for ln in src.read().splitlines() if ln.strip() and ln.split()[0] not in numbers]
+    rows = sorted(rows + extra, key=lambda ln: int(ln.split()[0][1:]))
+    with open(path, "w") as dst:
+        dst.write("\n".join(rows) + "\n")
     return path
 
 
@@ -192,7 +199,7 @@ def drilling_problems(code, blocks):
     return probs
 
 
-@needs_rs274
+@pytest.mark.needs_rs274
 @pytest.mark.parametrize("case", sorted(CASES))
 def test_drilling_program_runs_to_the_end(case, tmp_path):
     blocks = CASES[case]
@@ -210,7 +217,7 @@ def test_drilling_program_runs_to_the_end(case, tmp_path):
     assert not probs, "\n".join(probs) + "\n\n--- program ---\n" + code
 
 
-@needs_rs274
+@pytest.mark.needs_rs274
 def test_a_drill_rapid_into_material_is_refused(tmp_path):
     """Z start set at Z-.2 on a bar faced at Z0: the rapid along the centreline
     to Z start runs into the bar. The whole-program rapid check refuses it."""

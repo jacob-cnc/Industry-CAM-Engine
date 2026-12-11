@@ -42,6 +42,7 @@ def _od_tool() -> ToolDef:
         orientation=ToolOrientation.OD_FRONT_RIGHT,
         direction=ToolDirection.RIGHT,
         description="DNMG 55deg test",
+        front_angle=93, back_angle=148,
     )
 
 
@@ -412,7 +413,6 @@ class TestModelBuilderQParsing:
             peck_length=None,
             spindle_rpm=1200.0,
             finish_passes=1,
-            finish_doc_dia=0.002,
             finish_feed=0.003,
             tool_def=_od_tool(),
         )
@@ -454,7 +454,6 @@ class TestModelBuilderQParsing:
             peck_length=None,
             spindle_rpm=1200.0,
             finish_passes=1,
-            finish_doc_dia=0.002,
             finish_feed=0.003,
             tool_def=_od_tool(),
         )

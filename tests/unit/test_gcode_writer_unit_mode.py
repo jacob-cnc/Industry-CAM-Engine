@@ -58,17 +58,19 @@ def test_block_generators_select_diameter_mode_before_motion(operation):
             num_passes=8, spring_passes=1, num_starts=1, entry_angle=0.0, spindle_rpm=200,
             tool_number=1), False)
         from planners.threading_planner import ThreadingPlanner
-        plan = ThreadingPlanner().plan_thread(params)
+        plan = ThreadingPlanner().plan_thread(params, tool=tool)
         lines = writer.write_threading_block(params, plan, tool)
     elif operation == "grooving":
         params = GroovingParams(
             "single", False, -0.2, -0.3, 0.1, 1.0,
             False, 0.02, 0.01, 0.002, 200, 1, 0.05,
         )
-        from planners.grooving_planner import GroovingPlanner
-        positions = GroovingPlanner().compute_plunge_positions(
-            params.z_start, params.z_end, params.blade_width)
-        lines = writer.write_grooving_block(params, positions, tool, 1.0)
+        from dataclasses import replace
+        from models.tool import ToolOrientation, ToolType
+        from planners.grooving_planner import groove_plunges
+        blade = replace(tool, tool_type=ToolType.GROOVING, orientation=ToolOrientation(2),
+                        blade_width=params.blade_width)
+        lines = writer.write_grooving_block(params, groove_plunges(params, blade), blade, 1.0)
     else:
         lines = writer.write_tool_change(tool, 200)
     _assert_diameter_mode_before_motion("\n".join(lines))

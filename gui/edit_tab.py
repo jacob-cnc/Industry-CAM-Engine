@@ -28,6 +28,13 @@ from PyQt5.QtWidgets import (
 from gui.colors import COLORS, FONTS
 from outputs.gcode_parser import parse as parse_gcode
 
+# Opening a conversational .json here generates it with a built-in default T1,
+# not the tool table, so a tool refusal can't be fixed from the Tools tab alone.
+CONVERSATIONAL_TOOL_NOTE = (
+    "The Edit tab generates a conversational file with a built-in default tool "
+    "(T1), not your tool table. To generate it with your tools, open it in the "
+    "Program tab and Generate there.")
+
 
 # ---------------------------------------------------------------------------
 # Syntax Highlighter
@@ -812,7 +819,6 @@ class EditTab(QWidget):
                 peck_length=roughing.get("peck_length", None),
                 spindle_rpm=roughing.get("spindle_rpm", 1200.0),
                 finish_passes=int(finishing.get("passes", 1)),
-                finish_doc_dia=finishing.get("doc_dia", 0.002),
                 finish_feed=finishing.get("feed", 0.003),
                 tool_def=tool_def,
             )
@@ -822,11 +828,13 @@ class EditTab(QWidget):
 
             from models.validation import PipelineStatus
             if result.status not in (PipelineStatus.SUCCESS, PipelineStatus.SUCCESS_WITH_WARNINGS):
-                errors = [v.message for v in result.validations[:3]]
+                # each finding with its fix, as the Program tab words a refusal
+                errors = [" ".join(t for t in (v.message, v.recommendation) if t)
+                          for v in result.validations[:3]]
                 QMessageBox.warning(
                     self, "Pipeline Error",
                     f"Could not generate G-code from conversational file:\n" +
-                    "\n".join(errors),
+                    "\n".join(errors) + "\n\n" + CONVERSATIONAL_TOOL_NOTE,
                 )
                 return
 

@@ -33,6 +33,7 @@ def test_no_hits_no_findings():
     assert operator_findings([_r(0.0), _r(0.0001)]) == ([], [])
 
 
+@pytest.mark.needs_rs274
 def test_generate_refuses_to_hand_on_a_program_with_a_deep_rapid_hit(monkeypatch):
     """Through the GUI's own Generate: the program is shown, not emitted."""
     import importlib.util

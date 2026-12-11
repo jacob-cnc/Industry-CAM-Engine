@@ -38,6 +38,7 @@ from validation.pre_planning_validator import validate_profile
 from validation.post_planning_validator import validate_all_moves
 from validation.pre_output_validator import validate_gcode_geometry
 from validation.facing_only_body import facing_only_body_check
+from models.tool_policy import check_facing_only_tool, check_profile_tool
 
 
 def execute(
@@ -48,8 +49,11 @@ def execute(
     finishing_params: FinishingParams,
     finish_tool: ToolDef | None = None,
     verify_roundtrip: bool = False,
+    block_label: str = "profile",
 ) -> PipelineResult:
     """Execute the full CAM pipeline (see _execute for the steps).
+
+    block_label names the block in the tool-policy refusals (audit 1.3).
 
     Any sharp-join offset the kernel could only build with rounded joins
     during the run is reported to the operator as one WARNING (F4,
@@ -57,7 +61,7 @@ def execute(
     """
     with record_join_fallbacks() as fallbacks:
         result = _execute(profile, stock, tool, roughing_params, finishing_params,
-                          finish_tool, verify_roundtrip)
+                          finish_tool, verify_roundtrip, block_label)
     return _with_join_fallback_note(result, fallbacks)
 
 
@@ -93,10 +97,12 @@ def _execute(
     finishing_params: FinishingParams,
     finish_tool: ToolDef | None = None,
     verify_roundtrip: bool = False,
+    block_label: str = "profile",
 ) -> PipelineResult:
     """Execute the full CAM pipeline.
 
     Steps:
+    0. Tool policy (models/tool_policy): each tool suits this block
     1. Pre-planning validation (profile geometry)
     2. Build zones (geometry/zone_builder)
     2b. Extract zone boundary coordinates for PlanResult
@@ -129,6 +135,13 @@ def _execute(
     start_time = time.time()
     all_validations: List[ValidationResult] = []
 
+    # Step 0: is each tool right for this block? Refused before anything is
+    # planned, for every caller (audit 2026-12-10 item 1.3).
+    tool_refusal = _tool_refusal(profile, stock, tool, finish_tool, block_label)
+    if tool_refusal is not None:
+        return PipelineResult(plan_result=None, validations=[tool_refusal],
+                              warnings_overridden=False, status=PipelineStatus.BLOCKED_BY_ERROR)
+
     facing = getattr(stock, "facing", None)
     if facing is not None and not facing.profile:
         return _execute_facing_only(profile, stock, tool, roughing_params, finishing_params,
@@ -140,8 +153,14 @@ def _execute(
     from geometry.arc_entry import normalize_profile
     profile = normalize_profile(profile)
 
-    # Step 1: Pre-planning validation
+    # Step 1: Pre-planning validation. An invalid profile is refused here,
+    # before tool reach reads its geometry (an invalid quadrant arc would
+    # raise there): every invalid input returns a PipelineResult (PR #38).
     pre_results = validate_profile(profile, stock)
+    if _has_errors(pre_results):
+        return PipelineResult(plan_result=None, validations=all_validations + pre_results,
+                              warnings_overridden=False,
+                              status=PipelineStatus.BLOCKED_BY_ERROR)
     # Tool reach (geometry/tool_reach.py): what the insert can't reach is LEFT
     # UNCUT (owner decision 2026-11-11). The contour is replaced by the one the
     # tool can follow, each uncut region is reported as a warning with its X/Z
@@ -459,7 +478,8 @@ def _without_contour_duplicates(roughing_passes, zone_query: ZoneQueryAPI):
 
 def _as_printed(x_dia: float, z: float):
     """(X diameter, Z) exactly as outputs/gcode_writer.py prints them, in both of
-    its unit modes: inch ``z.4f``, metric ``z.3f`` after x 25.4.
+    its unit modes, by the writer's own rule (models.gcode_format.coord_text;
+    audit 2026-12-10 item 3.2).
 
     Rounded the writer's way, not compared within a tolerance: a tolerance
     (TOLERANCE = .0005 here until review of PR #21) let X0.9010 count as
@@ -467,8 +487,8 @@ def _as_printed(x_dia: float, z: float):
     boundary. Equal in both modes means no program the writer can emit shows
     the difference. The writer picks the unit after planning, so both must agree.
     """
-    return (format(x_dia, "z.4f"), format(z, "z.4f"),
-            format(x_dia * 25.4, "z.3f"), format(z * 25.4, "z.3f"))
+    from models.gcode_format import coord_text
+    return tuple(coord_text(v, unit) for unit in ("inch", "metric") for v in (x_dia, z))
 
 
 def _contour_start_missed(contour_passes, profile: ClosedProfile, stock: StockDef):
@@ -695,6 +715,22 @@ def _with_rough_links(all_passes, transitions):
     return out
 
 
+def _tool_refusal(profile: ClosedProfile, stock: StockDef, tool: ToolDef,
+                  finish_tool, block_label: str):
+    """The first tool-policy refusal for this block, or None. A facing-only
+    block (one tool) checks its facing tool, then that tool as a profile
+    tool; a profile block checks its roughing and finishing tools."""
+    facing = getattr(stock, "facing", None)
+    checks = []
+    if facing is not None and not facing.profile:
+        checks.append(check_facing_only_tool(tool, profile.mode))
+        finish_tool = None
+    for role, t in (("roughing", tool), ("finishing", finish_tool)):
+        if t is not None:
+            checks.append(check_profile_tool(t, profile.mode, block_label, role))
+    return next((c.refusal for c in checks if not c.ok), None)
+
+
 def _execute_facing_only(profile: ClosedProfile, stock: StockDef, tool: ToolDef,
                          roughing_params: RoughingParams, finishing_params: FinishingParams,
                          start_time: float) -> PipelineResult:
@@ -721,15 +757,16 @@ def _execute_facing_only(profile: ClosedProfile, stock: StockDef, tool: ToolDef,
     Every move's nose is checked against the rectangle and the clearance
     before output (fail closed); rs274 runs the program in CI.
     """
-    from dataclasses import replace as _replace
     from models.stock import facing_rect
-    from planners.face_planner import rect_nose, rect_nose_limits, rect_tip
+    from planners.face_planner import (FACE_PULL, FACE_Z_CLEAR, RECT_ENTRY, rect_nose,
+                                       rect_nose_limits, rect_tip)
     facing = stock.facing
     xs, xe, zs, ze = facing_rect(stock)
     is_id = profile.mode == MachiningMode.ID
     R = tool.nose_radius
     validations: List[ValidationResult] = []
-    z_clear = facing.approach_z if facing.approach_z >= zs + 0.010 else zs + 0.050
+    z_clear = (facing.approach_z if facing.approach_z >= zs + RECT_ENTRY
+               else zs + FACE_Z_CLEAR)
     edge = stock.pilot_hole_dia if is_id else stock.diameter
     if (xs < edge - TOLERANCE) if is_id else (xs > edge + TOLERANCE):
         validations.append(ValidationResult(
@@ -762,7 +799,7 @@ def _execute_facing_only(profile: ClosedProfile, stock: StockDef, tool: ToolDef,
         # Out at X start by a 45 deg pull-off back over the face just cut: straight
         # up, the nose would rub up the X start wall through the cusp left between
         # this pass and the roughing's last level there.
-        pull = min(0.010, abs(c_xs - c_xe))
+        pull = min(FACE_PULL, abs(c_xs - c_xe))
         back = c_xs + (pull if c_xe > c_xs else -pull)
         moves = [mv(MoveType.RAPID, c_xe, z_clear + R, k), mv(MoveType.FEED, c_xe, level + R, k),
                  mv(MoveType.FEED, c_xs, level + R, k),

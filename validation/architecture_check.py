@@ -108,16 +108,25 @@ def _get_project_modules(project_root: Path) -> List[str]:
 
 
 def _get_python_files(project_root: Path) -> List[Path]:
-    """Discover all .py files in project modules, skipping excluded dirs."""
+    """Discover all .py files in project modules, skipping excluded dirs.
+
+    SKIP_DIRS is matched against the path relative to the project root only, so
+    a checkout that itself sits under a directory named e.g. ``.kiro``,
+    ``tests`` or ``reference`` is still scanned (audit 2.1, 2026-12-10).
+    """
     files = []
     for module_name in _get_project_modules(project_root):
         module_dir = project_root / module_name
         for py_file in module_dir.rglob("*.py"):
-            # Skip excluded directories
-            if any(part in SKIP_DIRS for part in py_file.parts):
+            rel_parts = py_file.relative_to(project_root).parts
+            if any(part in SKIP_DIRS for part in rel_parts):
                 continue
             files.append(py_file)
     return files
+
+
+class NothingScannedError(RuntimeError):
+    """The check found no source files, so a pass would mean nothing."""
 
 
 def _get_module_for_file(file_path: Path, project_root: Path) -> Optional[str]:
@@ -138,7 +147,31 @@ def _parse_file(file_path: Path) -> Optional[ast.Module]:
         source = file_path.read_text(encoding="utf-8")
         return ast.parse(source, filename=str(file_path))
     except (SyntaxError, UnicodeDecodeError):
-        return None  # Unparseable files are silently skipped
+        return None  # each check skips it; check_parse_errors reports it
+
+
+def check_parse_errors(project_root: Path) -> List[ArchitectureViolation]:
+    """Every source file the other checks could not read, as an error: a file
+    they skip is a file nobody checked (audit 2.1 re-review, 2026-12-10)."""
+    violations = []
+    for py_file in _get_python_files(project_root):
+        try:
+            source = py_file.read_text(encoding="utf-8")
+            ast.parse(source, filename=str(py_file))
+        except SyntaxError as exc:
+            reason, line = f"syntax error: {exc.msg}", exc.lineno or 0
+        except UnicodeDecodeError as exc:
+            reason, line = f"not UTF-8 ({exc.reason})", 0
+        else:
+            continue
+        violations.append(ArchitectureViolation(
+            file_path=str(py_file.relative_to(project_root)),
+            line_number=line,
+            category="parse_error",
+            message=f"Could not be parsed, so no architecture check ran on it: {reason}",
+            severity="error",
+        ))
+    return violations
 
 
 def _extract_imports(tree: ast.Module) -> List[Tuple[int, str, bool]]:
@@ -853,6 +886,7 @@ def run_all_checks(project_root: Path) -> List[ArchitectureViolation]:
     """Run all architecture checks and return combined violation list.
 
     Checks performed:
+    0. Unparseable files (an error: the checks below would skip them)
     1. Dependency violations (AST-based import analysis)
     2. Dead code (functions/classes with zero callers, unused imports)
     3. Fallback patterns (try/except with alternative implementations)
@@ -860,8 +894,15 @@ def run_all_checks(project_root: Path) -> List[ArchitectureViolation]:
     5. Hand math (manual arc center, circle intersection, offset formulas)
     """
     project_root = Path(project_root).resolve()
+    if not _get_python_files(project_root):
+        raise NothingScannedError(
+            f"The architecture check found no Python source files to scan under "
+            f"{project_root} (looked in {', '.join(MODULE_ORDER)}). A pass here would "
+            "mean nothing, so the check fails. Run it from the project root, or pass "
+            "the project root as the argument.")
 
     all_violations: List[ArchitectureViolation] = []
+    all_violations.extend(check_parse_errors(project_root))
     all_violations.extend(check_dependency_violations(project_root))
     all_violations.extend(check_dead_code(project_root))
     all_violations.extend(check_fallback_patterns(project_root))
@@ -896,6 +937,7 @@ def print_report(violations: List[ArchitectureViolation]) -> None:
     print()
 
     category_labels = {
+        "parse_error": "Unparseable Files",
         "dependency_violation": "Dependency Violations",
         "dead_code": "Dead Code",
         "fallback_pattern": "Fallback Patterns",
@@ -947,7 +989,12 @@ def main() -> int:
     print(f"Analyzing: {project_root}")
     print()
 
-    violations = run_all_checks(project_root)
+    try:
+        violations = run_all_checks(project_root)
+    except NothingScannedError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        print("RESULT: FAIL (no files scanned)")
+        return 1
     print_report(violations)
 
     # Exit code: 1 if any errors, 0 otherwise (warnings don't fail)

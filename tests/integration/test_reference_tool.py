@@ -14,7 +14,6 @@ cutting geometry out of the checks, and nothing LinuxCNC reads changes.
 import copy
 import dataclasses
 import os
-import shutil
 from unittest import mock
 
 import pytest
@@ -25,8 +24,6 @@ from tests.fixture_paths import TEST_TOOL_TABLE
 from tests.integration.test_multiblock_program import OD_SEGS, _groove, _profile
 
 _app = QApplication.instance() or QApplication([])
-RS274 = shutil.which("rs274")
-needs_rs274 = pytest.mark.skipif(RS274 is None, reason="LinuxCNC's rs274 is not installed")
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 
@@ -237,7 +234,7 @@ def test_replay_skips_reference_moves_but_checks_every_real_tool():
 
 
 def test_reference_findings_note_a_clean_reference_and_refuse_one_that_cuts():
-    from validation.rapid_collision import reference_tool_findings
+    from models.tool_policy import reference_tool_findings
     tools = _defs()
     errors, notes = reference_tool_findings(tools)
     assert errors == []
@@ -272,7 +269,7 @@ def test_reference_tool_with_a_cutting_geometry_is_refused():
     assert any("T99 is a Reference tool" in e for e in errors), errors
 
 
-@needs_rs274
+@pytest.mark.needs_rs274
 def test_test_run_program_reaches_edit_run_with_the_reference_note():
     """The saved reference program (T99 roughing and finishing) is handed on;
     Generate and the program say T99's moves were not checked."""
@@ -330,7 +327,9 @@ def test_reference_tool_is_refused_on_groove_and_thread_blocks(kind, monkeypatch
 
     def _no_planning(*a, **k):
         raise AssertionError("planned before the reference tool was refused")
-    monkeypatch.setattr(GroovingPlanner, "compute_plunge_positions", _no_planning)
+    # Generate plans a groove through corner_plunge_positions (F18); the
+    # groove panel's plunge count preview calls compute_plunge_positions.
+    monkeypatch.setattr(GroovingPlanner, "corner_plunge_positions", _no_planning)
     monkeypatch.setattr(ThreadingPlanner, "plan_thread", _no_planning)
     assert _resolver()(99).is_reference
     code, _errors, _notes, exceptions = _generate(_reference_blocks(kind), _resolver())
@@ -370,13 +369,14 @@ def test_test_run_program_passes_the_block_tool_checks():
     assert not any("reference tool" in e for e in errors), errors
 
 
-@needs_rs274
+@pytest.mark.needs_rs274
 def test_real_tool_rapid_into_material_is_refused_next_to_a_reference_tool():
-    """T99 profile, then a T3 groove whose rapid runs .1 into the part: the
-    groove's rapid is still checked and refuses the program."""
+    """T99 profile, then a T5 groove whose rapid runs .1 into the part: the
+    groove's rapid is still checked and refuses the program. (T5 is the
+    fixture's Grooving/Parting tool: since F18 a groove needs a grooving tool.)"""
     code, errors, notes, _raised = _generate(
         [_profile(1, OD_SEGS, tool=99),
-         _groove(2, tool=3, start_dia=0.7, z_start=-0.3, z_end=-0.35, depth=0.05)],
+         _groove(2, tool=5, start_dia=0.7, z_start=-0.3, z_end=-0.35, depth=0.05)],
         _resolver())
     assert code == ""
     assert any("grooving_od" in e and "into material" in e for e in errors), errors
@@ -459,7 +459,7 @@ def test_review_t4_probe_is_refused_by_generate_with_the_hint():
 def test_reference_insert_on_a_real_tool_is_a_generate_note():
     from tools.tool_card_data import tool_card_to_tool_def
     from tools.tool_table_io import deserialize_tool
-    from validation.rapid_collision import reference_tool_findings
+    from models.tool_policy import reference_tool_findings
     t4 = tool_card_to_tool_def(deserialize_tool(REVIEW_T4))
     errors, notes = reference_tool_findings({4: t4})
     assert errors == [] and len(notes) == 1

@@ -547,7 +547,6 @@ def compute_max_z_for_radius(
     # We want the one below the start (more negative Z)
     dz = math.sqrt(dz_sq)
     z_lower = cz - dz
-    z_upper = cz + dz
 
     # Return the solution that's below z_start (the arc goes downward)
     # z_upper = cz + dz = (z_start - R) + dz — this is the start point (or above)

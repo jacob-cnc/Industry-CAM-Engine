@@ -71,7 +71,6 @@ class StaircasePlanner:
         Returns:
             Ordered list of TurningPass objects.
         """
-        doc_dia = params.doc_dia
         fin_allowance_radius = params.fin_allowance / 2.0
 
         # Determine Z_begin for roughing passes

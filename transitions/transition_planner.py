@@ -17,7 +17,7 @@ from models.transitions import Transition, TransitionType
 from models.stock import StockDef
 from models.params import RoughingStrategy
 from models.profile import MachiningMode
-from models.constants import TOLERANCE, CONTOUR_FEED_IN_DIA
+from models.constants import TOLERANCE, CONTOUR_FEED_IN_DIA, SAFE_X_CLEARANCE_DIA
 
 if TYPE_CHECKING:
     from geometry.zone_query import ZoneQueryAPI
@@ -226,6 +226,6 @@ class TransitionPlanner:
         ID: pilot_hole_dia - 0.010" clearance (retract toward center)
         """
         if mode == MachiningMode.OD:
-            return stock.diameter + 0.010
+            return stock.diameter + SAFE_X_CLEARANCE_DIA
         else:
-            return max(0.0, stock.pilot_hole_dia - 0.010)
+            return max(0.0, stock.pilot_hole_dia - SAFE_X_CLEARANCE_DIA)

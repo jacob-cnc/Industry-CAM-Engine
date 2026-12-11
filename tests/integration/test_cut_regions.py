@@ -6,7 +6,6 @@ import itertools
 import json
 import math
 import os
-import shutil
 from dataclasses import replace
 
 import pytest
@@ -18,7 +17,7 @@ from validation.cut_regions import (
 )
 from outputs.gcode_writer import GCodeWriter
 
-pytestmark = pytest.mark.skipif(shutil.which("rs274") is None, reason="LinuxCNC rs274 not installed")
+pytestmark = pytest.mark.needs_rs274
 _app = QApplication.instance() or QApplication([])
 FIX = os.path.join(os.path.dirname(__file__), "..", "fixtures", "arc_testbed")
 
@@ -70,7 +69,7 @@ def _run(rows, tool, **kw):
         mode=kw.get("mode", "od"),
         pilot_hole_dia=kw.get("pilot", 0.0), doc_dia=0.08, feed=0.008, strategy="staircase",
         fin_allowance=kw.get("fin", 0.02), peck_enabled=False, peck_length=None, spindle_rpm=1000.0,
-        finish_passes=1, finish_doc_dia=0.002, finish_feed=0.003, finish_spring_pass=False,
+        finish_passes=1, finish_feed=0.003, finish_spring_pass=False,
         tool_def=tool, x_park=kw.get("x_park", 3.0), z_park=1.0, corner_breaks=[])
     return execute(p, s, tool, r, f)
 
@@ -249,9 +248,13 @@ def test_tool_without_nose_or_angles_is_not_guessed():
     sweeps no area we can model: say so instead of painting it all as an error."""
     from validation.cut_regions import CutRegionsUnavailable
     bare = replace(CNMG, nose_radius=0.0, front_angle=0.0, back_angle=0.0)
-    res = _run(STEPPED, bare)
+    # The pipeline refuses such a tool before planning (tool policy, audit 1.3),
+    # so plan with a real one and give the check the bare tool: its own guard
+    # must still fail closed.
+    res = _run(STEPPED, CNMG)
+    code = GCodeWriter().write(res.plan_result)
     with pytest.raises(CutRegionsUnavailable, match="no nose radius or edge angles"):
-        _sections(res)
+        compute_sections(code, replace(res.plan_result, tool=bare), [])
 
 
 _REF = os.path.join(os.path.dirname(__file__), "..", "..", "reference", "CAD Reference", "Engine Output")
@@ -297,7 +300,7 @@ def test_owner_reference_programs_check_clean(path, block):
         feed=ro.get("feed", 0.008), strategy=ro.get("strategy", "staircase"),
         fin_allowance=ro.get("fin_allowance", 0.01), peck_enabled=False, peck_length=None,
         spindle_rpm=ro.get("spindle_rpm", 1000), finish_passes=fi.get("passes", 1),
-        finish_doc_dia=fi.get("doc_dia", .002), finish_feed=fi.get("feed", .003),
+        finish_feed=fi.get("feed", .003),
         finish_spring_pass=False, tool_def=tool, x_park=st.get("x_park", 3.0),
         z_park=st.get("z_park", 1.0), corner_breaks=pdata.get("corner_breaks", []))
     res = execute(p, s, tool, r, f)

@@ -16,7 +16,7 @@ Each module may only import from modules to its LEFT in this chain. No exception
 
 | Module | Imports From | Responsibility | External Deps |
 |--------|-------------|----------------|---------------|
-| `models/` | Nothing | Pure dataclasses (ClosedProfile, StockDef, ToolMove, etc.) | None |
+| `models/` | Nothing | Pure dataclasses (ClosedProfile, StockDef, ToolMove, etc.). Exception: `models/tool_policy.py`, pure data-only tool rules shared by planners and validation (no I/O, no imports above `models/`); see ARCHITECTURE.md | None |
 | `tools/` | `models/` | Tool geometry, reach analysis, TNR computation | None |
 | `geometry/` | `models/`, `tools/` | Build123d zone construction, ZoneQueryAPI, boundary extraction | build123d, OCP |
 | `intervals/` | `models/`, `geometry/` | Fiber/Interval classes wrapping kernel queries | None |

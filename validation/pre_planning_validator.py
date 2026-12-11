@@ -11,9 +11,9 @@ from typing import List
 
 from models.profile import ClosedProfile, SegmentType, MachiningMode
 from models.stock import StockDef
-from models.tool import BLOCK_REFUSED_CARD_TYPES, OD_ORIENTATIONS, ToolType
 from models.validation import ValidationResult, Severity
 from models.constants import TOLERANCE
+from models.gcode_format import coord_format, printed
 from geometry.arc_helpers import compute_arc_x_extremum, is_arc_within_x_bounds
 
 
@@ -187,85 +187,130 @@ def validate_profile(profile: ClosedProfile, stock: StockDef) -> List[Validation
     return results
 
 
-def validate_id_block_tool(tool, block_label: str, operation: str,
-                           role: str) -> List[ValidationResult]:
-    """Gate 1 for an inside (ID) block: refuse an outside (OD) tool.
+def _show(value: float, d: int) -> str:
+    """A printed-unit value for a message: at the G-code's precision when it
+    lies on that grid, else one digit more (a reach past a printed Z)."""
+    return f"{value:.{d}f}" if abs(value - round(value, d)) < 1e-9 else f"{value:.{d + 1}f}"
 
-    An OD orientation (Q1/Q2/Q6, models.tool.OD_ORIENTATIONS) points the
-    cutting corner at the centreline, so inside a bore the insert faces away
-    from the wall it has to cut and its body sits where that wall is. Owner
-    slip 2026-11-09 (a boring bar on an OD profile) added this for profiles;
-    F5 (2026-12-09) applies it to ID grooves and ID threads, which before were
-    caught only by the whole-program rapid check, late and with a message
-    about a rapid. Q5/Q7/Q9 (along Z, centre) are not refused.
 
-    operation: what the block is, for the message ("ID profile", "ID groove",
-    "ID thread"); role: what the tool does in it ("roughing", "grooving", ...).
+# Float noise only, far below the printed digit (1e-4 in, 1e-3 mm), so an
+# insert or blade whose edge lands exactly on the printed Pilot Depth passes.
+_EQUAL = 1e-9
+
+LAYDOWN_THREAD_NOTE = ("The insert reach assumes a laydown triangular threading insert; "
+                       "on-edge inserts are not modelled.")
+
+
+def validate_id_pilot_depth(block_label: str, operation: str, controlled_z: float,
+                            pilot_depth_z, unit_mode: str = "inch",
+                            detail: str = "", reach: float = 0.0) -> List[ValidationResult]:
+    """Gate 1 for an ID groove or ID thread: refuse a block whose tool reaches
+    below the bottom of the pilot hole it is cut in (F6, issue #16; owner
+    ruling 2026-12-09: option A, a Pilot Depth set per ID block).
+
+    pilot_depth_z: the Z of the pilot's bottom, as the block's Pilot Depth
+    field holds it (inches, <= 0). None (blank, and every program saved before
+    F6) means the pilot runs through the stock to its back face, so there is
+    no pilot bottom to reach and no depth is refused here.
+
+    controlled_z: the deepest Z the block PROGRAMS for the tool's controlled
+    point (groove: the deepest plunge Z; thread: Z end), inches. reach: how far
+    the tool body extends toward the chuck past that point, inches (groove:
+    the planner's blade width; thread: the insert's reach). detail: a sentence
+    saying where the reach comes from.
+
+    Comparison (PR #29 re-review): the machine receives controlled_z as the
+    G-code prints it, and the tool body hangs off that printed coordinate. So
+    deepest = printed(controlled_z) - reach, in the printed unit
+    (models.gcode_format.printed, the writer's own rule: 4 places in inch, 3 in
+    mm). The block is refused when deepest < printed(Pilot Depth); equal
+    passes (to float noise, _EQUAL). No tolerance lets a deeper tool through.
     """
-    q = int(getattr(tool.orientation, "value", tool.orientation) or 0)
-    if q not in OD_ORIENTATIONS:
+    if pilot_depth_z is None:
         return []
-    name = f"T{tool.tool_number}"
+    conv, _fmt = coord_format(unit_mode)
+    deepest = printed(controlled_z, unit_mode) - reach * conv
+    pilot = printed(pilot_depth_z, unit_mode)
+    if deepest >= pilot - _EQUAL:
+        return []
+    unit, d = ("mm", 3) if unit_mode == "metric" else ("in", 4)
     return [ValidationResult(
         severity=Severity.ERROR,
         category="safety",
-        message=(f"{name} ({role}) is an OD tool: its orientation Q{q} points the cutting "
-                 f"corner toward the centreline. Block '{block_label}' is an {operation}, "
-                 f"which needs an inside tool with the corner pointing at the bore wall "
-                 f"(orientation Q3, Q4 or Q8)."),
-        recommendation=(f"Choose an inside tool for block '{block_label}', or, if {name} "
-                        f"really is an inside tool, correct its orientation in the Tools tab."),
+        message=(f"Block '{block_label}' is an {operation} that reaches Z{_show(deepest, d)} "
+                 f"{unit}, {_show(pilot - deepest, d)} {unit} below the bottom of its pilot "
+                 f"hole at Z{pilot:.{d}f} {unit} (the block's Pilot Depth)."
+                 f"{' ' + detail if detail else ''} Below the pilot there is no hole for the "
+                 f"tool: it would plunge into solid stock."),
+        recommendation=(f"Keep the tool in block '{block_label}' at or above Z{pilot:.{d}f}, "
+                        f"or, if the pilot is deeper, correct the block's Pilot Depth (leave "
+                        f"it blank for a pilot drilled through the stock)."),
     )]
 
 
-def validate_block_tool_type(tool, block_kind: str) -> List[ValidationResult]:
-    """Gate 1 for a groove or thread block: refuse a Tools-tab type that clearly
-    cannot do it (a drill, or the other side's grooving blade), per
-    models.tool.BLOCK_REFUSED_CARD_TYPES. block_kind: "OD thread", "ID thread",
-    "OD groove" or "ID groove". Any other type passes (no new blockers for
-    Custom / turning tools; gate 2026-12-09 review)."""
-    refused, needs = BLOCK_REFUSED_CARD_TYPES[block_kind]
-    card_type = getattr(tool, "card_type", "")
-    if card_type not in refused:
+def validate_id_groove_pilot_depth(block_label: str, plunges, pilot_depth_z,
+                                   unit_mode: str = "inch") -> List[ValidationResult]:
+    """An ID groove, measured on the groove result the writer emits
+    (models.program.GroovePlunges from planners.grooving_planner.
+    groove_plunges, audit 1.1): at each programmed plunge Z the blade spans
+    GroovePlunges.blade_at(z), which reaches chuck_reach toward the chuck past
+    that point (the blade width for a Q4 tailstock-side corner, 0 for a Q3
+    chuck-side corner, half of it for the Q8 centreline). So the deepest is
+    the lowest PRINTED plunge Z minus chuck_reach."""
+    if pilot_depth_z is None:
         return []
-    return [ValidationResult(
-        severity=Severity.ERROR,
-        category="safety",
-        message=(f"T{tool.tool_number} is a {card_type} tool; an {block_kind} block needs "
-                 f"{needs} tool."),
-    )]
+    from models.tool import groove_point
+    w = plunges.blade_width
+    return validate_id_pilot_depth(
+        block_label, "ID groove", min(plunges.positions), pilot_depth_z, unit_mode,
+        reach=plunges.chuck_reach,
+        detail=(f"The blade is {w:.4f} in wide and the program drives its "
+                f"{groove_point(plunges.orientation)} (Q{plunges.orientation})."))
 
 
-# The corner the grooving planner programs on an ID groove: plunge Z is the
-# blade's +Z (tailstock-side) edge and the blade extends toward the chuck, with
-# the tip at the bore wall (+X) - LinuxCNC Q4 (planners/grooving_planner.py).
-ID_GROOVE_PROGRAMMED_Q = 4
+def validate_id_thread_pilot_depth(tool, block_label: str, end_z: float, pilot_depth_z,
+                                   unit_mode: str = "inch") -> List[ValidationResult]:
+    """Gate 1 for an ID thread with a Pilot Depth: the whole insert, not
+    only its controlled tip, must stay at or above the pilot's bottom (PR #29
+    review). G76 runs each pass to Z end with no axial pull-out (E0 L0), so
+    the deepest reach is the printed Z end minus how far the insert body
+    extends toward the chuck past its controlled point, from the insert the
+    tool table describes (geometry/tool_outline.insert_reach_toward_chuck: the
+    kernel shape at the table's IC, nose radius and I/J angles). The shape is a
+    laydown triangular insert; an on-edge insert is a different body and is
+    not modelled (R-017).
 
-
-def validate_id_groove_corner(tool, block_label: str) -> List[ValidationResult]:
-    """Gate 1 for an ID groove cut with a grooving tool: its orientation must
-    be the corner the planner programs (Q4).
-
-    The planner emits the same plunge Z for every orientation, so with the
-    controlled point on another corner the blade cuts beside the groove the
-    block asks for: Q3 (chuck-side corner) one blade width toward +Z, Q8
-    (centre) half a blade width (PR #18 review, 2026-12-09; R-015). A
-    non-grooving tool (e.g. a boring bar) is not judged here. OD tools are
-    refused first by validate_id_block_tool.
+    With Pilot Depth blank (through) nothing is checked. With no insert size
+    in the tool table the reach is unknown, so the block is refused (never a
+    guessed size).
     """
-    if getattr(tool, "tool_type", None) != ToolType.GROOVING:
+    if pilot_depth_z is None:
         return []
-    q = int(getattr(tool.orientation, "value", tool.orientation) or 0)
-    if q == ID_GROOVE_PROGRAMMED_Q or q in OD_ORIENTATIONS:
-        return []
+    from geometry.tool_outline import insert_reach_toward_chuck
+    from models.tool import tool_insert
     name = f"T{tool.tool_number}"
-    return [ValidationResult(
-        severity=Severity.ERROR,
-        category="safety",
-        message=(f"{name} (grooving) has orientation Q{q}, but block '{block_label}' is an "
-                 f"ID groove and the grooving planner programs the blade's tailstock-side "
-                 f"corner at the bore wall, which is Q{ID_GROOVE_PROGRAMMED_Q}. With Q{q} the "
-                 f"groove would be cut beside the Z range the block asks for."),
-        recommendation=(f"Set {name}'s orientation to Q{ID_GROOVE_PROGRAMMED_Q} in the Tools "
-                        f"tab and touch off that corner (bore-wall side, toward the tailstock)."),
-    )]
+    reason = "its insert size (IC) is not in the tool table"
+    reach = None
+    try:
+        reach = insert_reach_toward_chuck(tool_insert(tool))
+    except ValueError as exc:
+        reason = f"its insert can't be built from the tool table ({exc})"
+    if reach is None:
+        return [ValidationResult(
+            severity=Severity.ERROR,
+            category="safety",
+            message=(f"Block '{block_label}' is an ID thread with a Pilot Depth, but {name} "
+                     f"(threading) can't be checked against it: {reason}, so the engine "
+                     f"can't tell how far the insert reaches toward the chuck past the "
+                     f"thread's Z end. {LAYDOWN_THREAD_NOTE}"),
+            recommendation=(f"Enter {name}'s insert size (IC, or a full ISO code) on its tool "
+                            f"card in the Tools tab, or leave the block's Pilot Depth blank "
+                            f"for a pilot drilled through the stock."),
+        )]
+    conv, _fmt = coord_format(unit_mode)
+    unit, d = ("mm", 3) if unit_mode == "metric" else ("in", 4)
+    detail = (f"{name}'s insert reaches {reach * conv:.{d}f} {unit} toward the chuck past the "
+              f"thread's Z end Z{printed(end_z, unit_mode):.{d}f} {unit}. "
+              f"{LAYDOWN_THREAD_NOTE}")
+    return validate_id_pilot_depth(block_label, "ID thread", end_z, pilot_depth_z,
+                                   unit_mode, detail, reach=reach)

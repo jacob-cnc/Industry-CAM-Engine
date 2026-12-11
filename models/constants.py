@@ -45,3 +45,8 @@ QUADRANT_CHORD_ERROR: float = 0.0001  # 0.1 thou
 # a fixed-length feed in one direction loads the nut on the same side and arrives
 # without a rapid's hard stop. Must stay longer than the X backlash.
 CONTOUR_FEED_IN_DIA: float = 0.020
+
+# Safe retract X between passes (DIAMETER): this far outside the stock OD (OD) or
+# inside the pilot hole (ID), .005 per side. Shared by the transition planner
+# and the G-code writer, which used to repeat the literal (audit 3.5).
+SAFE_X_CLEARANCE_DIA: float = 0.010

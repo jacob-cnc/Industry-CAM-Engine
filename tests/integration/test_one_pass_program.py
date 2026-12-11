@@ -28,9 +28,9 @@ from pipeline.model_builder import build_from_fields
 from pipeline.pipeline import execute
 
 ID_TOOL = ToolDef(1, 0.008, 55.0, 0.10, ToolOrientation.ID_FRONT_RIGHT,
-                  ToolDirection.RIGHT, ToolType.BORING)
+                  ToolDirection.RIGHT, ToolType.BORING, front_angle=93, back_angle=148)
 OD_TOOL = ToolDef(1, 0.0156, 80.0, 0.5, ToolOrientation.OD_FRONT_RIGHT,
-                  ToolDirection.RIGHT, ToolType.TURNING)
+                  ToolDirection.RIGHT, ToolType.TURNING, front_angle=95, back_angle=175)
 
 OK = (PipelineStatus.SUCCESS, PipelineStatus.SUCCESS_WITH_WARNINGS)
 
@@ -59,7 +59,7 @@ def _plan(*, mode, x_profile, x_start, allow, depth=-0.400, doc=0.020,
         mode=mode, pilot_hole_dia=(x_start if mode == "id" else 0.0),
         doc_dia=doc, feed=0.006, strategy=strategy, fin_allowance=allow,
         peck_enabled=False, peck_length=None, spindle_rpm=800,
-        finish_passes=passes, finish_doc_dia=0.002, finish_feed=0.003,
+        finish_passes=passes, finish_feed=0.003,
         tool_def=tool)
     return execute(profile, stock, tool, roughing, finishing, finish_tool=finish_tool), tool
 
@@ -136,7 +136,7 @@ def test_zero_allowance_ignores_the_finish_panel():
         segments=[{"type": "line", "x": 0.600, "z": 0.0}, {"type": "line", "x": 0.600, "z": -0.4}],
         stock_dia=1.5, x_start=0.5, z_start=0.05, z_end=-0.4, mode="id", pilot_hole_dia=0.5,
         doc_dia=0.02, feed=0.006, strategy="staircase", fin_allowance=0.0, peck_enabled=False,
-        peck_length=None, spindle_rpm=800, finish_passes=1, finish_doc_dia=0.002,
+        peck_length=None, spindle_rpm=800, finish_passes=1,
         finish_feed=0.003, finish_spring_pass=True, tool_def=ID_ROUGH)
     assert finishing.spring_pass
     result = execute(profile, stock, ID_ROUGH, roughing, finishing, finish_tool=ID_FINISH)
@@ -287,7 +287,6 @@ def test_ordinary_allowance_still_roughs_then_finishes(mode, x_profile, x_start)
 # --------------------------------------------------------------------------
 
 import re  # noqa: E402
-import shutil  # noqa: E402
 
 # Tools as the lathe's table has them (tests/fixtures/tool.tbl T1 / T4): edge
 # angles I95 J175, and LinuxCNC Q3 (boring bar, corner +X-Z of the nose centre)
@@ -394,7 +393,7 @@ def _chamfer_od(allow):
         segments=CHAMFER_OD, stock_dia=1.4, x_start=1.4, z_start=0.05, z_end=-0.6,
         mode="od", pilot_hole_dia=0.0, doc_dia=0.04, feed=0.006, strategy="staircase",
         fin_allowance=allow, peck_enabled=False, peck_length=None, spindle_rpm=800,
-        finish_passes=1, finish_doc_dia=max(allow, 0.002), finish_feed=0.003,
+        finish_passes=1, finish_feed=0.003,
         tool_def=OD_ROUGH)
     return execute(profile, stock, OD_ROUGH, roughing, finishing, finish_tool=OD_FINISH)
 
@@ -510,11 +509,8 @@ def test_two_tool_program_with_an_allowance_still_changes_tools():
 # no gouge, and nothing left that the program should remove.
 # --------------------------------------------------------------------------
 
-needs_rs274 = pytest.mark.skipif(shutil.which("rs274") is None,
-                                 reason="LinuxCNC rs274 not installed")
 
-
-@needs_rs274
+@pytest.mark.needs_rs274
 @pytest.mark.parametrize("strategy", ["staircase", "offset_contour"])
 @pytest.mark.parametrize("mode,x_profile,x_start", ONE_PASS_CASES)
 @pytest.mark.parametrize("form", FORMS)
@@ -547,7 +543,7 @@ def test_one_pass_runs_to_the_end_in_linuxcnc(mode, x_profile, x_start, form, st
         assert sections.rough.is_empty
 
 
-@needs_rs274
+@pytest.mark.needs_rs274
 def test_owner_194_bore_generates_clean_through_the_program_tab(tmp_path):
     """The .194 bore in the allowance .001 form, generated the way the operator
     does it (Program tab -> Generate, frozen fixture tool table, T1), with the
@@ -594,14 +590,15 @@ def test_owner_194_bore_generates_clean_through_the_program_tab(tmp_path):
 # tool is ignored and the allowance-0 Generate note says so.
 # --------------------------------------------------------------------------
 
-_RS274_MISSING = "The gouge / rapid check could not run"
-
-
-@pytest.mark.parametrize("finish_tool", [
+ZERO_ALLOWANCE_FINISH_TOOLS = [
     98,   # stale: not in the tool table (used to fail: "Tool T98 (finishing) ... is not in the tool table")
     1,    # exists but the wrong type for an OD block (T1 is a boring bar, Q3)
-])
-def test_zero_allowance_generate_ignores_a_saved_finish_tool(finish_tool, tmp_path):
+]
+
+
+def _generate_zero_allowance(finish_tool):
+    """(code, errors, notes, status) of an allowance-0 OD block whose saved
+    finish tool is ``finish_tool``, generated through the Program tab."""
     import copy
     from PyQt5.QtWidgets import QApplication
     from tests.integration import test_multiblock_program as mb
@@ -628,7 +625,12 @@ def test_zero_allowance_generate_ignores_a_saved_finish_tool(finish_tool, tmp_pa
         tab.close()
         tab.deleteLater()
         app.processEvents()
+    return code, errors, notes, status
 
+
+@pytest.mark.parametrize("finish_tool", ZERO_ALLOWANCE_FINISH_TOOLS)
+def test_zero_allowance_generate_ignores_a_saved_finish_tool(finish_tool):
+    _code, errors, notes, status = _generate_zero_allowance(finish_tool)
     # nothing about the finish tool stops Generate
     assert f"T{finish_tool}" not in status, status
     assert not any(f"T{finish_tool} (finishing)" in e for e in errors), errors
@@ -638,10 +640,15 @@ def test_zero_allowance_generate_ignores_a_saved_finish_tool(finish_tool, tmp_pa
     assert "spring pass, feed and speed are not used" in zero_notes[0]
     assert f"(T{finish_tool}) is ignored; T4 cuts the final contour" in zero_notes[0]
 
-    if shutil.which("rs274") is None:
-        # without LinuxCNC the whole-program check fails closed; that is the only error
-        assert all(e.startswith(_RS274_MISSING) for e in errors), errors
-        return
+
+@pytest.mark.needs_rs274
+@pytest.mark.parametrize("finish_tool", ZERO_ALLOWANCE_FINISH_TOOLS)
+def test_zero_allowance_program_posts_with_t4_and_runs_to_the_end(finish_tool, tmp_path):
+    """The program from the test above is handed on with no error, loads only
+    T4, and LinuxCNC runs it to the end (audit 2.2: without rs274 this half used
+    to return early and pass)."""
+    from tests.integration import test_multiblock_program as mb
+    code, errors, _notes, _status = _generate_zero_allowance(finish_tool)
     assert code and errors == [], errors
     assert _loaded_tools(code) == [4]
     assert "; === CLEANUP PASS" not in code and code.count("; === FINISH PASS") == 1
