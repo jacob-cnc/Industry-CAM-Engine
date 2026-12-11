@@ -36,7 +36,7 @@ from validation.nose_clearance import NoseClearance
 from validation.polygon_builder import ValidationPolygons
 from validation.pre_planning_validator import validate_profile
 from validation.post_planning_validator import validate_all_moves
-from validation.pre_output_validator import validate_gcode_geometry
+from validation.pre_output_validator import validate_gcode_geometry, validate_contour_arcs
 from validation.facing_only_body import facing_only_body_check
 from models.tool_policy import check_facing_only_tool, check_profile_tool
 
@@ -386,7 +386,8 @@ def _execute(
         )
 
     # Step 11: Pre-output validation
-    output_results = validate_gcode_geometry(tool_moves)
+    output_results = (validate_gcode_geometry(tool_moves)
+                      + validate_contour_arcs(cleanup_passes + finish_passes))
     all_validations.extend(output_results)
 
     if _has_errors(output_results):
