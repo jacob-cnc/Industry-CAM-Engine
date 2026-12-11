@@ -439,22 +439,43 @@ def _extra_cards():
 
 def test_tools_tab_ic_w_is_reachable_and_readable(win):
     from gui.components.tool_geometry_row import ToolGeometryRow
+    from tools.tool_card_data import REFERENCE_TYPE, TOOL_TYPES, is_reference_card
     from tools.tool_table_io import load_tool_table
     tt = win.tools_tab
     win.tab_widget.setCurrentWidget(tt)
-    tt.set_cards(load_tool_table(TEST_TOOL_TABLE) + _extra_cards())
+    fixture, extra = load_tool_table(TEST_TOOL_TABLE), _extra_cards()
+    # The expected cards, by identity: every fixture card and every extra card.
+    # A fixture card added later is in this set (and checked); one whose number
+    # collides with an extra card fails here instead of silently replacing it.
+    clash = {c.tool_number for c in fixture} & {c.tool_number for c in extra}
+    assert not clash, f"fixture tool numbers {sorted(clash)} collide with the extra cards"
+    expected = {c.tool_number: c for c in fixture + extra}
+    cutting = {n for n, c in expected.items() if not is_reference_card(c)}
+    # One card of every cutting tool type, so a type that disappears fails.
+    want_types = {t for t in TOOL_TYPES if t != REFERENCE_TYPE}
+    have_types = {expected[n].tool_type for n in cutting}
+    assert want_types <= have_types, f"no card of type {sorted(want_types - have_types)}"
+    tt.set_cards(fixture + extra)
     _settle()
     try:
         cards = [c for c in tt.findChildren(ToolGeometryRow) if c.isVisible()]
-        assert len(cards) >= 20
-        probs, checked = [], 0
+        shown = [c.get_data().tool_number for c in cards]
+        assert sorted(shown) == sorted(expected), (
+            f"cards shown {sorted(shown)}, expected {sorted(expected)}")
+        for card in cards:
+            data = card.get_data()
+            assert data.tool_type == expected[data.tool_number].tool_type, (
+                f"T{data.tool_number} shows type {data.tool_type!r}, "
+                f"expected {expected[data.tool_number].tool_type!r}")
+        probs, checked = [], set()
         for card in cards:
             t = card.get_data().tool_number
             ic_label = next(lb for lb in card.findChildren(QLabel) if lb.text() == "IC / W:")
-            if not card._params_container.isVisible():      # Reference tool: no insert
+            if t not in cutting:                 # Reference tool: no insert fields
+                assert not card._params_container.isVisible(), f"T{t}: Reference shows IC / W"
                 assert not ic_label.isVisible()
                 continue
-            checked += 1
+            checked.add(t)
             mine = [(f"T{t} IC / W label", ic_label), (f"T{t} IC / W field", card._ic_field)]
             others = [wd for wd in _card_widgets(card) if wd not in (ic_label, card._ic_field)]
             for name, wd in mine:
@@ -475,7 +496,7 @@ def test_tools_tab_ic_w_is_reachable_and_readable(win):
                                      f"{oo.width()}x{oo.height()} px")
             if card._ic_field.geometry().intersects(ic_label.geometry()):
                 probs.append(f"T{t}: IC / W label and field overlap")
-        assert checked >= 19
+        assert checked == cutting, f"IC / W not checked on T{sorted(cutting - checked)}"
         assert not probs, "Tools tab:\n  " + "\n  ".join(probs)
     finally:
         tt.set_cards(load_tool_table(TEST_TOOL_TABLE))
