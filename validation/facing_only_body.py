@@ -47,9 +47,10 @@ def facing_only_body_check(tool_moves, tool: ToolDef, stock: StockDef,
     # to be faced, so the face there stands at Z start and must be left:
     # beyond X start when X start is inside the bar, and beyond X end unless
     # X end is the centre (OD) / the stock OD (ID).
+    from validation.cut_regions import stock_polygon
     r_in = stock.pilot_hole_dia / 2.0 if is_id else 0.0
     R = stock.diameter / 2.0
-    work = box(r_in, stock.z_end, R, zs)
+    work = stock_polygon(stock, is_id)          # the one material model (audit 1.6)
     pts = [(m.x / 2.0, m.z) for m in tool_moves]
     body = tool_body(tool, reach_over(work, [pts]))
     name = tool_name(tool, body)

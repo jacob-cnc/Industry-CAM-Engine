@@ -1028,7 +1028,11 @@ def _comp_contour_end(plan):
 
 
 def _compute_stock_boundary(stock: StockDef) -> List[Tuple[float, float]]:
-    """Compute stock boundary rectangle coordinates (diameter, Z)."""
+    """The APPROACH ENVELOPE (diameter, Z): the bar's X extent from the back
+    face up to Z start, the approach Z. It is a motion input - the writer's
+    park retract clears it (outputs/gcode_writer._compute_safe_retract_x) -
+    and not the material: the material is models.stock.initial_material_rect
+    (audit 1.6, owner ruling 2026-12-11), whose front is the raw face."""
     if stock.mode == MachiningMode.OD:
         return [
             (0.0, stock.z_start),

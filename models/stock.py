@@ -49,12 +49,96 @@ class StockDef:
 
 
 def stock_front_z(stock) -> float:
-    """Z of the bar's front face as the engine models the stock: Z0 when the
-    operator's Z start said the face is already there (face_at_z0; z_start is
-    then approach clearance only), else Z start. One definition for the face
-    planner, the cut-region and rapid checks and the program header. Read with
-    getattr so the checks' light-weight stand-ins work too."""
-    return 0.0 if getattr(stock, "face_at_z0", False) else max(stock.z_start, 0.0)
+    """Z of the bar's raw front face, where the material really ends (audit
+    1.6). `StockDef.z_start` is the APPROACH Z only (motion clearance, never
+    below the bar's front), so it is not read for material except by a
+    StockDef built without facing settings, where Z start is the face:
+
+    - the face is already at Z0 (face_at_z0: both face operations off, or
+      Stock face Z at or below the allowance): 0;
+    - a facing-only block: its rectangle's Z start (the raw face);
+    - a profile block's facing settings: Stock face Z (owner F19 ruling,
+      issue #23: no face pass in the air between Stock face Z and a higher
+      Approach Z);
+    - no facing settings (a StockDef built directly): Z start.
+
+    One definition for the face planner, the material model
+    (initial_material_rect), the cut-region and rapid checks, the graph, the
+    DXF and the program header. Read with getattr so the checks' light-weight
+    stand-ins work too."""
+    if getattr(stock, "face_at_z0", False):
+        return 0.0
+    rect = facing_rect(stock)
+    if rect is not None:
+        return rect[2]
+    facing = getattr(stock, "facing", None)
+    if facing is not None:
+        return max(facing.stock_face_z, 0.0)
+    return max(stock.z_start, 0.0)
+
+
+def initial_material_rect(stock, mode_id: bool):
+    """The bar before the block runs, (r_in, r_out, z_back, z_front), radius
+    space, inches: from the axis (OD) or the pilot hole (ID) to the stock OD,
+    from Z end (behind it the bar goes on to the chuck; retained stock behind
+    the operation is the finished part's) to the raw front face
+    (stock_front_z). Owner ruling 2026-12-11 (audit 1.6): the WHOLE bar is raw
+    up to Stock face Z - superseding the 2026-11-12 rule that only the face
+    band stood in front of Z0. Material is then removed only by replaying the
+    program's feeds. The one initial-material model of the facing-only check,
+    the cut regions, the rapid checks, the graph, the DXF and the header."""
+    r_in = stock.pilot_hole_dia / 2.0 if mode_id else 0.0
+    return (r_in, stock.diameter / 2.0, stock.z_end, max(stock_front_z(stock), 0.0))
+
+
+def face_band(stock, mode_id: bool):
+    """(r_lo, r_hi, z_lo) of what this block faces in front of the finished
+    face, radius space, or None when it faces nothing: a facing-only block's
+    rectangle (z_lo its Z end); a profile block with Face roughing or Finish
+    with Facing, from Face limit X out to the stock OD (OD) / from the pilot
+    out to Face limit X (ID) (z_lo 0); a StockDef without facing settings, the
+    same with X start. Owner ruling 2026-12-11: the operator chooses how much
+    of the face to machine; material in front of the face outside this band
+    is legitimate leftover (leftover_face_rects), never an error, but it is
+    material for every collision check."""
+    if stock_front_z(stock) <= 0.0:
+        return None
+    r_pilot = stock.pilot_hole_dia / 2.0 if mode_id else 0.0
+    R = stock.diameter / 2.0
+    rect = facing_rect(stock)
+    if rect is not None:
+        xs, xe, _zs, ze = rect
+        lo, hi = sorted((xs / 2.0, xe / 2.0))
+        return (max(lo, r_pilot), min(hi, R), ze)
+    facing = getattr(stock, "facing", None)
+    if facing is not None and not (facing.face_roughing or facing.finish_with_facing):
+        return None
+    inner = face_inner_x(stock) / 2.0
+    lo, hi = (r_pilot, min(inner, R)) if mode_id else (max(inner, 0.0), R)
+    return (lo, hi, 0.0) if hi > lo else None
+
+
+def leftover_face_rects(stock, mode_id: bool):
+    """The material in front of the finished face that this block does not
+    face, [(r_lo, r_hi, z_lo, z_front)], radius space: the bar's front
+    (initial_material_rect) outside face_band. Leftover by the operator's
+    choice (owner ruling 2026-12-11); the collision checks name it when a
+    rapid or feed would run into it."""
+    r_in, R, _back, front = initial_material_rect(stock, mode_id)
+    band = face_band(stock, mode_id)
+    rect = facing_rect(stock)
+    z_lo = rect[3] if rect is not None else 0.0
+    if front <= z_lo:
+        return []
+    if band is None:
+        return [(r_in, R, z_lo, front)]
+    lo, hi, _z = band
+    out = []
+    if lo > r_in:
+        out.append((r_in, lo, z_lo, front))
+    if hi < R:
+        out.append((hi, R, z_lo, front))
+    return out
 
 
 def face_inner_x(stock) -> float:
