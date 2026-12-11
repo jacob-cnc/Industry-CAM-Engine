@@ -36,7 +36,7 @@ from validation.nose_clearance import NoseClearance
 from validation.polygon_builder import ValidationPolygons
 from validation.pre_planning_validator import validate_profile
 from validation.post_planning_validator import validate_all_moves
-from validation.pre_output_validator import validate_gcode_geometry
+from validation.pre_output_validator import validate_gcode_geometry, validate_contour_arcs
 from validation.facing_only_body import facing_only_body_check
 from models.tool_policy import check_facing_only_tool, check_profile_tool
 
@@ -386,7 +386,8 @@ def _execute(
         )
 
     # Step 11: Pre-output validation
-    output_results = validate_gcode_geometry(tool_moves)
+    output_results = (validate_gcode_geometry(tool_moves)
+                      + validate_contour_arcs(cleanup_passes + finish_passes))
     all_validations.extend(output_results)
 
     if _has_errors(output_results):
@@ -792,6 +793,19 @@ def _execute_facing_only(profile: ClosedProfile, stock: StockDef, tool: ToolDef,
         return ToolMove(move_type=kind, x=x, z=zt, pass_type=PassType.FINISH, pass_index=k,
                         feed=feed if kind == MoveType.FEED else 0.0)
 
+    # HAND-MATH EXCEPTION (owner-approved 2026-12-11, audit 3.3)
+    #   Computes: the finish face passes' nose centres (level + R, the clearance + R; the
+    #     levels step uniformly from Z end + the allowance to Z end, the allowed
+    #     pass-level pattern), the 45 deg pull-off (c_xs +/- pull, level + R + pull),
+    #     and the fail-closed check
+    #     below (nose centre within the X limits and at or above Z end + R; a rapid's nose
+    #     in front of Z start: centre - R >= Z start).
+    #   Kernel equivalent: kernel nose disks at each centre: lowest Z on the level / the
+    #     clearance, and no overlap with the part below Z end or the bar outside the
+    #     rectangle (kernel booleans).
+    #   Cross-checked by: tests/unit/test_hand_math_kernel.py::test_facing_only_finish_vs_kernel
+    #   To remove: place the centres by kernel offsets of the level lines and run the check
+    #     as a kernel boolean of each nose disk with the forbidden material.
     finish_passes: List[TurningPass] = []
     n = finishing_params.passes
     for k in range(n + int(finishing_params.spring_pass)):

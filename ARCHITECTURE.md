@@ -436,6 +436,9 @@ joint.1.motor-pos-cmd ──→ pid.z.command
 1. **No silent fallbacks.** If an operation fails, it raises. Never produce degraded output.
 2. **No dual implementations.** One function computes each geometric quantity.
 3. **No hand math on coordinates.** Offsets come from the kernel. Crossings come from queries.
+   The only exceptions are owner-approved, marked `HAND-MATH EXCEPTION` in the source, and
+   listed with their kernel cross-check tests in `.kiro/steering/architecture-rules.md`
+   ("Allowed Arithmetic (Owner-Approved Exceptions)"). New hand math is still forbidden.
 4. **No dead code.** Every function has callers. Every import is used.
 5. **Shapely validates every move.** Not spot-checks — every endpoint, every rapid, every feed.
 6. **Build123d produces coordinates. Shapely confirms safety. G-code writer emits.** Three systems agreeing = high confidence.

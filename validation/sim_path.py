@@ -6,7 +6,10 @@ run: cutter compensation (G41 / G42) already applied, G76 / G33 threading as
 LinuxCNC expands it, each tool change where the T word / M6 puts it. Every
 position is the CONTROLLED POINT in program (work) coordinates - the imaginary
 tip for Q1-Q8, the nose centre for Q9 - which is the same point the live
-graphic places at the DRO position. X is a radius.
+graphic places at the DRO position. X is a radius. A G43 / G49 moves that
+point by (old - new offset) with the slides still, as LinuxCNC does, so the
+first move after it starts there (cut_regions.apply_tool_length_offset, issue
+#37); with zero offsets nothing moves.
 
 Source lines: each program line is given its line number as an N word before
 interpreting (rs274 prints the N of the block that made each canonical call),
@@ -31,7 +34,7 @@ import numpy as np
 import shapely
 from shapely.geometry import LineString
 
-from validation.cut_regions import _canon_arc_points
+from validation.cut_regions import _canon_arc_points, apply_tool_length_offset
 from validation.cycle_time import _canon, prepare
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -110,7 +113,8 @@ def parse_sim_canon(canon: str, program: str = "") -> List[SimSegment]:
     pos: Optional[Point] = None
     scale = 1.0
     selected = tool = 0
-    offset: Optional[Tuple[float, float]] = None
+    offset: Optional[Tuple[float, float]] = None    # as applied since the last tool change
+    active = (0.0, 0.0)                # LinuxCNC's offset in force (kept across T M6)
     synced = False
     for raw in canon.splitlines():
         m = _CALL.match(raw)
@@ -130,8 +134,9 @@ def parse_sim_canon(canon: str, program: str = "") -> List[SimSegment]:
         elif name == "CHANGE_TOOL":
             tool, offset = selected, None
         elif name == "USE_TOOL_LENGTH_OFFSET":
-            v = _floats(args.split(",")[0])
-            offset = (v[0] * scale, v[2] * scale)
+            # the next move starts where the new offset puts the controlled point
+            pos, active = apply_tool_length_offset(pos, active, args, scale)
+            offset = active
         elif name.startswith("START_SPEED_FEED_SYNC"):
             synced = True
         elif name.startswith("STOP_SPEED_FEED_SYNC"):
