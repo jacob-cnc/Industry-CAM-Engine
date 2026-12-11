@@ -117,7 +117,9 @@ def test_multi_tool_different_offsets_per_tool(monkeypatch):
 
 
 def _strip_offsets(canon):
-    return "\n".join(ln for ln in canon.splitlines() if "USE_TOOL_LENGTH_OFFSET" not in ln)
+    """The offset calls made unknown to every parser (pre-#37 positions). The
+    lines stay, so the cycle time still books their N word's time."""
+    return canon.replace("USE_TOOL_LENGTH_OFFSET(", "IGNORED_TOOL_LENGTH_OFFSET(")
 
 
 def _zero_offsets_change_nothing(monkeypatch, canon, program="", gcode="M2\n"):
