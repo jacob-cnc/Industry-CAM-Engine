@@ -10,7 +10,7 @@ import textwrap
 from typing import List, Optional
 
 from models.results import PlanResult
-from models.moves import ToolMove, MoveType
+from models.moves import EmittedMove, ToolMove, MoveType
 from models.profile import SegmentType, CornerBreakType
 from models.tool import ToolDef, ToolDirection
 from models.program import ThreadingParams, GroovingParams, GroovePlunges, DrillingParams
@@ -83,6 +83,9 @@ class GCodeWriter:
             self.loaded_tool = None
         self._feed = None
         self._last_x_move = None
+        # Every motion line this write emits, in order (models.moves.
+        # EmittedMove): what the checks replay as the program really moves.
+        self.emitted: List[EmittedMove] = []
         # Operator notes from this write (e.g. concave fillets the tool nose
         # cannot follow). The Program tab shows them after Generate.
         self.notes: List[str] = []
@@ -424,23 +427,22 @@ class GCodeWriter:
                 if facing_only:
                     # A facing-only block's finish face pass carries its whole
                     # motion, planned on the nose and programmed as the tip, G40
-                    # (pipeline._execute_facing_only, issue #26).
+                    # (pipeline._execute_facing_only, issue #26): every planned
+                    # move emitted as validated, each labelled by what it does,
+                    # as the face passes above are (audit 1.5).
                     label = ("Spring pass (repeat final face pass)" if p.is_spring_pass
                              else f"Finish face pass {pass_number + 1}")
                     lines.append(f"; {label}")
-                    whats = ("clearance Z over X end", "feed down at X end",
-                             "face cut to X start", "45 deg pull-off", "clearance Z")
-                    if len(p.moves) != len(whats):
-                        # A plain zip would silently drop or never emit a move
-                        # the pipeline validated (audit 1.5).
-                        raise ValueError(
-                            f"{label} has {len(p.moves)} moves; the writer emits a "
-                            f"facing-only finish pass as exactly {len(whats)} "
-                            f"({', '.join(whats)}). Writing it would drop or invent "
-                            "motion, so no program is written. This is an engine "
-                            "fault, not a settings problem - report it with this "
-                            "program's inputs.")
-                    for move, what in zip(p.moves, whats, strict=True):
+                    for k, move in enumerate(p.moves):
+                        if move.move_type != MoveType.RAPID:
+                            what = ("feed down at X end" if abs(move.x - self._x) < 1e-9
+                                    else "face cut to X start")
+                        elif k == 0:
+                            what = "clearance Z over X end"
+                        elif abs(move.x - self._x) > 1e-9 and abs(move.z - self._z) > 1e-9:
+                            what = "45 deg pull-off"
+                        else:
+                            what = "clearance Z"
                         line = self._emit_move(move, f"{label}: {what}")
                         if line:
                             lines.append(line)
@@ -602,14 +604,27 @@ class GCodeWriter:
                 return ""
 
         if move.move_type == MoveType.RAPID:
-            return self._rapid(move.x, move.z, comment)
+            line = self._rapid(move.x, move.z, comment)
         elif move.move_type == MoveType.FEED:
-            return self._feed_line(move.x, move.z, move.feed, comment)
+            line = self._feed_line(move.x, move.z, move.feed, comment)
         elif move.move_type in (MoveType.ARC_CW, MoveType.ARC_CCW):
-            return self._arc(move, comment)
+            line = self._arc(move, comment)
         elif move.move_type == MoveType.DWELL:
             return self._dwell(move.feed, comment)
-        return ""
+        else:
+            return ""
+        self._record_planned(move)
+        return line
+
+    def _record(self, move: ToolMove, comment: str) -> None:
+        """Note an emitted motion line (self.emitted)."""
+        if hasattr(self, "emitted"):
+            self.emitted.append(EmittedMove(move, comment, False))
+
+    def _record_planned(self, move: ToolMove) -> None:
+        """The motion line just emitted is this planned move (_emit_move)."""
+        if getattr(self, "emitted", None):
+            self.emitted[-1] = EmittedMove(move, self.emitted[-1].comment, True)
 
     def _rapid(self, x: float, z: float, comment: str) -> str:
         """Emit G00 — always shows both X and Z."""
@@ -620,6 +635,7 @@ class GCodeWriter:
             self._last_x_move = "rapid"
         self._x = x
         self._z = z
+        self._record(ToolMove(MoveType.RAPID, x, z), comment)
         return self._line(line, comment)
 
     def _dwell(self, seconds: float, comment: str) -> str:
@@ -638,6 +654,7 @@ class GCodeWriter:
             self._last_x_move = "feed"
         self._x = x
         self._z = z
+        self._record(ToolMove(MoveType.FEED, x, z, feed=feed), comment)
         return self._line(parts, comment)
 
     def _arc(self, move: ToolMove, comment: str) -> str:
@@ -670,6 +687,7 @@ class GCodeWriter:
             self._last_x_move = "arc"
         self._x = move.x
         self._z = move.z
+        self._record(move, comment)
         return self._line(parts, comment)
 
     def _safe_retract_to_park(
@@ -767,6 +785,7 @@ class GCodeWriter:
         else:
             # OD: find the maximum X (largest stock diameter) in the Z range
             extreme_x = 0.0
+            found = False
             for i in range(len(stock_boundary) - 1):
                 x1, z1 = stock_boundary[i]
                 x2, z2 = stock_boundary[i + 1]
@@ -775,6 +794,7 @@ class GCodeWriter:
                 if seg_z_max < z_min - TOLERANCE or seg_z_min > z_max + TOLERANCE:
                     continue
                 extreme_x = max(extreme_x, x1, x2)
+                found = True
             # Close the polygon
             if len(stock_boundary) >= 2:
                 x1, z1 = stock_boundary[-1]
@@ -783,6 +803,16 @@ class GCodeWriter:
                 seg_z_max = max(z1, z2)
                 if not (seg_z_max < z_min - TOLERANCE or seg_z_min > z_max + TOLERANCE):
                     extreme_x = max(extreme_x, x1, x2)
+                    found = True
+            if not found:
+                # No stock in the retract's Z range (the tool is already in
+                # front of the stock envelope, e.g. an OD facing-only block at
+                # its clearance Z): stay at this X, rise straight to park Z,
+                # then X to park - the empty-boundary case above. Owner ruling
+                # 2026-12-14 (PR #50, option B): retracting to X0 + clearance
+                # here sent the tool across the whole face, through the face
+                # material the block leaves. ID keeps its path.
+                return self._x
 
             return extreme_x + clearance
 
@@ -812,7 +842,17 @@ class GCodeWriter:
         return self._line("M1", f"Optional stop - {where}")
 
     def _line(self, content: str, comment: str = "") -> str:
-        """Format a G-code line with N-number and semicolon comment."""
+        """Format a G-code line with N-number and semicolon comment. A line
+        that loads a tool (T M6) or sets / cancels its length offset (G43 /
+        G49) is noted in self.emitted: it moves the controlled point."""
+        if getattr(self, "emitted", None) is not None:
+            words = content.split()
+            tool = next((w for w in words if w[:1] == "T" and w[1:].isdigit()), None)
+            if tool is not None and "M6" in words:
+                self.emitted.append(EmittedMove(None, comment, False, "tool", int(tool[1:])))
+            for code in ("G49", "G43"):
+                if code in words:
+                    self.emitted.append(EmittedMove(None, comment, False, code))
         line = f"N{self._n} {content}"
         if comment:
             line += f"  ; {comment}"

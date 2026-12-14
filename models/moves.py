@@ -6,6 +6,7 @@ Zero external dependencies.
 
 from dataclasses import dataclass
 from enum import Enum
+from typing import Optional
 
 
 class MoveType(Enum):
@@ -50,3 +51,20 @@ class ToolMove:
     center_k: float = 0.0
     pass_type: PassType = PassType.ROUGH
     pass_index: int = 0
+
+
+@dataclass(frozen=True)
+class EmittedMove:
+    """One motion or tool-offset line the G-code writer emitted, in program
+    order (outputs/gcode_writer.GCodeWriter.emitted). A motion line: the move
+    (X DIAMETER, Z, inches), the line's comment, and whether it is a planned
+    move of the PlanResult (False: motion the writer adds itself - the park
+    move, the return-to-park retract). A tool line: move None, `event`
+    "tool" (T M6, `tool` the tool number), "G43" or "G49" - where LinuxCNC
+    changes the tool-length offset and so moves the controlled point. The
+    facing-only check replays exactly this (audit 1.5, PR #50 review)."""
+    move: Optional[ToolMove]
+    comment: str
+    planned: bool
+    event: str = ""
+    tool: int = 0

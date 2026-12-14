@@ -237,17 +237,28 @@ def test_nose_stays_in_the_rectangle_and_finishes_it_exactly(side, q, feed, allo
 
 @pytest.mark.parametrize("side", list(SIDES))
 @pytest.mark.parametrize("change", ["extra move", "missing move"])
-def test_writer_refuses_a_finish_face_pass_with_another_move_count(side, change):
-    """Audit 1.5: the writer labels a facing-only finish pass's 5 moves; a pass
-    with more or fewer is an engine fault, never a silently shortened program."""
+def test_writer_emits_every_planned_move_of_a_finish_face_pass(side, change):
+    """Audit 1.5: a facing-only finish pass is emitted move by move, each
+    labelled by what it does - no fixed list of 5 for a sixth move to be
+    dropped against (or a missing one invented): the G-code is the motion
+    the checks judged."""
     res, _tool = _run(side)
     plan = res.plan_result
     p = plan.finish_passes[0]
-    moves = list(p.moves) + [p.moves[-1]] if change == "extra move" else list(p.moves)[:-1]
+    whats = ["clearance Z over X end", "feed down at X end", "face cut to X start",
+             "45 deg pull-off", "clearance Z"]
+    if change == "extra move":
+        moves = list(p.moves) + [dataclasses.replace(p.moves[-1], z=p.moves[-1].z + 0.05)]
+        whats.append("clearance Z")
+    else:
+        moves, whats = list(p.moves)[:-1], whats[:-1]
     bad = dataclasses.replace(plan, finish_passes=[dataclasses.replace(p, moves=moves)]
                               + list(plan.finish_passes[1:]))
-    with pytest.raises(ValueError, match=f"has {len(moves)} moves.*exactly 5.*engine fault"):
-        GCodeWriter().write(bad)
+    lines = [ln for ln in GCodeWriter().write(bad).splitlines() if "; Finish face pass 1: " in ln]
+    assert [ln.split("; Finish face pass 1: ")[1] for ln in lines] == whats
+    from models.gcode_format import coord_text
+    assert [ln.split()[2:4] for ln in lines] == [
+        [f"X{coord_text(m.x, 'inch')}", f"Z{coord_text(m.z, 'inch')}"] for m in moves]
 
 
 @pytest.mark.parametrize("side", list(SIDES))
@@ -496,13 +507,16 @@ def test_tier2_feeds_remove_the_cut_not_the_run_out_envelope(monkeypatch):
     SUCCESS. Feeds remove the body's cut, rapids are tested with its contact,
     as in every other replay: refused, saying what was assumed."""
     import validation.material_sweep as ms
+    import validation.rapid_collision as rc
     from validation.tool_body import tool_body
     tool = dataclasses.replace(_insert_tool("od", 2), insert_shape="", insert_ic=0.0,
                                front_angle=60.0, back_angle=120.0, nose_radius=0.016)
-    seen = []
-    real = ms.run_material
-    monkeypatch.setattr(ms, "run_material", lambda stock, moves: seen.extend(moves)
-                        or real(stock, moves))
+    seen, replayed = [], []
+    real, real_sweep = ms.run_material, rc._sweep
+    monkeypatch.setattr(ms, "run_material", lambda stock, moves, **kw: seen.extend(moves)
+                        or real(stock, moves, **kw))
+    monkeypatch.setattr(rc, "_sweep", lambda t, pts, b: replayed.append(b)
+                        or real_sweep(t, pts, b))
     res = _run_tool("od", tool, feed=FaceFeed.X, xs=1.4, xe=0.4)
     assert res.plan_result is None
     msg = _errors(res)
@@ -510,11 +524,13 @@ def test_tier2_feeds_remove_the_cut_not_the_run_out_envelope(monkeypatch):
     assert "filling its edge angles (I60 J120) all the way back" in msg
     body = tool_body(tool, 1.0)
     feeds = [o for kind, o, _p in seen if kind == "feed"]
-    rapids = [o for kind, o, _p in seen if kind == "rapid"]
-    assert feeds and rapids
+    assert feeds and all(o is None for kind, o, _p in seen if kind == "rapid")
     from validation.material_sweep import outline_polygon
     assert all(outline_polygon(o).symmetric_difference(body.cut).area < 1e-9 for o in feeds)
-    assert all(not outline_polygon(o).difference(body.cut).is_empty for o in rapids)
+    # rapids are the gate's replay (audit 1.5): the body's contact, which runs
+    # out past the cut; feeds there remove the same cut
+    assert any(not b.difference(body.cut).is_empty for b in replayed)
+    assert any(b.symmetric_difference(body.cut).area < 1e-9 for b in replayed)
 
 
 def test_a_custom_tool_with_its_width_uses_its_true_shape():

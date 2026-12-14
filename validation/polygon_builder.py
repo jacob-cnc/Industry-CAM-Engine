@@ -58,6 +58,12 @@ class ValidationPolygons:
         return cls(finished_part_poly, finish_allowance_poly, material_to_rough_poly)
 
     @classmethod
+    def from_finished_part(cls, finished_part_poly: Polygon) -> 'ValidationPolygons':
+        """A block planned without zones (a facing-only block, audit 1.5): its
+        finished part only, no finish allowance or roughing zone."""
+        return cls(finished_part_poly, Polygon(), Polygon())
+
+    @classmethod
     def _build_polygon(cls, edges: List['EdgeData']) -> Polygon:
         """Convert boundary edges to a Shapely Polygon.
 

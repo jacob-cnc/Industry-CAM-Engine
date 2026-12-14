@@ -77,6 +77,25 @@ for pass in all_passes:
         assert not finished_part_poly.contains(Point(end_x_r, end_z))
 ```
 
+**Facing-only blocks (Profile Off) take the same gates (audit 1.5, 2026-12-14).**
+There are no zones, so Gate 2 runs on the block's finished part
+(`cut_regions.part_polygon`: the bar behind Z end and the ring beyond an X
+start inside the bar) via `ValidationPolygons.from_finished_part`. The block
+runs G40 throughout, so Gate 2's nose model also judges every move
+(`post_planning_validator.nose_gouges`). Then `validation/facing_only_body`:
+the insert body's feed checks (the face outside the rectangle, rubs), and the
+program rapid gate's own replay (`rapid_collision._replay` with
+`check_rapids`' inputs, on the printed coordinates) for rapids and leftover
+feeds. Both run on the block's motion exactly as the writer writes it
+(`GCodeWriter.emitted`: the planned moves plus the park move and
+return-to-park retract the writer adds, and its T M6 / G43 / G49 lines; PR #50
+review), with the tool-length offsets the gate runs with (the active tool
+table online via the Generate's `hal/machine_config` config, zero offline):
+each G43 / G49 moves the controlled point by `cut_regions.apply_tool_length_offset`,
+the gate's own rule. So the block judges the same motion the program gate does. Every contact is judged by the gate's rule
+(`rapid_collision.contact`: deeper than HIT_ERROR .003). `material_sweep.GRAZE`
+(.004) is the Run-tab display's only.
+
 ### Gate 3: Pre-Output (G-code geometry)
 - No zero-length moves
 - Arc endpoint-to-center distance matches radius within 0.00283"

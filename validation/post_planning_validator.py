@@ -316,6 +316,23 @@ def _densify_arc_move(
     return segments
 
 
+def nose_gouges(moves: List[ToolMove], tool, finished_part, *,
+                boundary_tol: float = 0.0002) -> List[ValidationResult]:
+    """Gate 2's nose model (_nose_check) on EVERY move, for motion that runs
+    with cutter comp off from start to end, so the nose path is the planned
+    one: a facing-only block (G40 throughout, programmed as the imaginary
+    tip; audit 1.5). validate_all_moves judges the tip and only WAIVES on the
+    nose; on a block with no comp-on contour this flags a nose that enters the
+    part however the tip lies (a tip on the far side of the nose from the
+    part). Same tolerance as validate_all_moves."""
+    out: List[ValidationResult] = []
+    prev_x = prev_z = None
+    for i, move in enumerate(moves):
+        out.extend(_nose_check(i, move, prev_x, prev_z, tool, finished_part, boundary_tol))
+        prev_x, prev_z = move.x, move.z
+    return out
+
+
 def _nose_check(i, move, prev_x, prev_z, tool, finished_part, tol):
     """Gouge check for a comp-OFF move: the nose circle (centre = imaginary tip
     + nose_centre_offset) swept from the previous point to this one must stay
