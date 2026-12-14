@@ -55,8 +55,10 @@ def export(plan_result: PlanResult, path: str) -> None:
     # Draw zone polygons
     _draw_zone_polygons(msp, plan_result)
 
-    # Draw stock boundary
-    _draw_polygon(msp, plan_result.stock_boundary, "STOCK")
+    # Draw the bar (the one material model, audit 1.6), not stock_boundary:
+    # that is the approach envelope up to Z start the writer's park retract
+    # clears, not the material
+    _draw_polygon(msp, _material_outline(plan_result), "STOCK")
 
     # Draw profile from segments
     _draw_profile(msp, plan_result)
@@ -136,15 +138,28 @@ def _draw_zone_polygons(msp, pr: PlanResult) -> None:
     _draw_polygon(msp, pr.material_to_rough_boundary, "ZONES_MTR")
     _draw_polygon(msp, pr.finish_allowance_boundary, "ZONES_FIN_ALLOWANCE")
 
-    # True face zone: derived from stock and fin_allowance
+    # True face zone: the block's face band up to the raw face (models.stock,
+    # audit 1.6), as the graph shades it; none when the block faces nothing
+    from models.profile import MachiningMode
+    from models.stock import face_band, initial_material_rect
+    mode_id = pr.mode == MachiningMode.ID
     fin_r = pr.roughing_params.fin_allowance / 2.0
-    true_face = [
-        (0.0, fin_r),
-        (pr.stock.diameter, fin_r),
-        (pr.stock.diameter, pr.stock.z_start),
-        (0.0, pr.stock.z_start),
-    ]
-    _draw_polygon(msp, true_face, "ZONES_TRUE_FACE")
+    band = face_band(pr.stock, mode_id)
+    front = initial_material_rect(pr.stock, mode_id)[3]
+    if band is not None and front > fin_r + 0.0001:
+        lo, hi, z_lo = band
+        z_bot = z_lo if mode_id else max(z_lo, fin_r)
+        true_face = [(2 * lo, z_bot), (2 * hi, z_bot), (2 * hi, front), (2 * lo, front)]
+        _draw_polygon(msp, true_face, "ZONES_TRUE_FACE")
+
+
+def _material_outline(pr: PlanResult):
+    """The bar before the block runs, (diameter, Z) corners
+    (models.stock.initial_material_rect)."""
+    from models.profile import MachiningMode
+    from models.stock import initial_material_rect
+    r_in, r_out, z_back, z_front = initial_material_rect(pr.stock, pr.mode == MachiningMode.ID)
+    return [(2 * r_in, z_front), (2 * r_out, z_front), (2 * r_out, z_back), (2 * r_in, z_back)]
 
 
 def _draw_profile(msp, pr: PlanResult) -> None:

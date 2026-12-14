@@ -237,7 +237,11 @@ def test_entry_corner_sliver_matches_a_swept_nose(deg, nose):
 
 
 def test_x_start_between_the_chamfer_and_the_stock():
-    res, _tool_ = _generate(0.010, "offset_contour", x_start=1.3)
+    """With the face already at Z0. With stock in front of Z0 (Z start .05)
+    this X start leaves the unfaced ring Ø1.100-Ø1.300 for roughing, which the
+    owner ruling 2026-12-14 refuses before planning
+    (validation/pre_planning_validator.validate_face_band_reaches_profile)."""
+    res, _tool_ = _generate(0.010, "offset_contour", z_start=0.0, x_start=1.3)
     for p in _contour_passes(res.plan_result):
         cc = p.comp_contour
         assert not cc.collinear and cc.entry[0] == pytest.approx(cc.start[0], abs=1e-9)
