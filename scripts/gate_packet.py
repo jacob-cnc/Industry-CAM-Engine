@@ -43,19 +43,18 @@ MACHINE_FILES = re.compile(
     r"|hal/(?!mock_backend\.py$)[^/]+\.py|rtcomp/.+"
     r"|[^/]+\.sh)$")
 # r2.1: "kiro-review" is an independent Kiro reviewer and counts for a kiro-authored PR.
-# One whole line (at most 3 spaces of indent, so not a quote, list item or indented code):
+# The first line of a top-level paragraph (see signatures()), in one of these forms:
 #   Reviewed: <agent> @ <sha>                      canonical (docs/REVIEW_CHECKLIST.md)
 #   Reviewed: <agent> (<model>) @ <sha>            older forms, still in use on signed PRs
 #   Reviewed: <agent>, <model> @ <sha>
 #   Reviewed: <agent> @ <sha> (<model>)
 # <sha> is 7-40 hex digits; reviews_at / review_links require it to be a prefix of the head.
+# The model tag allows no Markdown punctuation, so nothing on the line can open a code span.
 REVIEWED = re.compile(
     r" {0,3}Reviewed:[ \t]*(kiro-review|kiro|codex|claude)"
-    r"(?:[ \t]*\([^()\n]*\)|[ \t]*,[ \t]*[\w.\-]+)?"
+    r"(?:[ \t]*\([\w. \-]*\)|[ \t]*,[ \t]*[\w.\-]+)?"
     r"[ \t]*@[ \t]*([0-9a-f]{7,40})"
-    r"(?:[ \t]+\([^()\n]*\))?[ \t]*", re.I)
-# A fenced code block opens and closes with 3+ backticks or tildes (CommonMark).
-FENCE = re.compile(r" {0,3}(`{3,}|~{3,})")
+    r"(?:[ \t]+\([\w. \-]*\))?[ \t]*", re.I)
 # Only comments from people with write access count. Every agent posts through the
 # owner's account, so this keeps outsiders out; it cannot tell the agents apart,
 # which is why each one signs its own name in the Reviewed line.
@@ -135,25 +134,245 @@ def extract_checklist(body: str) -> list[str]:
     return items
 
 
-def signatures(body: str) -> list[tuple[str, str]]:
-    """(agent, sha) for each Reviewed line in a comment body (see REVIEWED).
+# --- Signatures: only a visible top-level paragraph counts ------------------------
+# signatures() runs a small CommonMark block scanner modelled on cmark's blocks.c
+# (GitHub renders comments with cmark-gfm): block quotes and list items (with lazy
+# paragraph continuation and the empty-item rule), fenced code at any nesting,
+# indented code, the seven HTML block kinds, ATX and setext headings, thematic
+# breaks and paragraphs. It fails closed: anything it does not model (a tab in the
+# body), raw HTML left open (e.g. <details>) or an HTML comment left unclosed before
+# a signature means that signature and every later one do not count.
+# shortcut: inline HTML is found with a left-to-right code-span-aware scan, not a full
+# inline parser; contrived link/HTML/backtick mixes may over- or under-count tags.
+_TAG_ATTR = r"""(?:\s+[A-Za-z_:][\w.:-]*(?:\s*=\s*(?:[^\s"'=<>`]+|'[^']*'|"[^"]*"))?)"""
+_OPEN_TAG = re.compile(r"<([A-Za-z][A-Za-z0-9-]*)%s*\s*(/?)>" % _TAG_ATTR)
+_CLOSE_TAG = re.compile(r"</([A-Za-z][A-Za-z0-9-]*)\s*>")
+_AUTOLINK = re.compile(r"<(?:[A-Za-z][A-Za-z0-9.+-]{1,31}:[^\s<>]*"
+                       r"|[\w.!#$%&'*+/=?^`{|}~-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*)>")
+_VOID_TAGS = frozenset("area base br col embed hr img input link meta param source track wbr".split())
+_HTML1 = re.compile(r"<(?:script|pre|style|textarea)(?:\s|>|$)", re.I)
+_HTML1_END = re.compile(r"</(?:script|pre|style|textarea)>", re.I)
+_HTML6 = re.compile(
+    r"</?(?:address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd"
+    r"|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset"
+    r"|h[1-6]|head|header|hr|html|iframe|legend|li|link|main|menu|menuitem|nav|noframes|ol"
+    r"|optgroup|option|p|param|search|section|summary|table|tbody|td|tfoot|th|thead|title|tr"
+    r"|track|ul)(?:\s|/?>|$)", re.I)
+_ATX = re.compile(r"#{1,6}(?:[ \t]|$)")
+_THEMATIC = re.compile(r"(?:(?:\*[ \t]*){3,}|(?:-[ \t]*){3,}|(?:_[ \t]*){3,})")
+_SETEXT = re.compile(r"(?:=+|-+)[ \t]*")
+_LIST_MARKER = re.compile(r"[-+*]|(\d{1,9})[.)]")
+_TABLE_DELIM = re.compile(r" {0,3}\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*")
 
-    A line inside a fenced code block or an HTML comment, or quoted with `>`, is
-    someone showing or quoting a signature, not signing, so it does not count."""
-    body = re.sub(r"<!--.*?-->", "", (body or "").replace("\r\n", "\n"), flags=re.S)
-    out, fence = [], None
-    for line in body.split("\n"):
-        f = FENCE.match(line)
-        if fence:
-            if f and f.group(1)[0] == fence[0] and len(f.group(1)) >= len(fence) and not line[f.end():].strip():
-                fence = None
+
+def _scan_html(text: str, state: dict, inline: bool) -> None:
+    """Track raw HTML that could hide or wrap later text: open tags and comments.
+
+    inline=True for paragraph and heading text: backslash escapes, code spans and
+    autolinks are skipped first, as CommonMark reads them left to right."""
+    i, n = 0, len(text)
+    while i < n:
+        c = text[i]
+        if inline and c == "\\":
+            i += 2
             continue
-        if f:
-            fence = f.group(1)
+        if inline and c == "`":
+            j = i
+            while j < n and text[j] == "`":
+                j += 1
+            close = re.compile(r"(?<!`)%s(?!`)" % ("`" * (j - i))).search(text, j)
+            i = close.end() if close else j
             continue
-        m = REVIEWED.fullmatch(line)
-        if m:
-            out.append((m.group(1).lower(), m.group(2).lower()))
+        if c == "<":
+            if text.startswith("<!--", i):
+                end = text.find("-->", i + 4)
+                if end < 0:
+                    state["hidden"] = True
+                    return
+                i = end + 3
+                continue
+            m = (_AUTOLINK.match(text, i) if inline else None) or _OPEN_TAG.match(text, i)
+            if m and m.re is _OPEN_TAG:
+                name = m.group(1).lower()
+                if not m.group(2) and name not in _VOID_TAGS:
+                    state["open"][name] = state["open"].get(name, 0) + 1
+            elif not m:
+                m = _CLOSE_TAG.match(text, i)
+                if m and state["open"].get(m.group(1).lower()):
+                    state["open"][m.group(1).lower()] -= 1
+            if m:
+                i = m.end()
+                continue
+        i += 1
+
+
+def _html_block_start(s: str, after_paragraph: bool) -> int:
+    """CommonMark HTML block kind 1-7 that `s` starts, or 0. Kind 7 cannot interrupt a paragraph."""
+    if _HTML1.match(s):
+        return 1
+    for kind, prefix in ((2, "<!--"), (5, "<![CDATA["), (3, "<?")):
+        if s.startswith(prefix):
+            return kind
+    if re.match(r"<![A-Za-z]", s):
+        return 4
+    if _HTML6.match(s):
+        return 6
+    m = _OPEN_TAG.match(s) or _CLOSE_TAG.match(s)
+    if m and not after_paragraph and not s[m.end():].strip():
+        return 7
+    return 0
+
+
+def _html_block_ends(kind: int, line: str) -> bool:
+    if kind == 1:
+        return bool(_HTML1_END.search(line))
+    return {2: "-->", 3: "?>", 4: ">", 5: "]]>"}.get(kind, "\0") in line
+
+
+def signatures(body: str) -> list[tuple[str, str]]:
+    """(agent, sha) for each signature in a comment body.
+
+    A signature is a REVIEWED line that is the first line of a top-level
+    paragraph, as GitHub renders the comment: not in a code block, HTML block or
+    comment, block quote or list item (lazy continuation included), not a heading
+    or table, and with no raw HTML left open before it. Anything else is someone
+    showing or quoting a signature, not signing, so it does not count."""
+    text = (body or "").replace("\r\n", "\n").replace("\r", "\n")
+    out: list[tuple[str, str]] = []
+    state: dict = {"open": {}, "hidden": False}
+    stack: list[list] = []      # ["q"] block quote | ["i", content indent, has a child]
+    leaf = None                 # None | "para" | "icode" | ("fence", char, length) | ("html", kind)
+    para: list[str] = []
+    para_top = heading = False
+
+    def close_leaf():
+        nonlocal leaf, para, heading
+        if leaf == "para":
+            if (para_top and not heading and not state["hidden"] and not any(state["open"].values())
+                    and not (len(para) > 1 and _TABLE_DELIM.fullmatch(para[1]))):
+                m = REVIEWED.fullmatch(para[0])
+                if m:
+                    out.append((m.group(1).lower(), m.group(2).lower()))
+            _scan_html("\n".join(para), state, inline=True)
+            para, heading = [], False
+        elif isinstance(leaf, tuple) and leaf[0] == "html" and leaf[1] in (2, 3, 4, 5):
+            state["hidden"] = True          # ended by its container or the end, not by its own end marker
+        leaf = None
+
+    def settle(depth: int):
+        """Close the open leaf and every container below `depth` before a new block."""
+        close_leaf()
+        del stack[depth:]
+        if stack and stack[-1][0] == "i":
+            stack[-1][2] = True
+
+    for ln in text.split("\n"):
+        if "\t" in ln:
+            return out                      # tab stops are not modelled: fail closed from here
+        pos = matched = 0
+        for c in stack:
+            rest = ln[pos:]
+            sp = len(rest) - len(rest.lstrip(" "))
+            if c[0] == "q":
+                if sp > 3 or rest[sp:sp + 1] != ">":
+                    break
+                pos += sp + 1 + (rest[sp + 1:sp + 2] == " ")
+            elif sp >= c[1]:
+                pos += c[1]
+            elif not rest.strip() and c[2]:
+                pos = len(ln)
+            else:
+                break
+            matched += 1
+        all_matched = matched == len(stack)
+        rest = ln[pos:]
+        sp = len(rest) - len(rest.lstrip(" "))
+        blank = not rest.strip()
+
+        if all_matched and isinstance(leaf, tuple):
+            if leaf[0] == "fence":
+                if sp <= 3 and re.fullmatch(r"%s{%d,}[ \t]*" % (re.escape(leaf[1]), leaf[2]), rest[sp:]):
+                    leaf = None
+                continue
+            if leaf[1] in (6, 7) and blank:
+                leaf = None
+                continue
+            if leaf[1] != 2:
+                _scan_html(rest, state, inline=False)
+            if _html_block_ends(leaf[1], rest):
+                leaf = None
+            continue
+        if all_matched and leaf == "icode":
+            if sp >= 4 or blank:
+                continue
+            close_leaf()
+
+        maybe_lazy = leaf == "para"
+        after_para = all_matched and leaf == "para"
+        depth, opened, handled = matched, False, False
+        while True:
+            rest = ln[pos:]
+            sp = len(rest) - len(rest.lstrip(" "))
+            s, blank = rest[sp:], not rest.strip()
+            if sp >= 4:
+                if not maybe_lazy and not blank:
+                    settle(depth)
+                    leaf, handled = "icode", True
+                break
+            if s.startswith(">"):
+                settle(depth)
+                stack.append(["q"])
+                depth, opened, after_para = len(stack), True, False
+                pos += sp + 1 + (s[1:2] == " ")
+                continue
+            fence = re.match(r"(`{3,})[^`]*$|(~{3,})", s)
+            kind = 0 if fence or _ATX.match(s) else _html_block_start(s, after_para)
+            if fence or _ATX.match(s) or kind:
+                settle(depth)
+                if fence:
+                    run = fence.group(1) or fence.group(2)
+                    leaf = ("fence", run[0], len(run))
+                elif kind:
+                    if kind != 2:
+                        _scan_html(s, state, inline=False)
+                    leaf = None if _html_block_ends(kind, s[1:]) else ("html", kind)
+                else:
+                    _scan_html(s, state, inline=True)
+                handled = True
+                break
+            if after_para and _SETEXT.fullmatch(s):
+                heading = True
+                close_leaf()
+                handled = True
+                break
+            if _THEMATIC.fullmatch(s):
+                settle(depth)
+                handled = True
+                break
+            m = _LIST_MARKER.match(s)
+            after = s[m.end():] if m else ""
+            if m and (not after or after[0] == " ") and not (
+                    after_para and (not after.strip() or (m.group(1) and int(m.group(1)) != 1))):
+                spaces = len(after) - len(after.lstrip(" "))
+                width = m.end() + (1 if not after.strip() or spaces >= 5 else spaces)
+                settle(depth)
+                stack.append(["i", sp + width, False])
+                depth, opened, after_para = len(stack), True, False
+                pos = len(ln) if not after.strip() else pos + sp + width
+                continue
+            break
+        if handled:
+            continue
+        if leaf == "para" and not blank and not opened:
+            para.append(rest)               # continuation, or lazy continuation of a nested paragraph
+            continue
+        if blank:                           # a blank line adds no child to a list item
+            close_leaf()
+            del stack[depth:]
+            continue
+        settle(depth)
+        leaf, para, para_top = "para", [rest], not stack
+    close_leaf()
     return out
 
 

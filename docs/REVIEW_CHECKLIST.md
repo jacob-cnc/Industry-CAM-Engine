@@ -37,8 +37,11 @@ Model: gpt-5.6-sol
 ```
 
 The reviewer name is one of `kiro`, `kiro-review`, `codex`, `claude`. The
-`Reviewed:` line must be a line of its own, not inside a code block, a `>`
-quote or a list item; those count as quoting a signature, not signing.
+`Reviewed:` line must start a top-level paragraph as GitHub renders it: a blank
+line before it, and not inside a code block, an HTML block or comment, a
+`<details>` or other open HTML tag, a `>` quote or a list item. Anything else
+counts as quoting a signature, not signing. The script fails closed: when it
+cannot tell (for example a tab anywhere above the line), it does not count it.
 `scripts/gate_packet.py` also accepts the older forms still on signed PRs:
 `Reviewed: kiro-review (gpt-5.6-sol) @ <sha>`,
 `Reviewed: kiro-review, gpt-5.6-sol @ <sha>`,

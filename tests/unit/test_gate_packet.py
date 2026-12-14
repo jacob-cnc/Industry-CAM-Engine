@@ -65,7 +65,7 @@ def test_reviews_count_only_at_the_head_commit():
 
 
 def test_independent_kiro_reviewer_signature_is_read_whole():
-    current, _ = gp.reviews_at([_c("no blockers\nReviewed: kiro-review @ abc1234")], "abc1234ff")
+    current, _ = gp.reviews_at([_c("no blockers\n\nReviewed: kiro-review @ abc1234")], "abc1234ff")
     assert current == ["kiro-review"]
 
 
@@ -108,9 +108,61 @@ def test_a_line_that_is_not_a_signature_at_the_head_does_not_count(body, stale):
     assert gp.review_links([dict(_c(body), url="u")], HEAD) == []
 
 
-def test_a_signature_after_a_closed_code_block_counts():
-    body = f"```\nReviewed: codex @ {HEAD}\n```\n\nReviewed: kiro-review (gpt-5.6-sol) @ {HEAD}\n"
+SIG = f"Reviewed: kiro-review @ {HEAD}"
+# Each renders the signature as code, hidden, quoted, nested, or not as a paragraph of
+# its own (checked against GitHub's Markdown API, gfm mode, 2026-12-14).
+HIDDEN_OR_NESTED = {
+    "list item fence (re-review of 2d96706)": f"- ```text\n  {SIG}\n  ```",
+    "unclosed HTML comment (re-review of 2d96706)": f"<!--\n{SIG}\n",
+    "ordered list fence": f"1. ```\n   {SIG}\n   ```",
+    "nested list fence": f"- a\n\n  - ~~~ text\n    {SIG}\n    ~~~",
+    "list fence across a blank line": f"- ```\n\n  {SIG}\n  ```",
+    "quote fence": f"> ```\n> {SIG}\n> ```",
+    "list in a quote fence": f"> - ```\n>   {SIG}",
+    "fence closed only by a longer run": f"````\n```\n\n{SIG}\n````",
+    "fence after an empty list item": f"-\n\n  ```\n\n{SIG}",
+    "lazy line in a list item": f"- looks fine\n{SIG}",
+    "lazy line in a quote": f"> looks fine\n{SIG}",
+    "indented in a list item": f"- note\n\n  {SIG}",
+    "comment opened in a list item": f"- <!--\n{SIG}\n",
+    "details block": f"<details>\n\n{SIG}\n\n</details>",
+    "pre block": f"<pre>\n\n{SIG}\n\n</pre>",
+    "div block": f"<div>\n{SIG}\n</div>",
+    "setext heading": f"{SIG}\n---",
+    "table header": f"{SIG}\n|-|",
+    "continues a paragraph": f"Looks good.\n{SIG}",
+}
+
+
+@pytest.mark.parametrize("body", HIDDEN_OR_NESTED.values(), ids=HIDDEN_OR_NESTED.keys())
+def test_a_signature_github_does_not_show_as_a_top_level_paragraph_does_not_count(body):
+    assert gp.signatures(body) == []
+    assert gp.reviews_at([_c(body)], HEAD) == ([], [])
+    assert gp.review_links([dict(_c(body), url="u")], HEAD) == []
+
+
+@pytest.mark.parametrize("body", [
+    f"```\nReviewed: codex @ {HEAD}\n```\n\n{SIG}\n",
+    f"- a list\n- of notes\n\n{SIG}\n",
+    f"> quoted\n\n{SIG}\n",
+    f"<details>\n\nlog\n\n</details>\n\n{SIG}\n",
+    f"<!-- note -->\n\n{SIG}\n",
+    f"## Verdict\n{SIG}\nModel: gpt-5.6-sol\n",
+    f"Authored `jacob-cnc <jacob-cnc@users.noreply.github.com>`.\n\n{SIG}\r\n",
+])
+def test_a_signature_after_closed_blocks_counts(body):
     assert gp.reviews_at([_c(body)], HEAD) == (["kiro-review"], [])
+
+
+def test_a_comment_left_open_anywhere_stops_counting():
+    """GitHub shows this one (an unclosed inline `<!--` is literal text), but the
+    scanner does not model when a browser would hide the rest, so it fails closed."""
+    assert gp.signatures(f"text <!--\n\n{SIG}") == []
+
+
+def test_a_tab_in_the_body_stops_counting_from_there():
+    """Tab stops are not modelled, so the scanner fails closed after the first tab."""
+    assert gp.signatures(f"{SIG}\n\nx\ty\n\n{SIG}\n") == [("kiro-review", HEAD)]
 
 
 @pytest.mark.parametrize("line", [f"Reviewed: kiro (gpt-5.6-sol) @ {HEAD}",
