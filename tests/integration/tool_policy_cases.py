@@ -1,8 +1,9 @@
 """Cases for the tool-policy table (audit 2026-12-10 item 1.3).
 
 Every Tools-tab type x every orientation Q1-Q9 x five tool-table geometries
-x every block kind. gui_result() drives the Program tab's own per-block
-Generate code for one case and returns what it does with the tool before
+x every block kind. gui_result() drives Generate's own per-block code
+(pipeline.program.ProgramBuilder; in the Program tab's code before audit 3.1)
+for one case and returns what it does with the tool before
 anything is planned: "planned" or "refused: <message>". The expected table
 (tests/fixtures/tool_policy_table_8e2086c.json) was captured with it on
 8e2086c, before the policy existed (scripts/regression/tool_policy_table.py),
@@ -136,35 +137,35 @@ def _reached(*_a, **_k):
 def planning_stubs():
     """(object, attribute, replacement) for the first planning call of each
     block kind. Apply with monkeypatch.setattr (tests) or setattr (script)."""
-    import gui.program_tab as pt
+    import pipeline.program as prog
     import planners.grooving_planner as gp
     import validation.cycle_time as ct
-    return [(pt, "pipeline_execute", _reached), (gp, "groove_plunges", _reached),
+    return [(prog, "pipeline_execute", _reached), (gp, "groove_plunges", _reached),
             (ct, "_limits", _reached)]
 
 
-def gui_result(tab, key) -> str:
-    """What the Program tab's Generate code does with this case's tool:
-    "planned", "refused: <message>", or "error: <type>: <message>"."""
+def gui_result(key) -> str:
+    """What Generate's per-block code (pipeline.program.ProgramBuilder, which
+    the Program tab's Generate runs) does with this case's tool: "planned",
+    "refused: <message>", or "error: <type>: <message>"."""
     from outputs.gcode_writer import GCodeWriter
+    from pipeline.program import ProgramBuilder
     tool_type, q, geometry, kind = key
     tdef = tool_def(tool_type, q, geometry)
     block_type, params = BLOCKS[kind]
     block = ProgramBlock(block_id=1, block_type=block_type, tool_number=TOOL_N, label=LABEL,
                          params_data=copy.deepcopy(params))
-    tab.set_tool_resolver(lambda n: tdef if n == TOOL_N else None)
-    tab._generate_notes, tab._thread_errors, tab._uncut_outlines = [], [], []
-    tab._program_tools, tab._program_ops = {}, []
+    builder = ProgramBuilder(tool_resolver=lambda n: tdef if n == TOOL_N else None)
     writer = GCodeWriter()
     try:
         if block.is_profile:
-            tab._generate_profile_block(block, writer)
+            builder.profile_block(block, writer)
         elif block.is_threading:
-            tab._generate_threading_block(block, writer, clear_x=1.0, first=True)
+            builder.threading_block(block, writer, clear_x=1.0, first=True)
         elif block.is_drilling:
-            tab._generate_drilling_block(block, writer, first=True)
+            builder.drilling_block(block, writer, first=True)
         else:
-            tab._generate_grooving_block(block, writer, clear_x=1.0, first=True)
+            builder.grooving_block(block, writer, clear_x=1.0, first=True)
     except Reached:
         return "planned"
     except ValueError as exc:

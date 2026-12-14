@@ -15,19 +15,17 @@ the tool body of every check now (validation/tool_body) and with the deleted
   contact tested against what is left) finds no material thicker than
   HIT_ERROR in any rapid's path, and the material only ever shrinks.
 """
-import copy
 import json
 import os
 
 import pytest
-from PyQt5.QtWidgets import QApplication
 
 from tests.fixture_paths import REPO
-from tests.integration.test_multiblock_program import OD_SEGS, _groove, _profile, _resolver, _thread
+from tests.integration.test_multiblock_program import (OD_SEGS, _groove, _profile, _thread,
+                                                       generate_saved)
 from tests.unit.test_tool_body import _old_wedge
 
 pytestmark = pytest.mark.needs_rs274
-_app = QApplication.instance() or QApplication([])
 
 SAVED = [
     "reference/CAD Reference/Engine Output/Conv Tests/Bearing Sleeves.json",
@@ -75,10 +73,9 @@ def _program(name):
 
 
 def _checked(data):
-    """Generate with the Program tab; (gcode, tools, material) the whole-program
-    rapid check was given, and the tab's program errors."""
+    """Generate (pipeline.program.generate_program); (gcode, tools, material) the
+    whole-program rapid check was given, and Generate's program errors."""
     import validation.rapid_collision as rc
-    from gui.program_tab import ProgramState, ProgramTab
     seen = {}
     orig = rc.check_program_rapids
 
@@ -86,23 +83,13 @@ def _checked(data):
         seen.update(gcode=gcode, tools=dict(tools), material=material)
         return orig(gcode, tools, material, **kw)
     rc.check_program_rapids = spy
-    tab = ProgramTab()
     try:
-        tab.set_tool_resolver(_resolver())
-        tab._load_program_data(copy.deepcopy(data))
-        tab.set_state(ProgramState.READY)
-        tab._on_generate_clicked()
-        errors = list(getattr(tab, "_program_errors", []))
-        status = tab._status_label.text()
-        code = getattr(tab, "_last_gcode_text", None) or ""
+        r = generate_saved(data)
     finally:
         rc.check_program_rapids = orig
-        from gui.components.sim_viewer import wait_for_material_workers
-        wait_for_material_workers()
-        tab.close()
-        tab.deleteLater()
-        _app.processEvents()
-    if not code:            # refused before any program (e.g. the tool policy)
+    errors = list(r.errors)
+    status = r.refusal or str(r.exception or "") or f"not sent to Edit/Run: {errors}"
+    if not r.ready:         # refused before any program (e.g. the tool policy)
         return None, [status]
     assert seen, f"the rapid check did not run: {errors} {status}"
     return seen, errors

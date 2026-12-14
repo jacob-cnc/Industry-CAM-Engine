@@ -124,8 +124,8 @@ def _generate(monkeypatch, blocks, cfg, skip_cut_check=False):
     from tools.tool_table_io import load_tool_table
     monkeypatch.setattr(mc, "active_machine_config", lambda: cfg)
     if skip_cut_check:      # Windows has no rs274; the gouge check is not what is tested here
-        monkeypatch.setattr(ProgramTab, "_show_cut_sections",
-                            lambda self: setattr(self, "_program_errors", list(self._thread_errors)))
+        monkeypatch.setattr("pipeline.program.check_program",
+                            lambda r: setattr(r, "errors", list(r.thread_errors)))
     cards = {c.tool_number: c for c in load_tool_table(TEST_TOOL_TABLE)}
     tab = ProgramTab()
     tab.set_tool_resolver(lambda n: tool_card_to_tool_def(cards[n]) if n in cards else None)
@@ -133,7 +133,7 @@ def _generate(monkeypatch, blocks, cfg, skip_cut_check=False):
     tab.set_state(ProgramState.READY)
     monkeypatch.setattr("gui.program_tab.QMessageBox.critical", lambda *a, **k: None)
     tab._on_generate_clicked()
-    out = SimpleNamespace(thread_errors=list(tab._thread_errors),
+    out = SimpleNamespace(thread_errors=list(tab._program_result.thread_errors),
                           errors=list(getattr(tab, "_program_errors", [])),
                           status=tab._status_label.text(), tip=tab._status_label.toolTip(),
                           sim_note=tab._sim_viewer._sim_note,

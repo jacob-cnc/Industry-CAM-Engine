@@ -10,7 +10,7 @@ with no edge angles, returned SUCCESS with no error. These tests hold:
   messages on 8e2086c, for every Tools-tab type x Q1-Q9 x five tool-table
   geometries x every block kind (tests/fixtures/tool_policy_table_8e2086c.json,
   captured with scripts/regression/tool_policy_table.py);
-- the Program tab itself still gives that table.
+- Generate's own per-block code (pipeline/program.py) still gives that table.
 """
 
 import json
@@ -118,21 +118,15 @@ def test_the_policy_gives_the_8e2086c_program_tab_table():
     assert not wrong, f"{len(wrong)} cases differ, e.g. {wrong[:3]}"
 
 
-def test_the_program_tab_still_gives_the_8e2086c_table(monkeypatch):
-    from gui.program_tab import ProgramTab
+def test_generate_still_gives_the_8e2086c_table(monkeypatch):
+    """Generate's per-block code (pipeline.program, run by the Program tab)."""
     for obj, name, value in cases.planning_stubs():
         monkeypatch.setattr(obj, name, value)
     _t, expected = _table()
-    tab = ProgramTab()
-    try:
-        wrong = [(cases.key_text(k), want[:120], got[:120])
-                 for k in cases.case_keys()
-                 if (got := cases.gui_result(tab, k))
-                 != (want := _expected_now(k, expected[cases.key_text(k)]))]
-    finally:
-        tab.close()
-        tab.deleteLater()
-        _app.processEvents()
+    wrong = [(cases.key_text(k), want[:120], got[:120])
+             for k in cases.case_keys()
+             if (got := cases.gui_result(k))
+             != (want := _expected_now(k, expected[cases.key_text(k)]))]
     assert not wrong, f"{len(wrong)} cases differ, e.g. {wrong[:3]}"
 
 

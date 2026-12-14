@@ -29,6 +29,7 @@ from tests.integration.test_multiblock_program import (
     _profile,
     _sections,
     _thread,
+    generate_result,
     stray_rapids,
     structure_problems,
     tool_changes,
@@ -113,33 +114,13 @@ EXPECT_TOOLS = {"drill_only_no_stock": [6], "drill_only_chip_break": [6],
 
 
 def _generate(blocks, tmp_path, raised=None):
-    """(program text, status, program errors) from a real ProgramTab.
-    raised: a list that receives the exception Generate stopped on, if any."""
-    from gui.components.error_dialog import GenerationErrorDialog
-    from gui.program_tab import ProgramState, ProgramTab
-    tab = ProgramTab()
-    original = GenerationErrorDialog.show_exception
-    if raised is not None:
-        def record(dlg, exc, *a, **kw):
-            raised.append(exc)
-            return original(dlg, exc, *a, **kw)
-        GenerationErrorDialog.show_exception = record
-    try:
-        tab.set_tool_resolver(_resolver(_table_path(str(tmp_path / "tbl"))))
-        tab._load_program_data({"version": 2, "blocks": copy.deepcopy(blocks)})
-        tab.set_state(ProgramState.READY)
-        tab._on_generate_clicked()
-        code = getattr(tab, "_last_gcode_text", None) or ""
-        status = tab._status_label.text()
-        errors = list(getattr(tab, "_program_errors", []))
-    finally:
-        GenerationErrorDialog.show_exception = original
-        from gui.components.sim_viewer import wait_for_material_workers
-        wait_for_material_workers()
-        tab.close()
-        tab.deleteLater()
-        _app.processEvents()
-    return code, status, errors
+    """(program handed on to Edit/Run, why not, check errors) from Generate
+    (pipeline.program.generate_program). raised: a list that receives the
+    exception Generate stopped on, if any."""
+    r = generate_result(blocks, _resolver(_table_path(str(tmp_path / "tbl"))))
+    if raised is not None and r.exception is not None:
+        raised.append(r.exception)
+    return (r.gcode if r.ready else ""), r.refusal or str(r.exception or ""), list(r.errors)
 
 
 def _rs274(code, tmp_path):
