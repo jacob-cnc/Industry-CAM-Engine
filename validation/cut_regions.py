@@ -236,6 +236,22 @@ def _canon_arc_points(start, end, centre, rot):
 _TOOL_OFFSET = re.compile(r"USE_TOOL_LENGTH_OFFSET\(([^)]*)\)")
 
 
+def apply_tool_length_offset(pos: Optional[Tuple[float, float]], old: Tuple[float, float],
+                             args: str, scale: float = 1.0):
+    """(controlled point, new offset) after USE_TOOL_LENGTH_OFFSET(args), as
+    LinuxCNC 2.9.6 convert_tool_length_offset does it: the slides stay, so the
+    controlled point moves by (old - new). args is rs274's text ("x y z, a b c,
+    u v w"); the (x radius, z) offset is taken, times scale (the caller's unit
+    scale, as for its coordinates). pos None (no move yet) stays None. The ONE
+    copy of this rule: the gouge / rapid replay (parse_canon), the preview
+    (sim_path) and the cycle time (cycle_time) all use it (issue #37)."""
+    v = [float(a) for a in re.split(r"[,\s]+", args.strip()) if a]
+    new = (v[0] * scale, v[2] * scale)            # x y z, a b c, u v w
+    if pos is not None:
+        pos = (pos[0] + old[0] - new[0], pos[1] + old[1] - new[1])
+    return pos, new
+
+
 def parse_canon(canon: str) -> List[CanonMove]:
     """Moves from rs274 canonical output (X is a radius there).
 
@@ -253,7 +269,8 @@ def parse_canon(canon: str) -> List[CanonMove]:
       changer T M6 moves nothing, so after T M6 G43 the new tool's tip is at
       (where the slides stopped) - new offset. The first move after it starts
       from there: pos is shifted by (old - new) here, exactly as the
-      interpreter does. Offline (a table at zero offsets) nothing shifts.
+      interpreter does (apply_tool_length_offset, shared with the preview and
+      the cycle time). With zero offsets nothing shifts.
     - The offset printed is in program units, like the coordinates (X radius)."""
     moves: List[CanonMove] = []
     pos: Optional[Tuple[float, float]] = None
@@ -262,11 +279,7 @@ def parse_canon(canon: str) -> List[CanonMove]:
     for line in canon.splitlines():
         m = _TOOL_OFFSET.search(line)
         if m:
-            v = [float(a) for a in re.split(r"[,\s]+", m.group(1).strip()) if a]
-            new = (v[0], v[2])                    # x y z, a b c, u v w
-            if pos is not None:
-                pos = (pos[0] + offset[0] - new[0], pos[1] + offset[1] - new[1])
-            offset = new
+            pos, offset = apply_tool_length_offset(pos, offset, m.group(1))
             continue
         m = re.search(r'COMMENT\("ICAM_BLOCK (\w+)"\)', line)
         if m:
@@ -397,22 +410,35 @@ def _thick(g):
 
 
 def stock_polygon(stock, mode_id: bool):
-    """The bar this block cuts, (r, z): from the axis (OD) or pilot hole (ID) to
-    the stock radius, from the stock front (Z start) to Z end."""
-    from models.stock import stock_front_z, facing_rect
-    r_in = stock.pilot_hole_dia / 2.0 if mode_id else 0.0
-    rect = facing_rect(stock)
-    if rect is not None:
-        # A facing-only block (issue #26): the bar behind Z end, and up to
-        # Z start from X end out to the stock OD (OD) / from the pilot out to
-        # X end (ID). Beyond X end the face is taken as at Z end or open.
-        _xs, xe, zs, ze = rect
-        R = stock.diameter / 2.0
-        front = (box(r_in, ze, xe / 2.0, zs) if mode_id else box(xe / 2.0, ze, R, zs))
-        return unary_union([box(r_in, stock.z_end, R, ze), front])
-    # Z start <= allowance means the face is already at Z0; the model then raises
-    # z_start for approach clearance only (StockDef.face_at_z0) - no stock there.
-    return box(r_in, stock.z_end, stock.diameter / 2.0, stock_front_z(stock))
+    """The bar before the block runs, (r, z): models.stock.initial_material_rect
+    as a polygon - the one initial-material model of every check (audit 1.6,
+    owner ruling 2026-12-11: the whole bar is raw up to Stock face Z). Material
+    is removed only by replaying the program's feeds."""
+    from models.stock import initial_material_rect
+    r_in, r_out, z_back, z_front = initial_material_rect(stock, mode_id)
+    return box(r_in, z_back, r_out, z_front)
+
+
+def face_band_polygon(stock, mode_id: bool):
+    """What this block faces in front of its finished face (models.stock.
+    face_band) up to the raw face, (r, z); empty when it faces nothing."""
+    from models.stock import face_band, initial_material_rect
+    band = face_band(stock, mode_id)
+    front = initial_material_rect(stock, mode_id)[3]
+    if band is None or band[1] <= band[0] or front <= band[2]:
+        return Polygon()
+    return box(band[0], band[2], band[1], front)
+
+
+def leftover_polygon(stock, mode_id: bool):
+    """The bar's front that this block does not face (models.stock.
+    leftover_face_rects), (r, z): the operator's choice, never an error, but
+    material for the collision checks, which name it when a move runs into
+    it."""
+    from models.stock import leftover_face_rects
+    parts = [box(a, z0, b, z1) for a, b, z0, z1 in leftover_face_rects(stock, mode_id)
+             if b > a and z1 > z0]
+    return unary_union(parts) if parts else Polygon()
 
 
 def part_polygon(profile, stock, mode_id: bool):
@@ -516,9 +542,14 @@ def compute_sections(gcode: str, plan_result, uncut_outlines=(), ini_path: str |
     from models.stock import facing_rect
     rect = facing_rect(pr.stock)
     # A facing-only block (issue #26) is judged over its whole rectangle, up to
-    # Z start: that is the material it is there to remove.
-    judged = box(-10.0, pr.stock.z_end + margin, 10.0,
-                 max(0.0, rect[2]) if rect is not None else 0.0)
+    # Z start: that is the material it is there to remove. Outside the
+    # rectangle's X band the face is the operator's leftover (owner ruling
+    # 2026-12-11), never "left uncut".
+    if rect is not None:
+        lo, hi = sorted((rect[0] / 2.0, rect[1] / 2.0))
+        judged = box(lo, pr.stock.z_end + margin, hi, max(0.0, rect[2]))
+    else:
+        judged = box(-10.0, pr.stock.z_end + margin, 10.0, 0.0)
     from geometry.tool_reach import densify_coords
     from geometry.zone_builder import profile_to_radius_coords
     start = densify_coords(profile_to_radius_coords(pr.profile))[0][0]

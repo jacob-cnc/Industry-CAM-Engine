@@ -92,6 +92,14 @@ def groove_corner_z(q: int, blade_width: float) -> float:
     inches: 0 for a tailstock-side corner, -w for chuck-side, -w/2 for centre.
     Same placement as the tool graphic (geometry/tool_outline._groove)."""
     corner = groove_corner(q)
+    # HAND-MATH EXCEPTION (owner-approved 2026-12-11, audit 3.3)
+    #   Computes: the groove control point's Z offset from the blade's +Z edge: 0, -w or
+    #     -w/2 by Q (an axis-aligned blade-width offset).
+    #   Kernel equivalent: the Z extent of the kernel blade rectangle
+    #     (geometry/tool_outline._groove) about its controlled point.
+    #   Cross-checked by: tests/unit/test_hand_math_kernel.py::test_groove_blade_vs_kernel_outline
+    #   To remove: take it from that outline's Z bounds (models/ may not import the kernel:
+    #     pass it in from geometry/).
     return {"tailstock-side": 0.0, "chuck-side": -blade_width,
             "centre": -blade_width / 2.0}[corner]
 

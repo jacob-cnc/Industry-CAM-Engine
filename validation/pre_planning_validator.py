@@ -183,8 +183,110 @@ def validate_profile(profile: ClosedProfile, stock: StockDef) -> List[Validation
                 message=f"Operation Z End {profile.z_end:.5f} does not match contour depth {actual_depth:.5f}.",
                 recommendation="Rebuild the operation from its contour.",
             ))
-
     return results
+
+
+def profile_face_diameter(profile: ClosedProfile) -> float:
+    """The profile's DIAMETER at the face end: where the finished part's face
+    (at the profile's start Z, which validate_profile requires to be Z0)
+    meets the contour. The contour with its corner breaks applied
+    (geometry.zone_builder.profile_to_radius_coords, densified on the
+    kernel's edges by geometry.tool_reach.densify_coords) is walked from its
+    first point while it stays at the start Z (float noise only, 1e-6): OD
+    the largest X of that run, ID the smallest. A profile that leaves the
+    face at once (a wall, a chamfer, a dome from X0) gives its first point; a
+    face segment along Z0 gives its far end; a chamfer or fillet broken on
+    the face edge gives where the break leaves the face."""
+    from geometry.tool_reach import densify_coords
+    from geometry.zone_builder import profile_to_radius_coords
+    pts, _ = densify_coords(profile_to_radius_coords(profile))
+    z0 = pts[0][1]
+    run = [r for r, _z in _takewhile_at_z(pts, z0)]
+    edge = min(run) if profile.mode == MachiningMode.ID else max(run)
+    return 2.0 * edge
+
+
+def _takewhile_at_z(pts, z0):
+    for p in pts:
+        if abs(p[1] - z0) > 1e-6:
+            return
+        yield p
+
+
+def validate_face_band_reaches_profile(profile: ClosedProfile, stock: StockDef, tool,
+                                       roughing_params, tool_moves) -> List[ValidationResult]:
+    """Settings check (owner rulings 2026-12-14): the face band must reach the
+    profile at the face end far enough that roughing never has to cut the
+    unfaced face deeper than the leftover-feed rule allows.
+
+    The face band (models.stock.face_band: what the block faces in front of
+    Z0) runs from Face limit X out to the stock OD (OD) / from the pilot out
+    to Face limit X (ID); a block built from the old X Start / Z Start fields
+    (models.stock.legacy_facing) has Face limit X = X Start. When raw face
+    material stands in front of Z0 and Face limit X is outside the profile's
+    diameter at the face (OD: larger, ID: smaller; profile_face_diameter),
+    the ring between them is neither faced nor finished face. Whether that
+    ring is a problem depends on what the tools really do there (PR #41
+    re-review): the face passes' nose already clears one nose radius past
+    the band edge, roughing stops at the finish allowance off the profile,
+    and a roughing cut no thicker than the DOC is allowed. So the planned
+    face and roughing moves (pipeline Step 9; comp off, so the tip path the
+    writer emits) are replayed against the bar with THE leftover-feed rule
+    (validation/rapid_collision.roughing_leftover_refusal ->
+    leftover_feed_refused), and the block is refused only when a roughing
+    feed would cut the ring beyond it - the same answer the G-code check
+    gives later, here with the settings advice. A tool the checks can't
+    sweep (no nose radius or edge angles) fails closed: any ring is refused.
+
+    The value named: Face limit X at the profile's face diameter plus the
+    finish allowance (OD; minus it, ID). Roughing then stays outside the
+    ring (it stops at the allowance), so the check passes there.
+
+    Not applied when nothing stands in front of Z0 (both face operations
+    off, or Stock face Z at or below the allowance: face_band is None), when
+    Face limit X reaches the profile, or to a facing-only block (Profile
+    Off): it has no profile, and pipeline.execute plans it on its own path.
+    Cleanup / finish cuts into leftover are judged by the G-code check
+    (rapid_collision.check_rapids), with its own advice."""
+    import math
+    from models.stock import face_band
+    from models.tool_policy import sweep_geometry_known
+    from validation.rapid_collision import roughing_leftover_refusal
+    is_id = profile.mode == MachiningMode.ID
+    band = face_band(stock, is_id)
+    if band is None or not profile.segments:
+        return []
+    fd = profile_face_diameter(profile)
+    edge = 2.0 * (band[1] if is_id else band[0])
+    if (fd - edge if is_id else edge - fd) <= TOLERANCE:
+        return []
+    why = ""
+    if sweep_geometry_known(tool):
+        hit = roughing_leftover_refusal(tool_moves, stock, is_id, tool, roughing_params.doc_dia)
+        if hit is None:
+            return []
+        why = (f": the rough feed X{hit.start[0]:.4f} Z{hit.start[1]:.4f} to "
+               f"X{hit.end[0]:.4f} Z{hit.end[1]:.4f} would take {hit.hit_depth:.4f} of it, "
+               f"deeper than the depth of cut {hit.doc_dia / 2:.4f} on the radius (DOC "
+               f"{hit.doc_dia:.4f} dia)")
+    allow = roughing_params.fin_allowance
+    need = fd - allow if is_id else fd + allow
+    # rounded toward the profile, so the printed value is safe as stated
+    need = math.ceil(need * 1e4 - 1e-6) / 1e4 if is_id else math.floor(need * 1e4 + 1e-6) / 1e4
+    lo, hi = sorted((fd, edge))
+    word, more = ("smaller", "or more") if is_id else ("larger", "or less")
+    plus = (f" (the profile's \u00d8{_show(fd, 3)} {'minus' if is_id else 'plus'} the "
+            f"{_show(allow, 3)} finish allowance)" if allow > 0 else "")
+    fix = f"Set Face limit X to {_show(need, 3)} {more}{plus}."
+    return [ValidationResult(
+        severity=Severity.ERROR, category="settings",
+        message=(f"Face limit X (\u00d8{_show(edge, 3)}) is {word} than the profile's diameter "
+                 f"at the face (\u00d8{_show(fd, 3)}). Roughing would have to cut the unfaced "
+                 f"face between \u00d8{_show(lo, 3)} and \u00d8{_show(hi, 3)} in one pass{why}. "
+                 + fix),
+        recommendation=fix,
+        location=(fd, 0.0),
+    )]
 
 
 def _show(value: float, d: int) -> str:

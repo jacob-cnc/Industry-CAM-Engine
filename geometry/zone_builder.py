@@ -119,7 +119,10 @@ def build_zones(
     # MTR stock starts at Z=fin_allowance (not Z_start) to exclude True Face Zone
     stock_radius = stock.diameter / 2.0
     
-    # Full stock face (for reference)
+    # The zone stock face is the APPROACH ENVELOPE, up to Z start (the
+    # approach Z), not the material: planners clip the cleanup contour to it
+    # (zone_query). The material is models.stock.initial_material_rect, whose
+    # front is the raw face (audit 1.6, owner ruling 2026-12-11).
     stock_face = _build_stock_face(stock_radius, stock.z_start, stock.physical_z_end, mode, stock.pilot_hole_dia / 2.0)
     
     # MTR stock: only the turning area (below face, between roughing boundary X and stock OD)

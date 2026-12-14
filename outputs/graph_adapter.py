@@ -89,8 +89,14 @@ def convert(plan_result: PlanResult) -> GraphData:
     data = GraphData()
 
     # Stock rectangle (in radius)
-    stock_x_max_r = plan_result.stock.diameter / 2.0
-    data.stock_rect = (0.0, stock_x_max_r, plan_result.stock.z_end, plan_result.stock.z_start)
+    # The bar from the one material model (models.stock.initial_material_rect,
+    # audit 1.6): its front is the raw face (stock_front_z), not Z start,
+    # which is the approach Z.
+    from models.stock import face_band, initial_material_rect
+    mode_id = plan_result.mode == MachiningMode.ID
+    # ID: from the pilot hole, as the DXF and every check (PR #41 review).
+    r_in, stock_x_max_r, z_back, z_front = initial_material_rect(plan_result.stock, mode_id)
+    data.stock_rect = (r_in, stock_x_max_r, z_back, z_front)
     data.centerline_z_range = (plan_result.stock.z_end, plan_result.stock.z_start)
 
     # Profile line (convert from diameter to radius)
@@ -126,20 +132,15 @@ def convert(plan_result: PlanResult) -> GraphData:
         ))
 
 
-    # True Face Zone (simple rectangle from stock params)
+    # True Face Zone: what the block faces in front of the finished face, the
+    # face band (models.stock.face_band, audit 1.6) up to the raw face
     fin_r = plan_result.roughing_params.fin_allowance / 2.0
-    stock_r = plan_result.stock.diameter / 2.0
-    x_start_r = plan_result.stock.x_start / 2.0
-    z_start = plan_result.stock.z_start
-    if plan_result.mode == MachiningMode.OD:
-        tf_x = [x_start_r, stock_r, stock_r, x_start_r]
-        tf_z = [fin_r, fin_r, z_start, z_start]
-    else:
-        pilot_r = plan_result.stock.pilot_hole_dia / 2.0
-        tf_x = [pilot_r, x_start_r, x_start_r, pilot_r]
-        tf_z = [0.0, 0.0, z_start, z_start]
-
-    if z_start > fin_r + 0.0001:  # Only show if there's actual face material
+    band = face_band(plan_result.stock, mode_id)
+    if band is not None and z_front > fin_r + 0.0001:  # only with face material
+        lo, hi, z_lo = band
+        z_bot = max(z_lo, fin_r) if not mode_id else z_lo
+        tf_x = [lo, hi, hi, lo]
+        tf_z = [z_bot, z_bot, z_front, z_front]
         data.zone_shadings.append(ZoneShading(
             zone_name="true_face",
             x_coords=tf_x,

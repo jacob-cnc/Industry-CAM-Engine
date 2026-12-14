@@ -21,7 +21,9 @@ taken out (standalone rs274 ends at a stop); they are counted instead.
 
 Also gives, per program line, the time left after it - for the Run tab.
 X in the canonical output is a radius (lathe); velocities / accelerations from
-the INI are in machine units (radius for X).
+the INI are in machine units (radius for X). After a G43 / G49 the next move
+starts where LinuxCNC puts the controlled point: shifted by (old - new offset)
+with the slides still (cut_regions.apply_tool_length_offset, issue #37).
 """
 from __future__ import annotations
 
@@ -200,8 +202,10 @@ def estimate(gcode: str, ini_path: str, tool_table: str) -> CycleEstimate:
     canon, problem = _canon(program, ini_path, tool_table)
     if problem:
         est.complete, est.problem = False, problem
+    from validation.cut_regions import apply_tool_length_offset
     per_rev, feed, rpm, sync_pitch = False, 0.0, 0.0, None
     pos = None
+    offset = (0.0, 0.0)                # tool offset in force (x radius, z)
     t = 0.0
     time_at_line: Dict[int, float] = {}
     # Source lines by N word, walked forward: N numbers restart in every block,
@@ -242,6 +246,9 @@ def estimate(gcode: str, ini_path: str, tool_table: str) -> CycleEstimate:
             sync_pitch = vals[0]
         elif name == "STOP_SPEED_FEED_SYNCH":
             sync_pitch = None
+        elif name == "USE_TOOL_LENGTH_OFFSET":
+            # G43 / G49: the next move starts from the shifted controlled point
+            pos, offset = apply_tool_length_offset(pos, offset, m.group(2))
         elif name == "DWELL" and vals:
             t += vals[0]
             est.dwell_s += vals[0]
