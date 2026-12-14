@@ -28,11 +28,23 @@ output, the rs274 canon line. Do not report a guess as a finding; ask it as a
 question.
 
 When there are no blockers left, end the comment with the line the protocol
-reads:
+reads, with the head commit's full 40-character SHA, and the reviewer's model
+on the next line:
 
 ```
-Reviewed: <kiro|kiro-review|codex|claude> @ <head commit>
+Reviewed: kiro-review @ bfb6b23bded31e7565bf91ee71b47547c3e62c55
+Model: gpt-5.6-sol
 ```
+
+The reviewer name is one of `kiro`, `kiro-review`, `codex`, `claude`. The
+`Reviewed:` line must be a line of its own, not inside a code block, a `>`
+quote or a list item; those count as quoting a signature, not signing.
+`scripts/gate_packet.py` also accepts the older forms still on signed PRs:
+`Reviewed: kiro-review (gpt-5.6-sol) @ <sha>`,
+`Reviewed: kiro-review, gpt-5.6-sol @ <sha>`,
+`Reviewed: kiro-review @ <sha> (gpt-5.6-sol)`, and a short SHA of at least 7
+characters. The SHA must be the PR's head commit (a short SHA must be its
+prefix); anything else is a stale review.
 
 `kiro-review` is an independent Kiro reviewer (protocol r2.1): fresh context,
 a different model family from the builder. It may sign a Kiro-authored PR;

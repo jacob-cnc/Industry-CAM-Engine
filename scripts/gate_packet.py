@@ -43,7 +43,19 @@ MACHINE_FILES = re.compile(
     r"|hal/(?!mock_backend\.py$)[^/]+\.py|rtcomp/.+"
     r"|[^/]+\.sh)$")
 # r2.1: "kiro-review" is an independent Kiro reviewer and counts for a kiro-authored PR.
-REVIEWED = re.compile(r"Reviewed:\s*(kiro-review|kiro|codex|claude)\s*@\s*([0-9a-f]{7,40})\b", re.I)
+# One whole line (at most 3 spaces of indent, so not a quote, list item or indented code):
+#   Reviewed: <agent> @ <sha>                      canonical (docs/REVIEW_CHECKLIST.md)
+#   Reviewed: <agent> (<model>) @ <sha>            older forms, still in use on signed PRs
+#   Reviewed: <agent>, <model> @ <sha>
+#   Reviewed: <agent> @ <sha> (<model>)
+# <sha> is 7-40 hex digits; reviews_at / review_links require it to be a prefix of the head.
+REVIEWED = re.compile(
+    r" {0,3}Reviewed:[ \t]*(kiro-review|kiro|codex|claude)"
+    r"(?:[ \t]*\([^()\n]*\)|[ \t]*,[ \t]*[\w.\-]+)?"
+    r"[ \t]*@[ \t]*([0-9a-f]{7,40})"
+    r"(?:[ \t]+\([^()\n]*\))?[ \t]*", re.I)
+# A fenced code block opens and closes with 3+ backticks or tildes (CommonMark).
+FENCE = re.compile(r" {0,3}(`{3,}|~{3,})")
 # Only comments from people with write access count. Every agent posts through the
 # owner's account, so this keeps outsiders out; it cannot tell the agents apart,
 # which is why each one signs its own name in the Reviewed line.
@@ -123,6 +135,28 @@ def extract_checklist(body: str) -> list[str]:
     return items
 
 
+def signatures(body: str) -> list[tuple[str, str]]:
+    """(agent, sha) for each Reviewed line in a comment body (see REVIEWED).
+
+    A line inside a fenced code block or an HTML comment, or quoted with `>`, is
+    someone showing or quoting a signature, not signing, so it does not count."""
+    body = re.sub(r"<!--.*?-->", "", (body or "").replace("\r\n", "\n"), flags=re.S)
+    out, fence = [], None
+    for line in body.split("\n"):
+        f = FENCE.match(line)
+        if fence:
+            if f and f.group(1)[0] == fence[0] and len(f.group(1)) >= len(fence) and not line[f.end():].strip():
+                fence = None
+            continue
+        if f:
+            fence = f.group(1)
+            continue
+        m = REVIEWED.fullmatch(line)
+        if m:
+            out.append((m.group(1).lower(), m.group(2).lower()))
+    return out
+
+
 def reviews_at(comments: list[dict], head_sha: str) -> tuple[list[str], list[str]]:
     """(agents that reviewed the head commit, agents whose review is older).
 
@@ -133,9 +167,8 @@ def reviews_at(comments: list[dict], head_sha: str) -> tuple[list[str], list[str
     for c in comments:
         if (c.get("association") or "").upper() not in TRUSTED_ASSOCIATIONS:
             continue
-        for agent, sha in REVIEWED.findall(c.get("body") or ""):
-            agent = agent.lower()
-            if head_sha.lower().startswith(sha.lower()):
+        for agent, sha in signatures(c.get("body") or ""):
+            if head_sha.lower().startswith(sha):
                 if agent not in current:
                     current.append(agent)
             elif agent not in stale:
@@ -149,9 +182,9 @@ def review_links(comments: list[dict], head_sha: str) -> list[tuple[str, str]]:
     for c in comments:
         if (c.get("association") or "").upper() not in TRUSTED_ASSOCIATIONS:
             continue
-        for agent, sha in REVIEWED.findall(c.get("body") or ""):
-            if head_sha.lower().startswith(sha.lower()):
-                out.append((agent.lower(), c.get("url") or ""))
+        for agent, sha in signatures(c.get("body") or ""):
+            if head_sha.lower().startswith(sha):
+                out.append((agent, c.get("url") or ""))
     return out
 
 

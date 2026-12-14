@@ -69,6 +69,61 @@ def test_independent_kiro_reviewer_signature_is_read_whole():
     assert current == ["kiro-review"]
 
 
+HEAD = "bfb6b23bded31e7565bf91ee71b47547c3e62c55"
+
+
+@pytest.mark.parametrize("line", [
+    # Every form read live on the signed PRs, 2026-12-14 (#30 ... #48).
+    f"Reviewed: kiro-review @ {HEAD}",                    # #30, #32, #33, #39, #40, #44, #46 (canonical)
+    f"Reviewed: kiro-review @ {HEAD} (gpt-5.6-sol)",      # #41
+    "Reviewed: kiro-review (gpt-5.6-sol) @ bfb6b23",      # #42 (short SHA)
+    f"Reviewed: kiro-review, gpt-5.6-sol @ {HEAD}",       # #43
+    f"Reviewed: kiro-review (gpt-5.6-sol) @ {HEAD}",      # #47, #48
+])
+def test_every_signature_form_in_use_is_read(line):
+    body = f"[NOTE] fine.\n\n{line}\nModel: gpt-5.6-sol\n"
+    assert gp.signatures(body) == [("kiro-review", HEAD[:len(line.split("@")[1].split()[0])])]
+    current, stale = gp.reviews_at([_c(body)], HEAD)
+    assert current == ["kiro-review"] and stale == []
+    assert gp.review_links([dict(_c(body), url="u")], HEAD) == [("kiro-review", "u")]
+
+
+@pytest.mark.parametrize("body,stale", [
+    (f"Reviewed: kiro-review (gpt-5.6-sol) @ {'0' * 40}", ["kiro-review"]),   # another commit
+    ("Reviewed: kiro-review, gpt-5.6-sol @ bfb6b24", ["kiro-review"]),        # short, not a prefix
+    ("Reviewed: kiro-review @ bfb6b2", []),                                   # prefix under 7 digits
+    (f"Reviewed: kiro-review @ {HEAD}0", []),                                 # 41 digits
+    (f"```\nReviewed: kiro-review @ {HEAD}\n```", []),                        # shown in a code block
+    (f"~~~~text\nReviewed: kiro-review @ {HEAD}\n~~~\n~~~~", []),             # a shorter fence does not close it
+    (f"> Reviewed: kiro-review (gpt-5.6-sol) @ {HEAD}", []),                  # quoted
+    (f"- Reviewed: kiro-review @ {HEAD}", []),                                # list item
+    (f"    Reviewed: kiro-review @ {HEAD}", []),                              # indented code
+    (f"<!--\nReviewed: kiro-review @ {HEAD}\n-->", []),                       # HTML comment
+    (f"The line `Reviewed: kiro-review @ {HEAD}` is what you post.", []),     # mentioned in prose
+    (f"Reviewed: kiro-review @ {HEAD} looks fine", []),                       # trailing text
+])
+def test_a_line_that_is_not_a_signature_at_the_head_does_not_count(body, stale):
+    current, old = gp.reviews_at([_c(body)], HEAD)
+    assert current == [] and old == stale
+    assert gp.review_links([dict(_c(body), url="u")], HEAD) == []
+
+
+def test_a_signature_after_a_closed_code_block_counts():
+    body = f"```\nReviewed: codex @ {HEAD}\n```\n\nReviewed: kiro-review (gpt-5.6-sol) @ {HEAD}\n"
+    assert gp.reviews_at([_c(body)], HEAD) == (["kiro-review"], [])
+
+
+@pytest.mark.parametrize("line", [f"Reviewed: kiro (gpt-5.6-sol) @ {HEAD}",
+                                  f"Reviewed: kiro, gpt-5.6-sol @ {HEAD}",
+                                  f"Reviewed: kiro @ {HEAD}"])
+def test_a_builder_signing_its_own_pr_does_not_make_it_ready(line):
+    """A model tag does not turn the Kiro builder into kiro-review (r2.1)."""
+    current, _ = gp.reviews_at([_c(line)], HEAD)
+    assert current == ["kiro"]
+    why = gp.readiness(_pr(author="kiro", reviewed=current))
+    assert len(why) == 1 and "another agent" in why[0]
+
+
 @pytest.mark.parametrize("association", ["NONE", "CONTRIBUTOR", "FIRST_TIME_CONTRIBUTOR", None])
 def test_reviews_from_people_without_write_access_do_not_count(association):
     current, stale = gp.reviews_at([_c("Reviewed: codex @ abc1234", association)], "abc1234")
