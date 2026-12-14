@@ -243,6 +243,75 @@ def leftover_feed_refused(cut, band, nose_radius: float, doc_dia: float, pts,
     return t > doc_dia / 2.0 + FACE_EDGE_TOL, t
 
 
+def roughing_leftover_refusal(tool_moves, stock, mode_id: bool, tool,
+                              doc_dia: float) -> Optional[RapidReport]:
+    """The first ROUGHING feed that the leftover-feed rule (leftover_feed_refused)
+    refuses, or None: the face-band settings check's question (owner rulings
+    2026-12-14; validation/pre_planning_validator.
+    validate_face_band_reaches_profile) - would roughing really have to cut the
+    unfaced face deeper than the rule allows?
+
+    tool_moves: the block's planned moves in order (pipeline Step 9, ToolMove,
+    X diameter). The face passes, roughing passes and the links between them
+    run with cutter comp off, so these are the tip path the writer emits and
+    LinuxCNC runs - the same path the G-code check (check_rapids) replays
+    later. They are replayed from the bar here up to the first cleanup /
+    finish move (comp on: that path is LinuxCNC's to compute, and the G-code
+    check judges it). Face feeds remove what they cut, including the nose's
+    reach into the leftover at the band edge; roughing and link feeds are
+    judged. Rapids are not judged here (the G-code check does)."""
+    from models.moves import MoveType, PassType
+    from validation.cut_regions import (CanonMove, face_band_polygon, leftover_polygon,
+                                        stock_polygon)
+    from validation.post_planning_validator import _densify_arc_move
+    band = face_band_polygon(stock, mode_id)
+    leftover = leftover_polygon(stock, mode_id)
+    if leftover.is_empty:
+        return None
+    if not band.is_empty:
+        leftover = leftover.difference(band).buffer(0)
+    moves = []
+    for mv in tool_moves:
+        if mv.pass_type in (PassType.CLEANUP, PassType.FINISH):
+            break
+        moves.append(mv)
+    last_face = max((i for i, mv in enumerate(moves) if mv.pass_type == PassType.FACE),
+                    default=-1)
+    # the links after the last roughing move lead into the cleanup / finish,
+    # whose approach the comp-contour planner decides: not roughing
+    last_rough = max((i for i, mv in enumerate(moves) if mv.pass_type == PassType.ROUGH),
+                     default=-1)
+    moves = moves[:last_rough + 1]
+    canon, prev, before = [], None, None
+    for i, mv in enumerate(moves):
+        end = (mv.x / 2.0, mv.z)
+        # The writer emits the face passes' own approaches and retracts (from
+        # the bar's edge, at the pass Z), not the face transitions: a face
+        # pass's first move only positions, and the links between face
+        # passes are not cuts. From the last face move on, the moves are
+        # what the writer emits (the roughing links and passes).
+        if mv.pass_type == PassType.FACE:
+            cuts = before is not None and before.pass_type == PassType.FACE \
+                and before.pass_index == mv.pass_index
+        else:
+            cuts = i > last_face
+        before = mv
+        if cuts and prev is not None and mv.move_type not in (MoveType.RAPID, MoveType.DWELL):
+            if mv.move_type in (MoveType.ARC_CW, MoveType.ARC_CCW):
+                segs = _densify_arc_move(prev[0], prev[1], end[0], end[1], mv)
+                pts = [segs[0].coords[0]] + [s.coords[1] for s in segs]
+            else:
+                pts = [prev, end]
+            section = "face" if mv.pass_type == PassType.FACE else "rough"
+            canon.append(CanonMove(section, tool.tool_number, False, pts, ""))
+        prev = end
+    for r in _replay(canon, {tool.tool_number: tool}, stock_polygon(stock, mode_id),
+                     leftover, band, doc_dia):
+        if r.feed and r.section == "rough":
+            return r
+    return None
+
+
 def check_rapids(gcode: str, plan_result) -> List[RapidReport]:
     """Every rapid of ONE profile block's program with what it hits and its clearance."""
     from models.profile import MachiningMode

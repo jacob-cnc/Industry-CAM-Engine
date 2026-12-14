@@ -45,12 +45,14 @@ def _run(shape, x_start, z_start, fin, strategy="staircase", planned=True):
 
 
 def _band_short_of_the_profile(shape, x_start, z_start, fin):
-    """Stock in front of Z0 (Z start above the allowance) and an OD X start
-    (= Face limit X) outside the profile's first point inside the bar: the
-    owner ruling 2026-12-14 refuses it before planning
-    (validation/pre_planning_validator.validate_face_band_reaches_profile)."""
+    """Stock in front of Z0 deeper than the DOC (.030 on the radius) above the
+    roughing's first level, and an OD X start (= Face limit X) outside the
+    profile's first point inside the bar: roughing would cut the unfaced
+    face deeper than its DOC, which the owner rulings 2026-12-14 refuse
+    (validation/pre_planning_validator.validate_face_band_reaches_profile).
+    Z start .005 leaves .003 of it: within the DOC, so it plans."""
     first = shape["rows"][0]["x"]
-    return (shape["mode"] == "od" and z_start > fin / 2.0 + 0.001
+    return (shape["mode"] == "od" and z_start - fin / 2.0 > 0.03
             and first < x_start < shape["stock"])
 
 
@@ -81,7 +83,7 @@ def test_every_face_pass_removes_stock(name, shape, x_start, z_start, fin):
         res = _run(shape, x_start, z_start, fin, planned=False)
         first = shape["rows"][0]["x"]
         assert res.plan_result is None
-        assert any(f"Set Face limit X to {first:.3f} or less." in v.message
+        assert any(f"Set Face limit X to {first + fin:.3f} or less" in v.message
                    for v in res.validations), [v.message for v in res.validations]
         return
     pr = _run(shape, x_start, z_start, fin).plan_result

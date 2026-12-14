@@ -34,7 +34,7 @@ from transitions.transition_planner import TransitionPlanner
 
 from validation.nose_clearance import NoseClearance
 from validation.polygon_builder import ValidationPolygons
-from validation.pre_planning_validator import validate_profile
+from validation.pre_planning_validator import validate_face_band_reaches_profile, validate_profile
 from validation.post_planning_validator import validate_all_moves
 from validation.pre_output_validator import validate_gcode_geometry
 from validation.facing_only_body import facing_only_body_check
@@ -371,6 +371,19 @@ def _execute(
     tool_moves = _assemble_moves(all_passes, transitions)
     if all_passes and all_passes[-1].pass_type in (PassType.CLEANUP, PassType.FINISH):
         tool_moves.extend(all_passes[-1].retract_moves)
+
+    # Step 9b: the face band must reach the profile far enough that roughing
+    # never cuts the unfaced face deeper than the leftover-feed rule allows
+    # (owner rulings 2026-12-14; it needs the planned face and rough moves).
+    band_results = validate_face_band_reaches_profile(profile, stock, tool, roughing_params,
+                                                      tool_moves)
+    if band_results:
+        return PipelineResult(
+            plan_result=None,
+            validations=all_validations + band_results,
+            warnings_overridden=False,
+            status=PipelineStatus.BLOCKED_BY_ERROR,
+        )
 
     # Step 10: Post-planning validation (Shapely)
     post_results = validate_all_moves(tool_moves, polygons, profile.mode,
