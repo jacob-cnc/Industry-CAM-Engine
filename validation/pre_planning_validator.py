@@ -183,8 +183,82 @@ def validate_profile(profile: ClosedProfile, stock: StockDef) -> List[Validation
                 message=f"Operation Z End {profile.z_end:.5f} does not match contour depth {actual_depth:.5f}.",
                 recommendation="Rebuild the operation from its contour.",
             ))
+    if not any(r.severity == Severity.ERROR for r in results):
+        results += validate_face_band_reaches_profile(profile, stock)
 
     return results
+
+
+def profile_face_diameter(profile: ClosedProfile) -> float:
+    """The profile's DIAMETER at the face end: where the finished part's face
+    (at the profile's start Z, which validate_profile requires to be Z0)
+    meets the contour. The contour with its corner breaks applied
+    (geometry.zone_builder.profile_to_radius_coords, densified on the
+    kernel's edges by geometry.tool_reach.densify_coords) is walked from its
+    first point while it stays at the start Z (float noise only, 1e-6): OD
+    the largest X of that run, ID the smallest. A profile that leaves the
+    face at once (a wall, a chamfer, a dome from X0) gives its first point; a
+    face segment along Z0 gives its far end; a chamfer or fillet broken on
+    the face edge gives where the break leaves the face."""
+    from geometry.tool_reach import densify_coords
+    from geometry.zone_builder import profile_to_radius_coords
+    pts, _ = densify_coords(profile_to_radius_coords(profile))
+    z0 = pts[0][1]
+    run = [r for r, _z in _takewhile_at_z(pts, z0)]
+    edge = min(run) if profile.mode == MachiningMode.ID else max(run)
+    return 2.0 * edge
+
+
+def _takewhile_at_z(pts, z0):
+    for p in pts:
+        if abs(p[1] - z0) > 1e-6:
+            return
+        yield p
+
+
+def validate_face_band_reaches_profile(profile: ClosedProfile,
+                                       stock: StockDef) -> List[ValidationResult]:
+    """Settings check (owner ruling 2026-12-14): the face band must reach the
+    profile at the face end.
+
+    The face band (models.stock.face_band: what the block faces in front of
+    Z0) runs from Face limit X out to the stock OD (OD) / from the pilot out
+    to Face limit X (ID); a block built from the old X Start / Z Start fields
+    (models.stock.legacy_facing) has Face limit X = X Start. When raw face
+    material stands in front of Z0 (Stock face Z above the face) and Face
+    limit X is outside the profile's diameter at the face (OD: larger, ID:
+    smaller; profile_face_diameter), the ring between them is neither faced
+    nor part of the finished face: roughing would have to cut that unfaced
+    face material, Stock face Z high, in one pass - far deeper than its DOC
+    (the leftover-feed rule, validation/rapid_collision.leftover_feed_refused,
+    would refuse it later, with less useful advice). Refused here, naming
+    the value that works. Face limit X AT the profile's face diameter passes.
+
+    Not applied when nothing stands in front of Z0 (both face operations
+    off, or Stock face Z at or below the allowance: face_band is None), when
+    the band is the whole face (Face limit X 0 on an OD), or to a facing-only
+    block (Profile Off): it has no profile, and pipeline.execute plans it
+    without calling validate_profile."""
+    from models.stock import face_band
+    is_id = profile.mode == MachiningMode.ID
+    band = face_band(stock, is_id)
+    if band is None or not profile.segments:
+        return []
+    fd = profile_face_diameter(profile)
+    edge = 2.0 * (band[1] if is_id else band[0])
+    if (fd - edge if is_id else edge - fd) <= TOLERANCE:
+        return []
+    lo, hi = sorted((fd, edge))
+    word, need = ("smaller", "or more") if is_id else ("larger", "or less")
+    return [ValidationResult(
+        severity=Severity.ERROR, category="settings",
+        message=(f"Face limit X (\u00d8{_show(edge, 3)}) is {word} than the profile's diameter "
+                 f"at the face (\u00d8{_show(fd, 3)}). Roughing would have to cut the unfaced "
+                 f"face between \u00d8{_show(lo, 3)} and \u00d8{_show(hi, 3)} in one pass. "
+                 f"Set Face limit X to {_show(fd, 3)} {need}."),
+        recommendation=f"Set Face limit X to {_show(fd, 3)} {need}.",
+        location=(fd, 0.0),
+    )]
 
 
 def _show(value: float, d: int) -> str:
