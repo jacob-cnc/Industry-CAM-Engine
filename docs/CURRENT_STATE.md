@@ -203,8 +203,8 @@ a check fails or cannot run.
   `validation/rapid_collision.check_program_rapids`). The program goes through
   LinuxCNC's own `rs274`. Feeds remove material in order; a rapid that hits
   what is left is refused. Material is carried from block to block (debug
-  campaign A4b/A4d). These run from Generate in the Program tab (audit 3.1
-  will move them out of the widget).
+  campaign A4b/A4d). These run from Generate in the Program tab
+  (`gui/program_tab.py`).
 - **LinuxCNC arc check** (PR #46; `validation/pre_output_validator.
   linuxcnc_arc_refusal`). Every roughing, cleanup and finish arc is checked
   with LinuxCNC 2.9.6's IJK rule, for an inch and a metric program.
@@ -254,10 +254,12 @@ a check fails or cannot run.
   The DOC backstop refuses those programs, so nothing unsafe posts, but valid
   programs are refused (22 OD face-segment cases in the #41 review set; 19
   dome cases in the #48 probe).
-- **Audit 3.1:** move program assembly and the cut-section / rapid gate out
-  of `gui/program_tab.py` into the pipeline and `validation/`.
-- **Audit 3.4:** run Generate in the background. Owner ruling 2026-12-11: no
-  cancel button and no rs274 output reuse.
+- **Audit 3.1, step one only** (owner ruling 2026-12-14): extract one
+  `generate_program` function that `scripts/regression/regen.py` and the
+  tests call, instead of building a `ProgramTab()`. No further restructuring
+  of `gui/program_tab.py`.
+- **Audit 3.4 dropped** (owner ruling 2026-12-14): Generate stays on the GUI
+  thread.
 - **Audit 2.4:** make `hal/live_backend.py` HAL read/write failures visible.
   Machine-control; only after Z1, through the Gate.
 - **#25:** contour toolpaths overhaul, after the campaign.
