@@ -145,13 +145,50 @@ def test_a_signature_github_does_not_show_as_a_top_level_paragraph_does_not_coun
     f"```\nReviewed: codex @ {HEAD}\n```\n\n{SIG}\n",
     f"- a list\n- of notes\n\n{SIG}\n",
     f"> quoted\n\n{SIG}\n",
-    f"<details>\n\nlog\n\n</details>\n\n{SIG}\n",
-    f"<!-- note -->\n\n{SIG}\n",
     f"## Verdict\n{SIG}\nModel: gpt-5.6-sol\n",
-    f"Authored `jacob-cnc <jacob-cnc@users.noreply.github.com>`.\n\n{SIG}\r\n",
+    # The commit-author line on #39, #40, #43, #44 and #46: '<' inside a same-line code span.
+    f"- Commits are authored `jacob-cnc <jacob-cnc@users.noreply.github.com>`.\n\n{SIG}\r\n",
+    f"```\n\nx `<details>` y\n```\n\n{SIG}\n",              # same-line span inside a fence
+    f"`` a`<b ``, `<c>`\n\n{SIG}\n",                       # several spans, double-backtick run
+    f"`a x\n\nb`\n\n{SIG}\n",                              # unclosed run, no '<': still counts
+    f"{SIG}\n\n<details>\n",                               # '<' only below the signature
 ])
 def test_a_signature_after_closed_blocks_counts(body):
     assert gp.reviews_at([_c(body)], HEAD) == (["kiro-review"], [])
+
+
+# '<' above the signature outside a same-line code span blocks it (re-review of 807262e).
+LT_ABOVE = {
+    "multiline details tag (re-review of 807262e)": f"<details\nopen>\n\n{SIG}",
+    "multiline div tag (re-review of 807262e)": f"<div\nclass=x>\n\n{SIG}",
+    "tag name then newline then '>'": f"<details open\n>\n\n{SIG}",
+    "indented attribute line": f"<details\n open>\n\n{SIG}",
+    "closed details block": f"<details>\n\nlog\n\n</details>\n\n{SIG}",
+    "closed HTML comment": f"<!-- note -->\n\n{SIG}",
+    "'<' outside a span": f"Use a < b here.\n\n{SIG}",
+    "escaped '<' still counts as '<'": f"\\<details>\n\n{SIG}",
+    "autolink": f"<https://example.com>\n\n{SIG}",
+    "span that does not close on its line": f"`jacob-cnc <jacob\n-cnc>`\n\n{SIG}",
+    "mismatched backtick-run lengths": f"``jacob-cnc <jacob-cnc@x>`\n\n{SIG}",
+    "span '<details' then a real multiline tag": f"`<details`\n<details\nopen>\n\n{SIG}",
+    "dangling run then '<' in a later span": f"a ``\n`<details open>` ``\n\n{SIG}",
+    "escaped backtick does not open a span": f"\\`<details open>`\n\n{SIG}",
+    "'<' in a fence outside a span": f"```\n<details\nopen>\n```\n\n{SIG}",
+    # The fence's own ``` is an unclosed run, so a span on the next line is not trusted.
+    "span on the line after a fence opener": f"```\nx `<details>` y\n```\n\n{SIG}",
+}
+
+
+@pytest.mark.parametrize("body", LT_ABOVE.values(), ids=LT_ABOVE.keys())
+def test_a_lt_above_the_signature_outside_a_same_line_code_span_blocks_it(body):
+    assert gp.signatures(body) == []
+    assert gp.reviews_at([_c(body)], HEAD) == ([], [])
+    assert gp.review_links([dict(_c(body), url="u")], HEAD) == []
+
+
+def test_only_signatures_above_the_first_unsafe_lt_count():
+    body = f"{SIG}\n\n<details\nopen>\n\nReviewed: codex @ {HEAD}\n"
+    assert gp.signatures(body) == [("kiro-review", HEAD)]
 
 
 def test_a_comment_left_open_anywhere_stops_counting():

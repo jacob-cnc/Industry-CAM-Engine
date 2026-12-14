@@ -229,6 +229,48 @@ def _html_block_ends(kind: int, line: str) -> bool:
     return {2: "-->", 3: "?>", 4: ">", 5: "]]>"}.get(kind, "\0") in line
 
 
+_ESCAPABLE = frozenset("!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~")
+
+
+def _first_unsafe_lt(lines: list[str]) -> int:
+    """Index of the first line with a '<' that could start raw HTML, or len(lines).
+
+    The one '<' allowed is inside an inline code span that opens and closes on
+    the same line (backtick runs of equal length, CommonMark): there it is code
+    text, whatever block the line is in, so it cannot open an element that wraps
+    a later paragraph. A backtick run that does not close on its line may pair
+    with a run on a later line instead, so until the next blank line every '<'
+    counts as unsafe, in a span or not. Backslash escapes are read outside spans."""
+    dangling = False
+    for k, line in enumerate(lines):
+        if not line.strip():
+            dangling = False                # a code span never crosses a blank line
+            continue
+        i, n = 0, len(line)
+        while i < n:
+            c = line[i]
+            if c == "\\" and i + 1 < n and line[i + 1] in _ESCAPABLE and line[i + 1] != "<":
+                i += 2                      # `\<` is safe on GitHub but still blocks: fail closed
+                continue
+            if c == "<":
+                return k
+            if c == "`":
+                j = i
+                while j < n and line[j] == "`":
+                    j += 1
+                close = re.compile(r"(?<!`)%s(?!`)" % ("`" * (j - i))).search(line, j)
+                if not close:
+                    dangling = True         # literal here; may close on a later line
+                    i = j
+                    continue
+                if dangling and "<" in line[j:close.start()]:
+                    return k
+                i = close.end()
+                continue
+            i += 1
+    return len(lines)
+
+
 def signatures(body: str) -> list[tuple[str, str]]:
     """(agent, sha) for each signature in a comment body.
 
@@ -236,19 +278,26 @@ def signatures(body: str) -> list[tuple[str, str]]:
     paragraph, as GitHub renders the comment: not in a code block, HTML block or
     comment, block quote or list item (lazy continuation included), not a heading
     or table, and with no raw HTML left open before it. Anything else is someone
-    showing or quoting a signature, not signing, so it does not count."""
+    showing or quoting a signature, not signing, so it does not count.
+
+    On top of the scanner, a blunt rule (re-review of 807262e: a raw start tag
+    split over lines slipped past it): no '<' may appear above the signature
+    except inside a same-line code span (_first_unsafe_lt)."""
     text = (body or "").replace("\r\n", "\n").replace("\r", "\n")
+    blocked_at = _first_unsafe_lt(text.split("\n"))
     out: list[tuple[str, str]] = []
     state: dict = {"open": {}, "hidden": False}
     stack: list[list] = []      # ["q"] block quote | ["i", content indent, has a child]
     leaf = None                 # None | "para" | "icode" | ("fence", char, length) | ("html", kind)
     para: list[str] = []
     para_top = heading = False
+    para_line = 0
 
     def close_leaf():
         nonlocal leaf, para, heading
         if leaf == "para":
-            if (para_top and not heading and not state["hidden"] and not any(state["open"].values())
+            if (para_top and para_line <= blocked_at and not heading and not state["hidden"]
+                    and not any(state["open"].values())
                     and not (len(para) > 1 and _TABLE_DELIM.fullmatch(para[1]))):
                 m = REVIEWED.fullmatch(para[0])
                 if m:
@@ -266,7 +315,7 @@ def signatures(body: str) -> list[tuple[str, str]]:
         if stack and stack[-1][0] == "i":
             stack[-1][2] = True
 
-    for ln in text.split("\n"):
+    for lineno, ln in enumerate(text.split("\n")):
         if "\t" in ln:
             return out                      # tab stops are not modelled: fail closed from here
         pos = matched = 0
@@ -371,7 +420,7 @@ def signatures(body: str) -> list[tuple[str, str]]:
             del stack[depth:]
             continue
         settle(depth)
-        leaf, para, para_top = "para", [rest], not stack
+        leaf, para, para_top, para_line = "para", [rest], not stack, lineno
     close_leaf()
     return out
 

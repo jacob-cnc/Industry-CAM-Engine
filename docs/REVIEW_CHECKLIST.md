@@ -42,6 +42,15 @@ line before it, and not inside a code block, an HTML block or comment, a
 `<details>` or other open HTML tag, a `>` quote or a list item. Anything else
 counts as quoting a signature, not signing. The script fails closed: when it
 cannot tell (for example a tab anywhere above the line), it does not count it.
+
+Keep the signing comment free of `<` above the signature. The only `<` allowed
+above it is inside an inline code span that opens and closes on the same line,
+such as `` `jacob-cnc <jacob-cnc@users.noreply.github.com>` ``. Any other `<`
+(raw HTML, `<details>`, an HTML comment, an autolink, `\<`, or a `<` in a span
+that does not close on its line or follows an unclosed backtick run) means the
+script does not count the signature. Put the `Reviewed:` line in its own
+paragraph at the end of the comment. If a signature is not counted, post a new
+plain one; do not edit around the rule.
 `scripts/gate_packet.py` also accepts the older forms still on signed PRs:
 `Reviewed: kiro-review (gpt-5.6-sol) @ <sha>`,
 `Reviewed: kiro-review, gpt-5.6-sol @ <sha>`,
