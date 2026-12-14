@@ -28,7 +28,7 @@ FINS = (0.004, 0.02)
 Z_STARTS = (0.0, 0.005, 0.05, 0.1)
 
 
-def _run(shape, x_start, z_start, fin, strategy="staircase"):
+def _run(shape, x_start, z_start, fin, strategy="staircase", planned=True):
     from pipeline.model_builder import build_from_fields
     from pipeline.pipeline import execute
     p, s, r, f = build_from_fields(
@@ -39,8 +39,21 @@ def _run(shape, x_start, z_start, fin, strategy="staircase"):
         finish_passes=1, finish_feed=0.003, finish_spring_pass=False,
         tool_def=shape["tool"], x_park=3.0, z_park=1.0, corner_breaks=[])
     res = execute(p, s, shape["tool"], r, f)
-    assert res.plan_result is not None, [v.message for v in res.validations]
+    if planned:
+        assert res.plan_result is not None, [v.message for v in res.validations]
     return res
+
+
+def _band_short_of_the_profile(shape, x_start, z_start, fin):
+    """Stock in front of Z0 deeper than the DOC (.030 on the radius) above the
+    roughing's first level, and an OD X start (= Face limit X) outside the
+    profile's first point inside the bar: roughing would cut the unfaced
+    face deeper than its DOC, which the owner rulings 2026-12-14 refuse
+    (validation/pre_planning_validator.validate_face_band_reaches_profile).
+    Z start .005 leaves .003 of it: within the DOC, so it plans."""
+    first = shape["rows"][0]["x"]
+    return (shape["mode"] == "od" and z_start - fin / 2.0 > 0.03
+            and first < x_start < shape["stock"])
 
 
 def _removed_per_pass(pr):
@@ -66,6 +79,13 @@ CASES = [(name, sh, x, z, fin)
 @pytest.mark.parametrize("name,shape,x_start,z_start,fin", CASES,
                          ids=[f"{c[0]}-x{c[2]}-z{c[3]}-fin{c[4]}" for c in CASES])
 def test_every_face_pass_removes_stock(name, shape, x_start, z_start, fin):
+    if _band_short_of_the_profile(shape, x_start, z_start, fin):
+        res = _run(shape, x_start, z_start, fin, planned=False)
+        first = shape["rows"][0]["x"]
+        assert res.plan_result is None
+        assert any(f"Set Face limit X to {first + fin:.3f} or less" in v.message
+                   for v in res.validations), [v.message for v in res.validations]
+        return
     pr = _run(shape, x_start, z_start, fin).plan_result
     removed = _removed_per_pass(pr)
     assert all(a > 1e-9 for a in removed), (
@@ -88,10 +108,12 @@ def test_x_start_outside_the_bar_has_no_face_passes():
     assert _run(OD_STEP, 1.6, 0.1, 0.02).plan_result.face_passes == []
 
 
-@pytest.mark.parametrize("shape,x_start", ((OD_STEP, 0.0), (OD_STEP, 1.0), (ID_BORE, 1.2)))
+@pytest.mark.parametrize("shape,x_start", ((OD_STEP, 0.0), (OD_STEP, 0.6), (ID_BORE, 1.2)))
 def test_stock_proud_of_z0_is_still_faced(shape, x_start):
     """Stock in front of Z0 inside the face band keeps its face passes, down to
-    the last level at the allowance."""
+    the last level at the allowance. (OD X start 1.0, outside the first point
+    Ø0.600, was here until the owner ruling 2026-12-14 refused it before
+    planning; X start at the first point is the partial band that remains.)"""
     pr = _run(shape, x_start, 0.1, 0.02).plan_result
     assert pr.face_passes
     assert pr.face_passes[-1].moves[-1].z == pytest.approx(0.01)
