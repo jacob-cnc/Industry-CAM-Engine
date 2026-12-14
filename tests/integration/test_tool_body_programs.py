@@ -63,6 +63,20 @@ BUILT = {
 # start / end as the refusal prints them.
 NEWLY_REFUSED: dict = {}
 ASSUMED = "all the way back"
+# The programs Generate does not hand on to Edit / Run: name -> a phrase of
+# why (the refusal before any program, or a check error). Every other program
+# here must be handed on.
+_Q3_ON_OD = "is an inside/boring tool (Q3)"     # the tool policy: no program at all
+NOT_HANDED_ON: dict = {
+    "Hemisphere Test": _Q3_ON_OD,
+    "Quarter-20 Cap Screw Op1": _Q3_ON_OD,
+    "Test Cut": _Q3_ON_OD,
+    "Test Program Tab": _Q3_ON_OD,
+    "thread_then_profile": ("A rapid (threading_od, other) from X1.0500 Z0.0500 to "
+                            "X0.9200 Z0.0500 runs 0.0119 into"),
+}
+# A check that did not run or crashed is not a result: the test fails on it.
+UNCHECKED = ("could not run", "internal error")
 
 
 def _program(name):
@@ -73,8 +87,10 @@ def _program(name):
 
 
 def _checked(data):
-    """Generate (pipeline.program.generate_program); (gcode, tools, material) the
-    whole-program rapid check was given, and Generate's program errors."""
+    """Generate (pipeline.program.generate_program): (gcode, tools, material) the
+    whole-program rapid check was given (None: refused before any program),
+    Generate's errors (or the refusal), and whether it was handed on to
+    Edit / Run. Fails if the check did not run or crashed."""
     import validation.rapid_collision as rc
     seen = {}
     orig = rc.check_program_rapids
@@ -88,11 +104,15 @@ def _checked(data):
     finally:
         rc.check_program_rapids = orig
     errors = list(r.errors)
-    status = r.refusal or str(r.exception or "") or f"not sent to Edit/Run: {errors}"
-    if not r.ready:         # refused before any program (e.g. the tool policy)
-        return None, [status]
-    assert seen, f"the rapid check did not run: {errors} {status}"
-    return seen, errors
+    unchecked = [e for e in errors if any(u in e for u in UNCHECKED)]
+    assert not unchecked, unchecked
+    if r.refusal or r.exception is not None:
+        # No program: refused (the tool policy raises) before any check ran.
+        # NOT_HANDED_ON names the reason, so a crash here fails the test.
+        assert not seen, (r.refusal, r.exception, errors)
+        return None, [r.refusal or str(r.exception)], False
+    assert seen, f"the rapid check did not run: {errors}"
+    return seen, errors, r.ready
 
 
 def _old_body(tool, reach):
@@ -149,18 +169,20 @@ def _independent_replay(moves, tools, material):
 def test_saved_program_under_the_tool_body(name, monkeypatch):
     import validation.rapid_collision as rc
     from validation.cut_regions import parse_canon, run_rs274
-    seen, tab_errors = _checked(_program(name))
+    seen, tab_errors, handed_on = _checked(_program(name))
+    key = os.path.splitext(os.path.basename(name))[0]
+    assert handed_on == (key not in NOT_HANDED_ON), (key, handed_on, tab_errors)
+    if key in NOT_HANDED_ON:
+        assert any(NOT_HANDED_ON[key] in e for e in tab_errors), (key, tab_errors)
     if seen is None:
         # No program at all: refused before planning, the same before audit 1.2
         # (the body plays no part there).
-        assert tab_errors[0], name
         return
     moves = parse_canon(run_rs274(seen["gcode"], seen["tools"].values()))
     new_errors, _ = rc.operator_findings(rc._replay(moves, seen["tools"], seen["material"]))
     monkeypatch.setattr(rc, "tool_body", _old_body)
     old_errors, _ = rc.operator_findings(rc._replay(moves, seen["tools"], seen["material"]))
     monkeypatch.undo()
-    key = os.path.splitext(os.path.basename(name))[0]
     for e in new_errors:
         assert e in tab_errors, (e, tab_errors)               # the tab reports what the check finds
     detail = f"new: {new_errors}\nold: {old_errors}"
