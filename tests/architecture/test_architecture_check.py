@@ -15,6 +15,7 @@ from validation.architecture_check import (
     ArchitectureViolation,
     NothingScannedError,
     check_dependency_violations,
+    check_parse_errors,
     check_dead_code,
     check_fallback_patterns,
     check_dual_implementations,
@@ -286,6 +287,58 @@ class TestScanScope:
         assert architecture_check.main() == 1
         out = capsys.readouterr().out
         assert "models" in out and "bad.py:3" in out and "RESULT: FAIL" in out
+        assert "latin.py:1" in out and "Save the file as UTF-8" in out
+
+
+class TestNonUtf8Location:
+    """PR #35 review SHOULD: a non-UTF-8 file was reported at line 0. It now
+    names the line and column of the first byte that does not decode."""
+
+    @staticmethod
+    def _only(tmp_path, raw):
+        (tmp_path / "models").mkdir()
+        (tmp_path / "models" / "enc.py").write_bytes(raw)
+        found = check_parse_errors(tmp_path)
+        assert len(found) == 1 and found[0].category == "parse_error"
+        return found[0]
+
+    @pytest.mark.parametrize("line", [1, 2, 7])
+    def test_cp1252_byte_on_line_n_reports_line_n(self, tmp_path, line):
+        raw = b"x = 1\n" * (line - 1) + b"s = 'caf\xe9'\n" + b"y = 2\n" * 3
+        v = self._only(tmp_path, raw)
+        assert v.line_number == line
+        assert f"line {line}, column 9" in v.message and "0xE9" in v.message
+        assert "enc.py is not UTF-8" in v.message and "Save the file as UTF-8" in v.message
+
+    def test_column_counts_characters_not_bytes(self, tmp_path):
+        v = self._only(tmp_path, "s = 'é'  # ".encode("utf-8") + b"\x96\n")
+        assert v.line_number == 1 and "column 12" in v.message
+
+    def test_valid_bom_file_parses(self, tmp_path):
+        (tmp_path / "models").mkdir()
+        (tmp_path / "models" / "bom.py").write_bytes(b"\xef\xbb\xbfx = 1\n")
+        assert check_parse_errors(tmp_path) == []
+        assert _parse_file(tmp_path / "models" / "bom.py") is not None
+
+    def test_bom_then_bad_byte_reports_its_line_and_column(self, tmp_path):
+        v = self._only(tmp_path, b"\xef\xbb\xbfx = 1\ns = '\xe9'\n")
+        assert v.line_number == 2 and "column 6" in v.message
+
+    def test_file_valid_except_the_last_byte(self, tmp_path):
+        v = self._only(tmp_path, b"x = 1\ny = 2\n# end\n\xff")
+        assert v.line_number == 4 and "line 4, column 1" in v.message
+
+    def test_truncated_multibyte_character_at_end_of_file(self, tmp_path):
+        v = self._only(tmp_path, b"x = 1\n# caf\xc3")
+        assert v.line_number == 2 and "column 6" in v.message and "0xC3" in v.message
+
+    def test_mixed_crlf_lf_and_cr_line_breaks(self, tmp_path):
+        v = self._only(tmp_path, b"a = 1\r\nb = 2\nc = 3\rd = 4\r\ne = '\x80'\r\n")
+        assert v.line_number == 5 and "column 6" in v.message
+
+    def test_crlf_does_not_shift_syntax_error_lines(self, tmp_path):
+        v = self._only(tmp_path, b"x = 1\r\n\r\ndef broken(\r\n")
+        assert v.line_number == 3 and "syntax error" in v.message
 
     def test_cli_exits_non_zero_when_nothing_is_scanned(self, tmp_path, monkeypatch, capsys):
         (tmp_path / "models").mkdir()

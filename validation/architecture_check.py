@@ -141,11 +141,33 @@ def _get_module_for_file(file_path: Path, project_root: Path) -> Optional[str]:
     return None
 
 
+_UTF8_BOM = b"\xef\xbb\xbf"
+
+
+def _read_source(file_path: Path) -> str:
+    """Source text as Python reads it: UTF-8 with an optional BOM, newlines
+    translated as text mode does. Decoding the raw bytes in one go keeps a
+    UnicodeDecodeError's offset relative to the whole file."""
+    raw = file_path.read_bytes()
+    if raw.startswith(_UTF8_BOM):
+        raw = raw[len(_UTF8_BOM):]
+    return raw.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n")
+
+
+def _decode_error_location(exc: UnicodeDecodeError) -> Tuple[int, int]:
+    """1-based (line, column) of the first undecodable byte. Line breaks are
+    CRLF, LF or CR, as Python counts them; the column counts characters."""
+    before = exc.object[:exc.start]
+    lines = before.replace(b"\r\n", b"\n").replace(b"\r", b"\n").split(b"\n")
+    # Everything before exc.start decoded, and a newline byte never sits
+    # inside a multi-byte character, so the last line decodes cleanly.
+    return len(lines), len(lines[-1].decode("utf-8")) + 1
+
+
 def _parse_file(file_path: Path) -> Optional[ast.Module]:
     """Parse a Python file into an AST. Returns None on parse failure."""
     try:
-        source = file_path.read_text(encoding="utf-8")
-        return ast.parse(source, filename=str(file_path))
+        return ast.parse(_read_source(file_path), filename=str(file_path))
     except (SyntaxError, UnicodeDecodeError):
         return None  # each check skips it; check_parse_errors reports it
 
@@ -156,12 +178,14 @@ def check_parse_errors(project_root: Path) -> List[ArchitectureViolation]:
     violations = []
     for py_file in _get_python_files(project_root):
         try:
-            source = py_file.read_text(encoding="utf-8")
-            ast.parse(source, filename=str(py_file))
+            ast.parse(_read_source(py_file), filename=str(py_file))
         except SyntaxError as exc:
             reason, line = f"syntax error: {exc.msg}", exc.lineno or 0
         except UnicodeDecodeError as exc:
-            reason, line = f"not UTF-8 ({exc.reason})", 0
+            line, column = _decode_error_location(exc)
+            byte = exc.object[exc.start]
+            reason = (f"{py_file.name} is not UTF-8: byte 0x{byte:02X} at line {line}, "
+                      f"column {column} ({exc.reason}). Save the file as UTF-8.")
         else:
             continue
         violations.append(ArchitectureViolation(
