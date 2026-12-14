@@ -4,42 +4,56 @@ re-review).
 Imports from: models/, geometry/, validation/
 """
 
+from dataclasses import replace
 from typing import List
 
 from models.constants import TOLERANCE
-from models.moves import MoveType
+from models.moves import MoveType, PassType
 from models.params import FaceFeed
-from models.stock import StockDef
-from models.tool import ToolDef
 from models.validation import ValidationResult, Severity
 
 
-def facing_only_body_check(tool_moves, tool: ToolDef, stock: StockDef,
-                            is_id: bool) -> List[ValidationResult]:
-    """The whole tool, not just its nose, on every facing-only move (PR #33
-    re-review). The tool's body (validation/tool_body, audit 1.2: the
-    true-scale outline when the card gives the size, else the edge-angle
-    envelope) is swept along the planned moves through the work - the whole
-    bar, raw at Z start everywhere (nothing outside the rectangle is known to
-    be faced) - with the material sweep the Run tab draws
-    (validation/material_sweep.run_material), material removed move by move.
-    Refused (ERROR, before output; the toolpath is not changed):
+def facing_only_body_check(plan_result) -> List[ValidationResult]:
+    """The whole tool, not just its nose, on every move of a facing-only
+    block's plan (PR #33 re-review). The tool's body (validation/tool_body,
+    audit 1.2: the true-scale outline when the card gives the size, else the
+    edge-angle envelope) is swept along the planned moves through the work -
+    the whole bar, raw up to Z start (models.stock.initial_material_rect;
+    nothing outside the rectangle is known to be faced) - material removed
+    move by move. Refused (ERROR, before output; the toolpath is not changed):
 
-    - a feed whose tool cuts the face outside the rectangle: the ring
-      beyond an X start inside the bar, or the face beyond X end (unless X end
-      is the centre, OD, or the stock OD, ID);
+    - a feed whose tool cuts the face outside the rectangle: the ring beyond
+      an X start inside the bar, or the face beyond X end (unless X end is
+      the centre, OD, or the stock OD, ID);
     - a feed whose non-cutting insert body leads into material not cut yet
       (a rub; judged only on a tool of known size - an envelope's edges are
-      all taken as cutting), or a rapid into material.
-    Every refusal made with a tier-2 body says what the check assumed. Feeds
-    remove the body's cut, rapids are tested with its contact.
+      all taken as cutting);
+    - whatever the program's rapid gate refuses on these moves: a rapid into
+      material, or a feed into the leftover face deeper than the leftover-
+      feed rule allows. Judged BY the gate (rapid_collision._replay with the
+      gate's material, leftover, face band and DOC, check_rapids' inputs, on
+      the coordinates as printed), so the two can't disagree (audit 1.5:
+      this check had its own .004 graze rule and passed a .00366 contact the
+      gate then refused).
+    The feed hits above are judged by the gate's contact rule too
+    (rapid_collision.contact, HIT_ERROR): one threshold. Every refusal made
+    with a tier-2 body says what the check assumed.
     """
     from shapely.geometry import box
     from geometry.tool_outline import tool_outline
+    from models.gcode_format import printed
+    from models.profile import MachiningMode
     from models.stock import facing_rect
     from models.tool import tool_insert
-    from validation.material_sweep import FEEDS, _hit, run_material
+    from validation.cut_regions import CanonMove
+    from validation.material_sweep import FEEDS, run_material
+    from validation.rapid_collision import (HIT_ERROR, _depth, _replay, band_at_start, contact,
+                                            leftover_at_start, leftover_doc_dia,
+                                            material_at_start, operator_findings)
     from validation.tool_body import NOSE, reach_over, tool_body, tool_name
+    pr = plan_result
+    tool, stock, tool_moves = pr.tool, pr.stock, pr.tool_moves
+    is_id = pr.profile.mode == MachiningMode.ID
     xs, xe, zs, ze = facing_rect(stock)
     q = int(getattr(tool.orientation, "value", tool.orientation) or 0)
     # The work as the block's inputs prove it (PR #33 re-review): the bar from
@@ -48,10 +62,9 @@ def facing_only_body_check(tool_moves, tool: ToolDef, stock: StockDef,
     # to be faced, so the face there stands at Z start and must be left:
     # beyond X start when X start is inside the bar, and beyond X end unless
     # X end is the centre (OD) / the stock OD (ID).
-    from validation.cut_regions import stock_polygon
     r_in = stock.pilot_hole_dia / 2.0 if is_id else 0.0
     R = stock.diameter / 2.0
-    work = stock_polygon(stock, is_id)          # the one material model (audit 1.6)
+    work = material_at_start(pr, is_id)         # the one material model (audit 1.6)
     pts = [(m.x / 2.0, m.z) for m in tool_moves]
     body = tool_body(tool, reach_over(work, [pts]))
     name = tool_name(tool, body)
@@ -68,7 +81,6 @@ def facing_only_body_check(tool_moves, tool: ToolDef, stock: StockDef,
             recommendation=f"Enter T{tool.tool_number}'s insert and edge angles in the Tools tab.",
             consequence="No program is generated.",
         )]
-    outline = body.outline
     assumed = f" {body.note}" if body.note else ""
     edge = stock.pilot_hole_dia if is_id else stock.diameter
     keep = []        # (region, what, fixes)
@@ -87,23 +99,33 @@ def facing_only_body_check(tool_moves, tool: ToolDef, stock: StockDef,
                      f"Set X end to the {far} (\u00d8{(stock.diameter if is_id else 0.0):.4f}) "
                      "so the face is cut to it, or use a tool whose body clears the face beyond "
                      "X end."))
-    # Feeds remove the body's cut, rapids are tested with its contact - the
-    # same split as every other replay (validation/rapid_collision._replay;
-    # PR #40 review: a tier-2 feed removing the whole run-out envelope erased
-    # material a later rapid then ran into). Tier 1: both are the outline.
+    # Feeds remove the body's cut (PR #40 review: a tier-2 feed removing the
+    # whole run-out envelope erased material a later rapid then ran into),
+    # each hit kept (graze 0) and judged below by the gate's contact rule.
+    # Rapids are the gate's (below): they sweep nothing here.
     items = [("feed", body.cut_outline, [a, b]) if m.move_type == MoveType.FEED
-             else ("rapid", outline, [a, b])
+             else ("rapid", None, [a, b])
              for a, b, m in zip(pts, pts[1:], tool_moves[1:])]
-    run = run_material(work, items)
+    run = run_material(work, items, graze=0.0)
+    # The gate's replay of the same moves, as the G-code prints them (inch).
+    # shortcut: a metric program prints to .001 mm (4e-5 in) instead; a hit
+    # that close to HIT_ERROR could still differ - replay that unit if one does.
+    shown = [(printed(m.x, "inch") / 2.0, printed(m.z, "inch")) for m in tool_moves]
+    canon = [CanonMove("face" if m.pass_type == PassType.FACE else "finish", tool.tool_number,
+                       m.move_type == MoveType.RAPID, [a, b], str(k))
+             for k, (a, b, m) in enumerate(zip(shown, shown[1:], tool_moves[1:]))]
+    gate = {}
+    for r in _replay(canon, {tool.tool_number: tool}, work, leftover_at_start([pr]),
+                     band_at_start([pr]), leftover_doc_dia([pr])):
+        if operator_findings([r])[0]:
+            gate.setdefault(int(r.block), r)
     feed_dir = "Feed in Z" if stock.facing.feed_direction == FaceFeed.Z else "Feed in X"
     for k, cut in enumerate(run.cuts):
-        if cut is None:
-            continue
         m = tool_moves[k + 1]
         at = f"X{m.x:.4f} Z{m.z:.4f}"
-        if items[k][0] in FEEDS and not cut.removed.is_empty:
+        if cut is not None and items[k][0] in FEEDS and not cut.removed.is_empty:
             for region, what, fixes in keep:
-                hit = _hit(cut.removed, region)
+                hit = contact(cut.removed, region)
                 if hit.is_empty:
                     continue
                 b = hit.bounds
@@ -116,7 +138,7 @@ def facing_only_body_check(tool_moves, tool: ToolDef, stock: StockDef,
                     recommendation=fixes,
                     consequence="No program is generated.",
                 )]
-        if not cut.rub.is_empty:
+        if cut is not None and _depth(cut.rub) > HIT_ERROR:
             b = cut.rub.bounds
             return [ValidationResult(
                 severity=Severity.ERROR, category="planning",
@@ -130,25 +152,35 @@ def facing_only_body_check(tool_moves, tool: ToolDef, stock: StockDef,
                                 + " The toolpath is not changed to dodge it."),
                 consequence="No program is generated.",
             )]
-        if not cut.rapid_hit.is_empty:
-            b = cut.rapid_hit.bounds
-            if assumed:
-                return [ValidationResult(
-                    severity=Severity.ERROR, category="planning",
-                    message=(f"Facing block: the rapid to {at} runs {name} into material near "
-                             f"X{2 * b[0]:.4f}-X{2 * b[2]:.4f} Z{b[1]:.4f}-Z{b[3]:.4f}."
-                             + assumed),
-                    recommendation=(f"Enter T{tool.tool_number}'s size on its Tools-tab card, "
-                                    "or report it with this program's inputs if the tool "
-                                    "really clears."),
-                    consequence="No program is generated.",
-                )]
+        r = gate.get(k)
+        if r is None:
+            continue
+        if r.feed:
+            # the leftover-feed rule (rapid_collision.leftover_feed_refused)
             return [ValidationResult(
                 severity=Severity.ERROR, category="planning",
-                message=(f"Facing block: the rapid to {at} runs {name}'s insert into material "
-                         f"near X{2 * b[0]:.4f}-X{2 * b[2]:.4f} Z{b[1]:.4f}-Z{b[3]:.4f}. This "
-                         "is an engine fault - report it with this program's inputs."),
-                recommendation="Nothing to change in the settings; report it.",
+                message="Facing block: " + operator_findings([replace(r, block="")])[0][0],
+                recommendation="Widen the rectangle (X start / X end) to take that face "
+                               "material, or keep the cut out of it.",
                 consequence="No program is generated.",
             )]
+        x0, x1, z0, z1 = r.hit_bounds
+        if r.assumed:
+            return [ValidationResult(
+                severity=Severity.ERROR, category="planning",
+                message=(f"Facing block: the rapid to {at} runs {name} into material near "
+                         f"X{x0:.4f}-X{x1:.4f} Z{z0:.4f}-Z{z1:.4f}. {r.assumed}"),
+                recommendation=(f"Enter T{tool.tool_number}'s size on its Tools-tab card, "
+                                "or report it with this program's inputs if the tool "
+                                "really clears."),
+                consequence="No program is generated.",
+            )]
+        return [ValidationResult(
+            severity=Severity.ERROR, category="planning",
+            message=(f"Facing block: the rapid to {at} runs {name}'s insert into material "
+                     f"near X{x0:.4f}-X{x1:.4f} Z{z0:.4f}-Z{z1:.4f}. This "
+                     "is an engine fault - report it with this program's inputs."),
+            recommendation="Nothing to change in the settings; report it.",
+            consequence="No program is generated.",
+        )]
     return []

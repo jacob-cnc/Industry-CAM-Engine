@@ -118,6 +118,15 @@ def _depth(geom) -> float:
     return best
 
 
+def contact(region, material, floor: float = HIT_ERROR):
+    """The material in `region` when it is deeper than `floor` (_depth), else
+    empty: the gate's contact rule - a rapid is refused past HIT_ERROR
+    (operator_findings). The facing-only check judges its own feed hits by
+    the same rule (audit 1.5), so no second threshold exists."""
+    g = region.intersection(material)
+    return g if _depth(g) > floor else Polygon()
+
+
 def material_at_start(pr, mode_id: bool):
     """The material before the block runs, (r, z): the whole bar, raw up to
     its front face (validation/cut_regions.stock_polygon, models.stock.

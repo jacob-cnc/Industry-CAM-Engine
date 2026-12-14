@@ -424,23 +424,22 @@ class GCodeWriter:
                 if facing_only:
                     # A facing-only block's finish face pass carries its whole
                     # motion, planned on the nose and programmed as the tip, G40
-                    # (pipeline._execute_facing_only, issue #26).
+                    # (pipeline._execute_facing_only, issue #26): every planned
+                    # move emitted as validated, each labelled by what it does,
+                    # as the face passes above are (audit 1.5).
                     label = ("Spring pass (repeat final face pass)" if p.is_spring_pass
                              else f"Finish face pass {pass_number + 1}")
                     lines.append(f"; {label}")
-                    whats = ("clearance Z over X end", "feed down at X end",
-                             "face cut to X start", "45 deg pull-off", "clearance Z")
-                    if len(p.moves) != len(whats):
-                        # A plain zip would silently drop or never emit a move
-                        # the pipeline validated (audit 1.5).
-                        raise ValueError(
-                            f"{label} has {len(p.moves)} moves; the writer emits a "
-                            f"facing-only finish pass as exactly {len(whats)} "
-                            f"({', '.join(whats)}). Writing it would drop or invent "
-                            "motion, so no program is written. This is an engine "
-                            "fault, not a settings problem - report it with this "
-                            "program's inputs.")
-                    for move, what in zip(p.moves, whats, strict=True):
+                    for k, move in enumerate(p.moves):
+                        if move.move_type != MoveType.RAPID:
+                            what = ("feed down at X end" if abs(move.x - self._x) < 1e-9
+                                    else "face cut to X start")
+                        elif k == 0:
+                            what = "clearance Z over X end"
+                        elif abs(move.x - self._x) > 1e-9 and abs(move.z - self._z) > 1e-9:
+                            what = "45 deg pull-off"
+                        else:
+                            what = "clearance Z"
                         line = self._emit_move(move, f"{label}: {what}")
                         if line:
                             lines.append(line)

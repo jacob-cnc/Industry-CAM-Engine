@@ -30,7 +30,9 @@ from shapely.geometry import LineString, Polygon, box
 from shapely.ops import unary_union
 
 Point = Tuple[float, float]
-GRAZE = 0.004            # in: hits thinner than this are grazing contact
+GRAZE = 0.004            # in: hits thinner than this are grazing contact - the Run-tab
+                         # display's rule only; no check refuses by it (audit 1.5: the
+                         # checks use the rapid gate's, validation/rapid_collision.contact)
 EDGE_CLEAR = 2e-4        # in: the non-cutting boundary starts this far from the cutting edges
 GRID = 1e-7              # snap-rounding grid for the booleans (as validation/cut_regions)
 FEEDS = ("feed", "arc", "thread")
@@ -148,18 +150,20 @@ class MaterialRun:
         return out
 
 
-def _hit(region, material):
-    """The material in region, if any of it is thicker than GRAZE."""
+def _hit(region, material, graze: float = GRAZE):
+    """The material in region, if any of it is thicker than `graze`."""
     g = region.intersection(material)
-    if g.is_empty or g.buffer(-GRAZE / 2.0).is_empty:
+    if g.is_empty or g.buffer(-graze / 2.0).is_empty:
         return Polygon()
     return g
 
 
-def run_material(stock, moves) -> MaterialRun:
+def run_material(stock, moves, graze: float = GRAZE) -> MaterialRun:
     """moves: (kind, outline or None, pts) per move, in program order. A move
     with no outline (tool not drawable) sweeps nothing - its warnings can't be
-    known; the caller says so."""
+    known; the caller says so. `graze`: GRAZE for the Run-tab display; 0 keeps
+    every hit, for a caller that judges them by its own rule (the facing-only
+    check, by the rapid gate's: validation/rapid_collision.contact)."""
     mat = _snap(stock)
     run = MaterialRun(stock=mat)
     cache = {}
@@ -190,12 +194,12 @@ def run_material(stock, moves) -> MaterialRun:
             removed = swept.intersection(mat)
             pp = np.asarray(pts, dtype=float)
             strips = leading_strips(body, back, pp[:-1][touch], pp[1:][touch])
-            rub = _hit(_snap(shapely.union_all(strips)), mat) if len(strips) else empty
+            rub = _hit(_snap(shapely.union_all(strips)), mat, graze) if len(strips) else empty
             cut = MoveCut(removed, rub, empty)
             if not removed.is_empty:
                 mat = _snap(mat.difference(swept))
         else:
-            cut = MoveCut(empty, empty, _hit(_snap(shapely.union_all(hulls[touch])), mat))
+            cut = MoveCut(empty, empty, _hit(_snap(shapely.union_all(hulls[touch])), mat, graze))
         run.after.append(mat)
         run.cuts.append(cut)
     return run

@@ -35,9 +35,10 @@ from transitions.transition_planner import TransitionPlanner
 from validation.nose_clearance import NoseClearance
 from validation.polygon_builder import ValidationPolygons
 from validation.pre_planning_validator import validate_face_band_reaches_profile, validate_profile
-from validation.post_planning_validator import validate_all_moves
+from validation.post_planning_validator import nose_gouges, validate_all_moves
 from validation.pre_output_validator import validate_gcode_geometry, validate_contour_arcs
 from validation.facing_only_body import facing_only_body_check
+from validation.cut_regions import part_polygon
 from models.tool_policy import check_facing_only_tool, check_profile_tool
 
 
@@ -768,12 +769,15 @@ def _execute_facing_only(profile: ClosedProfile, stock: StockDef, tool: ToolDef,
       (OD X- to X+, ID X+ to X-), then straight out to the clearance. At the
       finish F/S; at allowance 0 the roughing F/S (owner ruling 2026-12-10).
 
-    Every move's nose is checked against the rectangle and the clearance
-    before output (fail closed); rs274 runs the program in CI.
+    Every move then goes through the checks every block's moves go through
+    (audit 1.5), fail closed: Gate 2 (validate_all_moves, with Gate 2's nose
+    model on every move since the block is all G40), the insert body and the
+    program rapid gate's replay (validation/facing_only_body), and Gate 3;
+    rs274 runs the program in CI.
     """
     from models.stock import facing_rect
-    from planners.face_planner import (FACE_PULL, FACE_Z_CLEAR, RECT_ENTRY, rect_nose,
-                                       rect_nose_limits, rect_tip)
+    from planners.face_planner import (FACE_PULL, FACE_Z_CLEAR, RECT_ENTRY, rect_nose_limits,
+                                       rect_tip)
     facing = stock.facing
     xs, xe, zs, ze = facing_rect(stock)
     is_id = profile.mode == MachiningMode.ID
@@ -809,16 +813,14 @@ def _execute_facing_only(profile: ClosedProfile, stock: StockDef, tool: ToolDef,
     # HAND-MATH EXCEPTION (owner-approved 2026-12-11, audit 3.3)
     #   Computes: the finish face passes' nose centres (level + R, the clearance + R; the
     #     levels step uniformly from Z end + the allowance to Z end, the allowed
-    #     pass-level pattern), the 45 deg pull-off (c_xs +/- pull, level + R + pull),
-    #     and the fail-closed check
-    #     below (nose centre within the X limits and at or above Z end + R; a rapid's nose
-    #     in front of Z start: centre - R >= Z start).
+    #     pass-level pattern) and the 45 deg pull-off (c_xs +/- pull, level + R + pull).
+    #     The moves are then checked by Gate 2 and the body check below (Shapely), not here
+    #     (audit 1.5).
     #   Kernel equivalent: kernel nose disks at each centre: lowest Z on the level / the
     #     clearance, and no overlap with the part below Z end or the bar outside the
     #     rectangle (kernel booleans).
     #   Cross-checked by: tests/unit/test_hand_math_kernel.py::test_facing_only_finish_vs_kernel
-    #   To remove: place the centres by kernel offsets of the level lines and run the check
-    #     as a kernel boolean of each nose disk with the forbidden material.
+    #   To remove: place the centres by kernel offsets of the level lines.
     finish_passes: List[TurningPass] = []
     n = finishing_params.passes
     for k in range(n + int(finishing_params.spring_pass)):
@@ -841,33 +843,6 @@ def _execute_facing_only(profile: ClosedProfile, stock: StockDef, tool: ToolDef,
     for p in face_passes + finish_passes:
         tool_moves.extend(p.moves)
 
-    # Fail closed: below the clearance every nose stays in the rectangle - a
-    # cut with its centre between the X start / X end limits and at or above
-    # Z end + R, a rapid either with its nose in front of Z start or in the
-    # same band (the pull-off included).
-    lo, hi = min(c_xs, c_xe), max(c_xs, c_xe)
-    for m in tool_moves:
-        cr, cz = rect_nose(tool, m.x, m.z)
-        in_band = lo - 1e-9 <= cr <= hi + 1e-9 and cz >= ze + R - 1e-9
-        ok = in_band if m.move_type == MoveType.FEED else (cz - R >= zs - 1e-9 or in_band)
-        if not ok:
-            validations.append(ValidationResult(
-                severity=Severity.ERROR, category="planning",
-                message=(f"Facing block: a {'cut' if m.move_type == MoveType.FEED else 'rapid'} "
-                         f"to X{m.x:.4f} Z{m.z:.4f} puts T{tool.tool_number}'s nose outside the "
-                         f"rectangle X{min(xs, xe):.4f}-X{max(xs, xe):.4f}, Z{ze:+.4f} to "
-                         f"Z{zs:+.4f}. This is an engine fault - report it with this program's "
-                         "inputs."),
-                recommendation="Nothing to change in the settings; report it.",
-                consequence="No program is generated.",
-            ))
-            break
-    if not _has_errors(validations):
-        validations.extend(facing_only_body_check(tool_moves, tool, stock, is_id))
-    validations.extend(validate_gcode_geometry(tool_moves))
-    if _has_errors(validations):
-        return PipelineResult(plan_result=None, validations=validations,
-                              warnings_overridden=False, status=PipelineStatus.BLOCKED_BY_ERROR)
     plan_result = PlanResult(
         profile=profile, stock=stock, tool=tool, roughing_params=roughing_params,
         finishing_params=finishing_params, mode=profile.mode, finish_tool=None,
@@ -881,6 +856,23 @@ def _execute_facing_only(profile: ClosedProfile, stock: StockDef, tool: ToolDef,
         generation_time_ms=(time.time() - start_time) * 1000,
         pass_count=len(face_passes) + len(finish_passes), move_count=len(tool_moves),
     )
+    # The same move checks as every other block (audit 1.5), fail closed:
+    # Gate 2 (Shapely, every move) against the block's finished part - the
+    # bar behind Z end and the ring beyond an X start inside the bar, the part
+    # the cut-region check judges (cut_regions.part_polygon). The block runs
+    # G40 throughout, so Gate 2's nose model judges every move as well
+    # (nose_gouges). Then the insert body and the program rapid gate's own
+    # replay (facing_only_body_check), and Gate 3.
+    part = part_polygon(profile, stock, is_id)
+    validations.extend(validate_all_moves(tool_moves, ValidationPolygons.from_finished_part(part),
+                                          profile.mode, rough_tool=tool))
+    validations.extend(nose_gouges(tool_moves, tool, part))
+    if not _has_errors(validations):
+        validations.extend(facing_only_body_check(plan_result))
+    validations.extend(validate_gcode_geometry(tool_moves))
+    if _has_errors(validations):
+        return PipelineResult(plan_result=None, validations=validations,
+                              warnings_overridden=False, status=PipelineStatus.BLOCKED_BY_ERROR)
     has_warnings = any(v.severity == Severity.WARNING for v in validations)
     return PipelineResult(
         plan_result=plan_result, validations=validations, warnings_overridden=False,
