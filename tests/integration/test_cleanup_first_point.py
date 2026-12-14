@@ -189,13 +189,36 @@ DOME = [{"type": "line", "x": 0.0, "z": 0.0},
 DOME_X_STARTS = (0.0, 0.6, STOCK)          # at the centre, over the dome, at the stock
 
 
-def _generate_dome(x_start, allow, strategy):
+def _dome_z_start(x_start):
+    """Stock in front of Z0 (Z start .05) when the face band reaches the dome
+    (X start 0) or faces nothing (X start at the stock: the face is at Z0).
+    "Over the dome" (X start .6) runs with the face already at Z0: with stock
+    in front, that X start leaves the unfaced centre Ø0-Ø0.600 for roughing,
+    which the owner rulings 2026-12-11 / 2026-12-14 (audit 1.6, PR #41) refuse
+    before planning (validation/pre_planning_validator.
+    validate_face_band_reaches_profile; test_dome_x_start_over_the_dome_with_stock_in_front)."""
+    return 0.0 if 0.0 < x_start < STOCK else 0.05
+
+
+def _generate_dome(x_start, allow, strategy, z_start=None):
     profile, stock, roughing, finishing = build_from_fields(
-        segments=DOME, stock_dia=STOCK, x_start=x_start, z_start=0.05,
+        segments=DOME, stock_dia=STOCK, x_start=x_start,
+        z_start=_dome_z_start(x_start) if z_start is None else z_start,
         z_end=-0.6, mode="od", pilot_hole_dia=0.0, doc_dia=0.04, feed=0.006,
         strategy=strategy, fin_allowance=allow, peck_enabled=False, peck_length=None,
         spindle_rpm=800, finish_passes=1, finish_feed=0.003, tool_def=OD_TOOL)
     return execute(profile, stock, OD_TOOL, roughing, finishing)
+
+
+@pytest.mark.parametrize("strategy", STRATEGIES)
+def test_dome_x_start_over_the_dome_with_stock_in_front(strategy):
+    """X start .6 with stock in front of Z0 (Z start .05): the legacy face band
+    is Ø0.600-Ø1.400, so roughing would cut the unfaced centre deeper than the
+    DOC. Refused before planning, naming the Face limit X that works."""
+    res = _generate_dome(0.6, 0.010, strategy, z_start=0.05)
+    assert res.status == PipelineStatus.BLOCKED_BY_ERROR
+    msgs = [v.message for v in res.validations if v.severity.value == "error"]
+    assert any("Set Face limit X to 0.010 or less" in m for m in msgs), msgs
 
 
 def _dome_cases():
