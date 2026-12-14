@@ -3,12 +3,16 @@
 Two scripts, for refactors and any change that may alter generated G-code.
 
 1. `regen.py` regenerates saved programs (.json from the Program tab) exactly
-   like the GUI's Generate button (a real ProgramTab, Qt offscreen) and records
+   like the GUI's Generate button (the file loaded by a real ProgramTab, Qt
+   offscreen, then `pipeline.program.generate_program`) and records
    the G-code plus the cut sections from LinuxCNC's own interpreter
    (`validation/cut_regions.py`: nose circle + insert wedge swept along the path
    rs274 really runs; face / rough / cleanup / finish / finished part / uncut /
-   gouge / not removed). Dialogs the GUI would show are recorded and answered
-   with their default. Refuses to run while LinuxCNC is up.
+   gouge / not removed). A refusal and the check's errors are recorded
+   (`refusal`, `errors`); for a checkout before audit 3.1 (no
+   `pipeline/program.py`) it presses the button and records the dialogs
+   instead, so compare two runs of the same kind. Refuses to run while
+   LinuxCNC is up.
 2. `compare.py BASE NEW` compares two runs like a machinist: same text,
    comments only, motion changed but the finished part identical (no new gouge
    or left material), or PART-CHANGED (stop and look).

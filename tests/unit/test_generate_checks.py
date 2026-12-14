@@ -58,4 +58,4 @@ def test_generate_refuses_to_hand_on_a_program_with_a_deep_rapid_hit(monkeypatch
     r = regen.regenerate(os.path.abspath(prog), regen._tool_resolver(table), tempfile.mkdtemp())
     assert not r["generated"]
     assert "NOT sent to Edit/Run" in r["status"]
-    assert any("Program not sent to Edit/Run" in d for d in r["dialogs"])
+    assert not r["refusal"] and r["errors"], r       # shown, not handed on

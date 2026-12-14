@@ -12,7 +12,6 @@ program to M2 in LinuxCNC's rs274.
 The tool goes through the real tool-table path (ToolCardData -> .tbl line ->
 load -> ToolDef), as the Tools tab saves and the Program tab resolves it.
 """
-import copy
 import re
 
 import pytest
@@ -67,26 +66,11 @@ def _od_program(z_start, z_end):
 
 
 def _generate(blocks):
-    """(G-code, Generate notes) through the real Program tab."""
-    from gui.components.sim_viewer import wait_for_material_workers
-    from gui.program_tab import ProgramState, ProgramTab
-    tab = ProgramTab()
-    try:
-        tab.set_tool_resolver(mb._resolver())
-        tab._load_program_data({"version": 2, "blocks": copy.deepcopy(blocks)})
-        tab.set_state(ProgramState.READY)
-        tab._on_generate_clicked()
-        code = getattr(tab, "_last_gcode_text", "") or ""
-        notes = list(getattr(tab, "_generate_notes", []))
-        status = tab._status_label.text()
-        errors = list(getattr(tab, "_program_errors", []))
-    finally:
-        wait_for_material_workers()
-        tab.close()
-        tab.deleteLater()
-        mb._app.processEvents()
-    assert code, f"Generate produced no program: {status}\n" + "\n".join(errors)
-    return code, notes
+    """(G-code, Generate notes) through Generate (pipeline.program.generate_program)."""
+    r = mb.generate_result(blocks, mb._resolver())
+    assert r.ready, (f"Generate produced no program: {r.refusal or r.exception}\n"
+                     + "\n".join(r.errors))
+    return r.gcode, list(r.notes)
 
 
 def _plunges(code, header):

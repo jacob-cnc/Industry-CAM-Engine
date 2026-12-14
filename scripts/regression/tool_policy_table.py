@@ -4,8 +4,9 @@
 
 Runs tests/integration/tool_policy_cases.py (from this checkout, or --cases)
 against REPO's code: every Tools-tab type x Q1-Q9 x tool-table geometry x
-block kind through the Program tab's own per-block Generate code, planning
-replaced by a sentinel. The table records "planned" or the exact refusal
+block kind through Generate's own per-block code (pipeline/program.py since
+audit 3.1; the cases file of a checkout before it drives the Program tab),
+planning replaced by a sentinel. The table records "planned" or the exact refusal
 message. tests/fixtures/tool_policy_table_8e2086c.json is this run on
 8e2086c (before the tool policy); run it on a later commit and compare the
 two files to see any accept / refuse or message change through the GUI.
@@ -35,29 +36,21 @@ def main() -> int:
     cases_path = os.path.abspath(args.cases)
     sys.path.insert(0, repo)
     os.chdir(repo)
-    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
     import logging
     logging.disable(logging.CRITICAL)
-    from PyQt5.QtWidgets import QApplication
-    app = QApplication.instance() or QApplication([])
 
     spec = importlib.util.spec_from_file_location("tool_policy_cases", cases_path)
     cases = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(cases)
     for obj, name, value in cases.planning_stubs():
         setattr(obj, name, value)
-    from gui.program_tab import ProgramTab
-    tab = ProgramTab()
     results, index = ["planned"], {"planned": 0}
     out = []
     for key in cases.case_keys():
-        r = cases.gui_result(tab, key)
+        r = cases.gui_result(key)
         out.append(index.setdefault(r, len(results)))
         if out[-1] == len(results):
             results.append(r)
-    tab.close()
-    tab.deleteLater()
-    app.processEvents()
     commit = subprocess.run(["git", "-C", repo, "describe", "--always", "--dirty"],
                             capture_output=True, text=True).stdout.strip()
     table = {"commit": commit,

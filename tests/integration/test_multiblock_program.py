@@ -2,7 +2,8 @@
 (debug campaign Phase 1: A1a-e, A2a-b, E2).
 
 Each program is loaded into a real ProgramTab (Qt offscreen) with the frozen
-fixture tool table, generated with _on_generate_clicked(), and the combined
+fixture tool table, generated with pipeline.program.generate_program (what
+Generate runs), and the combined
 G-code is then:
   * checked structurally (one % pair, one M2 at the end, unique N and O words),
   * run through LinuxCNC's own interpreter (rs274) to the end,
@@ -118,25 +119,34 @@ def _resolver():
     return lambda n: tool_card_to_tool_def(cards[n]) if n in cards else None
 
 
-def generate(blocks):
-    from gui.program_tab import ProgramTab, ProgramState
+def generate_result(blocks, resolver=None):
+    """pipeline.program.generate_program on `blocks` (saved-program JSON)."""
+    return generate_saved({"version": 2, "blocks": blocks}, resolver)
+
+
+def generate_saved(data, resolver=None):
+    """pipeline.program.generate_program on a saved program as the Program tab
+    holds it: loaded through its fields (ProgramTab.program_inputs), with the
+    frozen fixture tool table unless `resolver` is given."""
+    from gui.program_tab import ProgramTab
+    from pipeline.program import generate_program
     tab = ProgramTab()
     try:
-        tab.set_tool_resolver(_resolver())
-        tab._load_program_data({"version": 2, "blocks": copy.deepcopy(blocks)})
-        tab.set_state(ProgramState.READY)
-        tab._on_generate_clicked()
-        code = getattr(tab, "_last_gcode_text", None) or ""
-        status = tab._status_label.text()
-        errors = list(getattr(tab, "_program_errors", []))
+        tab.set_tool_resolver(_resolver() if resolver is None else resolver)
+        tab._load_program_data(copy.deepcopy(data))
+        inputs = tab.program_inputs()
     finally:
-        from gui.components.sim_viewer import wait_for_material_workers
-        wait_for_material_workers()
         tab.close()
         tab.deleteLater()
         _app.processEvents()
-    assert code, f"Generate produced no program: {status}\n" + "\n".join(errors)
-    return code
+    return generate_program(**inputs)
+
+
+def generate(blocks):
+    result = generate_result(blocks)
+    assert result.ready, (f"Generate produced no program: {result.refusal or result.exception}\n"
+                          + "\n".join(result.errors))
+    return result.gcode
 
 
 def rs274(code, tmp_path):

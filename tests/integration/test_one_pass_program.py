@@ -548,34 +548,18 @@ def test_owner_194_bore_generates_clean_through_the_program_tab(tmp_path):
     """The .194 bore in the allowance .001 form, generated the way the operator
     does it (Program tab -> Generate, frozen fixture tool table, T1), with the
     whole-program rapid check and the cut-region check both passing."""
-    import copy
-    from PyQt5.QtWidgets import QApplication
     from tests.integration import test_multiblock_program as mb
 
-    app = QApplication.instance() or QApplication([])
     stock = dict(mb.STOCK, pilot_hole_dia=0.193, x_start=0.193, diameter=1.0, z_end=-0.4)
     block = mb._profile(1, [{"type": "line", "x": 0.194, "z": 0.0, "radius": 0},
                             {"type": "line", "x": 0.194, "z": -0.4, "radius": 0}],
                         tool=1, stock=stock, mode="id")
     block["params"]["roughing"]["fin_allowance"] = 0.001
 
-    from gui.program_tab import ProgramTab, ProgramState
-    tab = ProgramTab()
-    try:
-        tab.set_tool_resolver(mb._resolver())
-        tab._load_program_data({"version": 2, "blocks": copy.deepcopy([block])})
-        tab.set_state(ProgramState.READY)
-        tab._on_generate_clicked()
-        code = getattr(tab, "_last_gcode_text", None) or ""
-        errors = list(getattr(tab, "_program_errors", []))
-    finally:
-        from gui.components.sim_viewer import wait_for_material_workers
-        wait_for_material_workers()
-        tab.close()
-        tab.deleteLater()
-        app.processEvents()
+    r = mb.generate_result([block])
+    code, errors = (r.gcode if r.ready else ""), list(r.errors)
 
-    assert code, "Generate produced no program"
+    assert code, f"Generate produced no program: {r.refusal or r.exception}"
     assert errors == [], errors
     assert code.count("; === FINISH PASS") == 1
     assert "; === ROUGHING PASSES" not in code and "; === CLEANUP PASS" not in code
@@ -598,34 +582,17 @@ ZERO_ALLOWANCE_FINISH_TOOLS = [
 
 def _generate_zero_allowance(finish_tool):
     """(code, errors, notes, status) of an allowance-0 OD block whose saved
-    finish tool is ``finish_tool``, generated through the Program tab."""
-    import copy
-    from PyQt5.QtWidgets import QApplication
+    finish tool is ``finish_tool``, generated through Generate (status: why
+    there is no program, if there is none)."""
     from tests.integration import test_multiblock_program as mb
 
-    app = QApplication.instance() or QApplication([])
     block = mb._profile(1, mb.OD_SEGS, tool=4, finish_tool=finish_tool)
     block["params"]["roughing"]["fin_allowance"] = 0.0
     block["params"]["finishing"]["spring_pass"] = True     # also ignored at allowance 0
 
-    from gui.program_tab import ProgramTab, ProgramState
-    tab = ProgramTab()
-    try:
-        tab.set_tool_resolver(mb._resolver())
-        tab._load_program_data({"version": 2, "blocks": copy.deepcopy([block])})
-        tab.set_state(ProgramState.READY)
-        tab._on_generate_clicked()
-        code = getattr(tab, "_last_gcode_text", None) or ""
-        errors = list(getattr(tab, "_program_errors", []))
-        notes = list(getattr(tab, "_generate_notes", []))
-        status = tab._status_label.text()
-    finally:
-        from gui.components.sim_viewer import wait_for_material_workers
-        wait_for_material_workers()
-        tab.close()
-        tab.deleteLater()
-        app.processEvents()
-    return code, errors, notes, status
+    r = mb.generate_result([block])
+    return ((r.gcode if r.ready else ""), list(r.errors), list(r.notes),
+            r.refusal or str(r.exception or ""))
 
 
 @pytest.mark.parametrize("finish_tool", ZERO_ALLOWANCE_FINISH_TOOLS)

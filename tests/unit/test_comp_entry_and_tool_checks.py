@@ -109,23 +109,13 @@ def test_run_tab_tool_table_problems(table, expect):
         tab.deleteLater()
 
 
-@pytest.fixture
-def tab():
-    """A Program tab that is closed and deleted afterwards (left to the garbage
-    collector, a top-level tab can be freed with Qt events still queued for it,
-    and a later test's teardown segfaults)."""
-    from gui.program_tab import ProgramTab
-    w = ProgramTab()
-    yield w
-    w.close()
-    w.deleteLater()
-
-
-def test_program_tab_missing_tool_is_an_error(tab):
-    tab.set_tool_resolver(lambda n: None)
+def test_program_tab_missing_tool_is_an_error():
+    """Generate's tool lookup (pipeline.program, run by the Program tab)."""
+    from pipeline.program import ProgramBuilder
+    builder = ProgramBuilder(tool_resolver=lambda n: None)
     block = SimpleNamespace(display_label="ID bore")
     with pytest.raises(ValueError, match="T7 .* not in the tool table"):
-        tab._require_tool(7, block, "roughing")
+        builder.require_tool(7, block, "roughing")
 
 
 # --- end-of-contour lead-out (sim: without it the nose ran to Z-0.6156 for

@@ -2,11 +2,13 @@
 """Regenerate saved programs exactly as the GUI's Generate button does, headless.
 
 For every program (.json saved by the Program tab) this loads it into a real
-ProgramTab (Qt offscreen), resolves tools from a tool table, runs
-`_on_generate_clicked()` and records what came out:
+ProgramTab (Qt offscreen: a saved file becomes blocks through the tab's
+fields), resolves tools from a tool table, runs what Generate runs,
+`pipeline.program.generate_program(**tab.program_inputs())` (a checkout
+before audit 3.1: `_on_generate_clicked()`), and records what came out:
 
-    OUT/<name>.ngc            the combined G-code, byte for byte what the GUI shows
-    OUT/<name>.result.json    status line, notes, and the cut sections that the
+    OUT/<name>.ngc            the program handed on to Edit/Run, byte for byte the GUI's
+    OUT/<name>.result.json    outcome, notes, check errors, and the cut sections that the
                               GUI shades (face / rough / cleanup / finish / finished /
                               uncut / gouge / not_removed) as rings in (z, r), plus areas
 
@@ -139,8 +141,23 @@ def _record_dialogs() -> None:
     QDialog.exec = reject
 
 
+def _status(r) -> str:
+    """generate_program's outcome in one line (the Program tab words its own)."""
+    if r.exception is not None:
+        return f"Error ({r.stage}): {r.exception}"
+    if r.refusal:
+        return r.refusal
+    if r.errors:
+        return f"Program NOT sent to Edit/Run - {len(r.errors)} problem(s)"
+    return f"Program ready - {len(r.blocks)} block(s), {len(r.notes)} note(s)"
+
+
 def regenerate(program_path: str, resolver, out_dir: str) -> dict:
     from gui.program_tab import ProgramTab, ProgramState
+    try:
+        from pipeline.program import generate_program
+    except ImportError:          # a checkout before audit 3.1: Generate is the button
+        generate_program = None
     name = os.path.splitext(os.path.basename(program_path))[0]
     tab = ProgramTab()
     _DIALOGS.clear()
@@ -148,20 +165,35 @@ def regenerate(program_path: str, resolver, out_dir: str) -> dict:
         tab.set_tool_resolver(resolver)
         with open(program_path) as f:
             tab._load_program_data(json.load(f))
-        tab.set_state(ProgramState.READY)
         t0 = time.time()
-        tab._on_generate_clicked()
-        dt = time.time() - t0
-        code = getattr(tab, "_last_gcode_text", None) or ""
-        sections, sec_notes = _sections(getattr(tab, "_section_inputs", []))
+        if generate_program is not None:
+            # The tab only loads the file: a saved program becomes blocks through
+            # its fields (that round trip changes the shown block's values).
+            r = generate_program(**tab.program_inputs())
+            dt = time.time() - t0
+            code = r.gcode if r.ready else ""
+            section_inputs = r.section_inputs
+            outcome = {"status": _status(r), "notes": list(r.notes),
+                       "errors": list(r.errors), "refusal": r.refusal or (
+                           f"{type(r.exception).__name__}: {r.exception}"
+                           if r.exception is not None else "")}
+        else:
+            tab.set_state(ProgramState.READY)
+            tab._on_generate_clicked()
+            dt = time.time() - t0
+            code = getattr(tab, "_last_gcode_text", None) or ""
+            section_inputs = getattr(tab, "_section_inputs", [])
+            outcome = {"status": tab._status_label.text(),
+                       "notes": list(getattr(tab, "_generate_notes", []))}
+        sections, sec_notes = _sections(section_inputs)
+        outcome["notes"] += sec_notes
         result = {
             "program": program_path,
-            "status": tab._status_label.text(),
-            "notes": list(getattr(tab, "_generate_notes", [])) + sec_notes,
+            **outcome,
             "dialogs": list(_DIALOGS),
             "generated": bool(code),
             "seconds": round(dt, 2),
-            "rapids": _rapids(getattr(tab, "_section_inputs", [])),
+            "rapids": _rapids(section_inputs),
             "areas": {k: (g.area if g is not None else None) for k, g in sections.items()},
             "wkt": {k: (g.wkt if g is not None else None) for k, g in sections.items()},
         }

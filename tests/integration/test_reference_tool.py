@@ -11,17 +11,16 @@ without geometry is still refused, the reference mark can't take a tool with a
 cutting geometry out of the checks, and nothing LinuxCNC reads changes.
 """
 
-import copy
 import dataclasses
 import os
-from unittest import mock
 
 import pytest
-from PyQt5.QtWidgets import QApplication, QMessageBox
+from PyQt5.QtWidgets import QApplication
 from shapely.geometry import box
 
 from tests.fixture_paths import TEST_TOOL_TABLE
-from tests.integration.test_multiblock_program import OD_SEGS, _groove, _profile
+from tests.integration.test_multiblock_program import (OD_SEGS, _groove, _profile,
+                                                       generate_result, generate_saved)
 
 _app = QApplication.instance() or QApplication([])
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -41,28 +40,15 @@ def _resolver(**changed):
     return lambda n: tool_card_to_tool_def(cards[n]) if n in cards else None
 
 
-def _generate(blocks, resolver):
+def _handed_on(r):
     """(program handed on, program errors, notes, generation exceptions)."""
-    from gui.components.error_dialog import GenerationErrorDialog
-    from gui.program_tab import ProgramState, ProgramTab
-    tab = ProgramTab()
-    try:
-        tab.set_tool_resolver(resolver)
-        tab._load_program_data({"version": 2, "blocks": copy.deepcopy(blocks)})
-        tab.set_state(ProgramState.READY)
-        with mock.patch.object(QMessageBox, "critical"), \
-                mock.patch.object(GenerationErrorDialog, "show_exception") as exc_dlg:
-            tab._on_generate_clicked()
-        return (getattr(tab, "_last_gcode_text", "") or "",
-                list(getattr(tab, "_program_errors", [])),
-                list(getattr(tab, "_generate_notes", [])),
-                [str(c.args[0]) for c in exc_dlg.call_args_list])
-    finally:
-        from gui.components.sim_viewer import wait_for_material_workers
-        wait_for_material_workers()
-        tab.close()
-        tab.deleteLater()
-        _app.processEvents()
+    return ((r.gcode if r.ready else ""), list(r.errors), list(r.notes),
+            [str(r.exception)] if r.exception is not None else [])
+
+
+def _generate(blocks, resolver):
+    """Generate (pipeline.program.generate_program): see _handed_on."""
+    return _handed_on(generate_result(blocks, resolver))
 
 
 # --------------------------------------------------------------------------
@@ -277,27 +263,10 @@ def test_test_run_program_reaches_edit_run_with_the_reference_note():
     with open(os.path.join(REPO, "reference", "CAD Reference", "Engine Output",
                            "Test Run Program.json")) as fh:
         data = json.load(fh)
-    from gui.program_tab import ProgramState, ProgramTab
-    tab = ProgramTab()
-    try:
-        tab.set_tool_resolver(_resolver())
-        tab._load_program_data(data)
-        tab.set_state(ProgramState.READY)
-        with mock.patch.object(QMessageBox, "critical") as crit:
-            tab._on_generate_clicked()
-        code = getattr(tab, "_last_gcode_text", "") or ""
-        errors = list(getattr(tab, "_program_errors", []))
-        notes = list(getattr(tab, "_generate_notes", []))
-        status = tab._status_label.text()
-    finally:
-        from gui.components.sim_viewer import wait_for_material_workers
-        wait_for_material_workers()
-        tab.close()
-        tab.deleteLater()
-        _app.processEvents()
-    assert code and not errors and crit.call_count == 0, (status, errors)
+    r = generate_saved(data, _resolver())
+    code, errors, notes, raised = _handed_on(r)
+    assert r.ready and code and not errors and not raised, (r.refusal, errors, raised)
     assert any(n.startswith("T99 is a reference tool") for n in notes), notes
-    assert "NOT sent" not in status
     assert code.splitlines()[:2] == [
         "%", "; NOTE: T99 is a reference tool - its moves were NOT gouge/rapid-checked"]
 
@@ -345,28 +314,12 @@ def test_test_run_program_passes_the_block_tool_checks():
     check. Its hand-off to Edit/Run needs rs274 and is checked in
     test_test_run_program_reaches_edit_run_with_the_reference_note."""
     import json
-    from gui.components.error_dialog import GenerationErrorDialog
-    from gui.program_tab import ProgramState, ProgramTab
     with open(os.path.join(REPO, "reference", "CAD Reference", "Engine Output",
                            "Test Run Program.json")) as fh:
         data = json.load(fh)
-    tab = ProgramTab()
-    try:
-        tab.set_tool_resolver(_resolver())
-        tab._load_program_data(data)
-        tab.set_state(ProgramState.READY)
-        with mock.patch.object(QMessageBox, "critical"), \
-                mock.patch.object(GenerationErrorDialog, "show_exception") as exc_dlg:
-            tab._on_generate_clicked()
-        errors = list(getattr(tab, "_program_errors", []))
-    finally:
-        from gui.components.sim_viewer import wait_for_material_workers
-        wait_for_material_workers()
-        tab.close()
-        tab.deleteLater()
-        _app.processEvents()
-    assert exc_dlg.call_count == 0, [str(c.args[0]) for c in exc_dlg.call_args_list]
-    assert not any("reference tool" in e for e in errors), errors
+    r = generate_saved(data, _resolver())
+    assert r.exception is None, r.exception
+    assert not any("reference tool" in e for e in r.errors), r.errors
 
 
 @pytest.mark.needs_rs274

@@ -5,34 +5,20 @@ reaching the program end - became a hover note ("Shaded sections not shown")
 and the unchecked program was handed to Edit/Run anyway.
 """
 
-import copy
 from unittest import mock
 
 import pytest
-from PyQt5.QtWidgets import QApplication, QMessageBox
 
-from tests.integration.test_multiblock_program import OD_SEGS, _profile, _resolver
-
-_app = QApplication.instance() or QApplication([])
+from tests.integration.test_multiblock_program import OD_SEGS, _profile, generate_result
 
 
 def _generate(blocks):
-    from gui.program_tab import ProgramTab, ProgramState
-    tab = ProgramTab()
-    try:
-        tab.set_tool_resolver(_resolver())
-        tab._load_program_data({"version": 2, "blocks": copy.deepcopy(blocks)})
-        tab.set_state(ProgramState.READY)
-        with mock.patch.object(QMessageBox, "critical") as crit:
-            tab._on_generate_clicked()
-        return (getattr(tab, "_last_gcode_text", "") or "",
-                list(getattr(tab, "_program_errors", [])), crit.call_count)
-    finally:
-        from gui.components.sim_viewer import wait_for_material_workers
-        wait_for_material_workers()
-        tab.close()
-        tab.deleteLater()
-        _app.processEvents()
+    """(G-code handed on to Edit/Run, check errors, 1 when the program is shown
+    but NOT handed on - the Program tab's "not sent" dialog - else 0)."""
+    r = generate_result(blocks)
+    shown_not_sent = int(bool(r.gcode) and not r.refusal and r.exception is None
+                         and bool(r.errors))
+    return (r.gcode if r.ready else ""), list(r.errors), shown_not_sent
 
 
 @pytest.mark.needs_rs274
@@ -100,6 +86,5 @@ def test_sensible_groove_and_thread_pass():
 def test_profile_with_a_handless_tool_is_refused(tmp_path):
     """Campaign D9: a Custom-type card (no hand) with a nose radius used for a
     profile got a G40 contour - nose never compensated."""
-    from tests.integration.test_multiblock_program import _resolver
     code, errors, _ = _generate([_profile(1, OD_SEGS, tool=3)])   # fixture T3: Custom, R.016
     assert code == ""

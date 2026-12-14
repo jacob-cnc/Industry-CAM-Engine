@@ -180,11 +180,10 @@ def test_id_groove_check_uses_the_tool_table_blade_not_the_saved_panel_width(
 # --- the check measures the blade the program cuts (from the emitted G-code) ----
 
 def _generate_unchecked(monkeypatch, blocks):
-    """G-code through the Program tab. Without rs274 only the after-Generate
-    rs274 check is skipped (CI runs it); motion is read from the text."""
-    from gui.program_tab import ProgramTab
+    """G-code through Generate. Without rs274 only the whole-program rs274
+    check is skipped (CI runs it); motion is read from the text."""
     if not mb.RS274:
-        monkeypatch.setattr(ProgramTab, "_show_cut_sections", lambda self: None)
+        monkeypatch.setattr("pipeline.program.check_program", lambda r: None)
     return mb.generate(blocks)
 
 

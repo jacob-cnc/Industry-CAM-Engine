@@ -119,6 +119,14 @@ pipeline.execute()
                   (from the G-code through LinuxCNC's rs274: gouge / not-removed checks)
 ```
 
+The whole multi-block program (every block through one writer, tool changes,
+park / clear-line departures, the reference-tool header) and the whole-program
+gouge / rapid gate are `pipeline.program.generate_program(blocks, ...)` →
+`ProgramResult` (`ready` is the Edit/Run decision). `gui/program_tab.py` turns
+a saved file into blocks through its fields (`program_inputs()`) and shows the
+result: status line, dialogs, graph, sections, hand-off (audit 2026-12-10, 3.1
+step 1).
+
 ---
 
 ## Key Data Structures

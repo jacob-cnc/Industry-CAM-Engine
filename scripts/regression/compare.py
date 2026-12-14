@@ -58,8 +58,12 @@ def _motion(line: str) -> str:
 
 
 def _refusal(res):
-    """The refusal as the operator reads it: dialog text without the traceback
-    (file paths and line numbers differ between checkouts)."""
+    """The refusal as the operator reads it: generate_program's refusal and check
+    errors, or (a run of a checkout before audit 3.1) the dialog text without the
+    traceback (file paths and line numbers differ between checkouts). A run of
+    each kind refuses in different words, so BOTH-REFUSE needs two runs of one kind."""
+    if "refusal" in res:
+        return [res["refusal"]] + list(res.get("errors") or [])
     return [d.split("Traceback")[0].strip() for d in (res.get("dialogs") or [])]
 
 
@@ -99,7 +103,7 @@ def compare(base_dir, new_dir, tol, show):
         nc, nr = _load(new_dir, name)
         if (bc is not None and nc is not None and not br.get("generated") and not nr.get("generated")
                 and _refusal(br) == _refusal(nr)):
-            print(f"BOTH-REFUSE     {name}: same refusal on both sides: {(br.get('dialogs') or ['?'])[0][:160]}")
+            print(f"BOTH-REFUSE     {name}: same refusal on both sides: {(_refusal(br) or ['?'])[0][:160]}")
             continue
         if bc is None or nc is None or not br.get("generated") or not nr.get("generated"):
             print(f"MISSING/FAILED  {name}: base={bool(bc and br.get('generated'))} "
