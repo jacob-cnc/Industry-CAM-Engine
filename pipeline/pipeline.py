@@ -51,6 +51,7 @@ def execute(
     finish_tool: ToolDef | None = None,
     verify_roundtrip: bool = False,
     block_label: str = "profile",
+    machine=None,
 ) -> PipelineResult:
     """Execute the full CAM pipeline (see _execute for the steps).
 
@@ -62,7 +63,7 @@ def execute(
     """
     with record_join_fallbacks() as fallbacks:
         result = _execute(profile, stock, tool, roughing_params, finishing_params,
-                          finish_tool, verify_roundtrip, block_label)
+                          finish_tool, verify_roundtrip, block_label, machine)
     return _with_join_fallback_note(result, fallbacks)
 
 
@@ -99,6 +100,7 @@ def _execute(
     finish_tool: ToolDef | None = None,
     verify_roundtrip: bool = False,
     block_label: str = "profile",
+    machine=None,
 ) -> PipelineResult:
     """Execute the full CAM pipeline.
 
@@ -114,7 +116,7 @@ def _execute(
     7. Plan finish pass
     8. Plan transitions between all passes
     9. Assemble complete move list
-    10. Post-planning validation (Shapely — every move checked)
+    10. Post-planning validation (Shapely â€” every move checked)
     11. Pre-output validation (G-code geometry)
     12. Construct immutable PlanResult
     13. Optional: round-trip verification
@@ -146,7 +148,7 @@ def _execute(
     facing = getattr(stock, "facing", None)
     if facing is not None and not facing.profile:
         return _execute_facing_only(profile, stock, tool, roughing_params, finishing_params,
-                                    start_time)
+                                    start_time, machine)
 
     # Arcs that are two pieces (same-X arcs, arcs past their own X extreme) are
     # split here, so every later step sees <= one-quadrant entry arcs
@@ -232,7 +234,7 @@ def _execute(
         )
 
     # Step 2b: Extract zone boundary coordinates for PlanResult (display)
-    # Built directly from input coordinates — not from OCCT wire extraction
+    # Built directly from input coordinates â€” not from OCCT wire extraction
     # Extract zone boundaries from Build123d via wire extraction (NO hand math)
     finished_part_boundary = _extract_zone_boundary(zone_query, "finished_part")
     finish_allowance_boundary = _extract_zone_boundary_optional(zone_query, "finish_allowance")
@@ -529,7 +531,7 @@ def _contour_start_missed(contour_passes, profile: ClosedProfile, stock: StockDe
         message=(
             f"With a finish allowance of 0 the finish pass cuts the finished surface, "
             f"but it does not run through the profile's first point "
-            f"(X{2.0 * start_r:.4f} Z{start_z:.4f}; X start Ø{stock.x_start:.4f}): "
+            f"(X{2.0 * start_r:.4f} Z{start_z:.4f}; X start Ã˜{stock.x_start:.4f}): "
             f"it would cut a taper instead of the profile."),
         recommendation=(
             "This is an engine fault - report it with this program's inputs. To cut "
@@ -592,9 +594,9 @@ def _pass_schedule(zone_query: ZoneQueryAPI, roughing_params: RoughingParams,
             severity=Severity.ERROR, category="geometry",
             message=(
                 f"This operation removes no material: there is nothing to rough "
-                f"and no finish allowance to cut. Stock Ø{stock.diameter:.4f} "
-                f"(pilot Ø{stock.pilot_hole_dia:.4f}, X start "
-                f"Ø{stock.x_start:.4f}) is already at the profile, and the "
+                f"and no finish allowance to cut. Stock Ã˜{stock.diameter:.4f} "
+                f"(pilot Ã˜{stock.pilot_hole_dia:.4f}, X start "
+                f"Ã˜{stock.x_start:.4f}) is already at the profile, and the "
                 f"finish allowance is {roughing_params.fin_allowance:.4f}."),
             recommendation=(
                 "Check the profile against the stock and X start. If the cut is "
@@ -748,7 +750,7 @@ def _tool_refusal(profile: ClosedProfile, stock: StockDef, tool: ToolDef,
 
 def _execute_facing_only(profile: ClosedProfile, stock: StockDef, tool: ToolDef,
                          roughing_params: RoughingParams, finishing_params: FinishingParams,
-                         start_time: float) -> PipelineResult:
+                         start_time: float, machine=None) -> PipelineResult:
     """A facing-only block (Profile Off; owner ruling 2026-12-10, issue #26):
     the rectangle X start..X end by Z start..Z end (model_builder.
     _facing_only_fields), no zones. One tool, uncompensated (G40).
@@ -875,7 +877,9 @@ def _execute_facing_only(profile: ClosedProfile, stock: StockDef, tool: ToolDef,
         from outputs.gcode_writer import GCodeWriter
         writer = GCodeWriter()
         writer.write(plan_result)
-        validations.extend(facing_only_body_check(plan_result, writer.emitted))
+        offsets, refusal = _machine_tool_offsets(machine, tool)
+        validations.extend([refusal] if refusal is not None else
+                           facing_only_body_check(plan_result, writer.emitted, offsets))
     validations.extend(validate_gcode_geometry(tool_moves))
     if _has_errors(validations):
         return PipelineResult(plan_result=None, validations=validations,
@@ -884,6 +888,41 @@ def _execute_facing_only(profile: ClosedProfile, stock: StockDef, tool: ToolDef,
     return PipelineResult(
         plan_result=plan_result, validations=validations, warnings_overridden=False,
         status=PipelineStatus.SUCCESS_WITH_WARNINGS if has_warnings else PipelineStatus.SUCCESS)
+
+
+def _machine_tool_offsets(machine, tool: ToolDef):
+    """({tool: (X radius, Z)}, refusal or None): the tool-length offsets the
+    program gate runs with (PR #50 review). `machine`: the
+    hal.machine_config.MachineConfig the Program tab resolves for this
+    Generate and hands the gate. Offline (or None: scripts, tests) the gate's
+    table holds the program's tools at X0 Z0 (cut_regions.run_rs274), so
+    {}. Online, the active tool table's X / Z words as LinuxCNC applies them
+    (applied totals, X on the radius: tools/tool_table_io); a config or table
+    the gate can't use either refuses here, fail closed, as the gate would."""
+    if machine is None or not machine.online:
+        return {}, None
+
+    def refuse(why):
+        return {}, ValidationResult(
+            severity=Severity.ERROR, category="planning",
+            message=f"Facing block: the tool offsets can't be checked: {why}",
+            recommendation="Fix the LinuxCNC configuration or tool table, then Generate again.",
+            consequence="No program is generated.")
+
+    if not machine.usable:
+        return refuse(machine.note())
+    from tools.tool_table_io import load_tool_table
+    try:
+        # "radius": the file's X word as written (what LinuxCNC applies)
+        cards = load_tool_table(machine.tool_table_path, unversioned_x_units="radius")
+    except (OSError, ValueError) as exc:
+        return refuse(f"the active tool table {machine.tool_table_path} can't be read ({exc})")
+    rows = {c.tool_number: c for c in cards}
+    if tool.tool_number not in rows:
+        return refuse(f"T{tool.tool_number} is not in the active tool table "
+                      f"{machine.tool_table_path}")
+    # the row's applied totals (the file's X / Z words), as serialize_tool writes them
+    return {n: (c.x_offset + c.x_wear, c.z_offset + c.z_wear) for n, c in rows.items()}, None
 
 
 def _finish_only_face_refusal(schedule, stock: StockDef, roughing_params: RoughingParams):
@@ -1103,7 +1142,7 @@ def _assemble_moves(passes: List[TurningPass], transitions: list) -> List[ToolMo
     for move in all_moves[1:]:
         prev = filtered[-1]
         if abs(move.x - prev.x) < TOLERANCE and abs(move.z - prev.z) < TOLERANCE:
-            # Zero-length — skip unless it's a dwell (intentionally stationary).
+            # Zero-length â€” skip unless it's a dwell (intentionally stationary).
             # Arcs below tolerance are dropped too: a turned profile never
             # contains a full circle, and sub-tolerance arcs are kernel noise
             # (e.g. the rounded join a fallback offset puts at a corner-break

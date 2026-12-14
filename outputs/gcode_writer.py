@@ -830,7 +830,17 @@ class GCodeWriter:
         return self._line("M1", f"Optional stop - {where}")
 
     def _line(self, content: str, comment: str = "") -> str:
-        """Format a G-code line with N-number and semicolon comment."""
+        """Format a G-code line with N-number and semicolon comment. A line
+        that loads a tool (T M6) or sets / cancels its length offset (G43 /
+        G49) is noted in self.emitted: it moves the controlled point."""
+        if getattr(self, "emitted", None) is not None:
+            words = content.split()
+            tool = next((w for w in words if w[:1] == "T" and w[1:].isdigit()), None)
+            if tool is not None and "M6" in words:
+                self.emitted.append(EmittedMove(None, comment, False, "tool", int(tool[1:])))
+            for code in ("G49", "G43"):
+                if code in words:
+                    self.emitted.append(EmittedMove(None, comment, False, code))
         line = f"N{self._n} {content}"
         if comment:
             line += f"  ; {comment}"

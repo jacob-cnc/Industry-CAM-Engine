@@ -88,8 +88,11 @@ program rapid gate's own replay (`rapid_collision._replay` with
 `check_rapids`' inputs, on the printed coordinates) for rapids and leftover
 feeds. Both run on the block's motion exactly as the writer writes it
 (`GCodeWriter.emitted`: the planned moves plus the park move and
-return-to-park retract the writer adds; PR #50 review), so the block judges
-the same motion the program gate does. Every contact is judged by the gate's rule
+return-to-park retract the writer adds, and its T M6 / G43 / G49 lines; PR #50
+review), with the tool-length offsets the gate runs with (the active tool
+table online via the Generate's `hal/machine_config` config, zero offline):
+each G43 / G49 moves the controlled point by `cut_regions.apply_tool_length_offset`,
+the gate's own rule. So the block judges the same motion the program gate does. Every contact is judged by the gate's rule
 (`rapid_collision.contact`: deeper than HIT_ERROR .003). `material_sweep.GRAZE`
 (.004) is the Run-tab display's only.
 

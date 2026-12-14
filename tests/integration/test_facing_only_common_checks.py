@@ -108,7 +108,7 @@ def _case_tool(side, q, nose, angles, size):
                                back_angle=angles[1], insert_shape=size[0], insert_ic=size[1])
 
 
-def _run_case(side, tool, feed, xs, xe, zs, ze, allow, doc, approach_z):
+def _run_case(side, tool, feed, xs, xe, zs, ze, allow, doc, approach_z, machine=None):
     s = SIDES[side]
     facing = FacingParams(face_roughing=True, finish_with_facing=False, stock_face_z=0.0,
                           face_limit_x=0.0, approach_x=0.0, approach_z=approach_z,
@@ -120,7 +120,7 @@ def _run_case(side, tool, feed, xs, xe, zs, ze, allow, doc, approach_z):
         fin_allowance=allow, peck_enabled=False, peck_length=None, spindle_rpm=900,
         finish_passes=1, finish_feed=0.003, finish_spring_pass=False, tool_def=tool,
         facing=facing, stock_back_z=None)
-    return pp.execute(profile, stock, tool, roughing, finishing)
+    return pp.execute(profile, stock, tool, roughing, finishing, machine=machine)
 
 
 # PR #50 review: the block passed this one and the gate refused the writer's
@@ -152,7 +152,7 @@ def test_the_block_check_replays_the_motion_the_writer_writes(monkeypatch, side)
     seen = []
     real = pp.facing_only_body_check
     monkeypatch.setattr(pp, "facing_only_body_check",
-                        lambda pr, em: seen.append(list(em)) or real(pr, em))
+                        lambda pr, em, off=None: seen.append(list(em)) or real(pr, em, off))
     res, _tool = _run(side)
     assert res.status in OK
     written = GCodeWriter()
@@ -163,8 +163,11 @@ def test_the_block_check_replays_the_motion_the_writer_writes(monkeypatch, side)
     assert all(any(p is m for m in moves) for p in planned)
     assert [id(p) for p in planned] == [id(m) for k, m in enumerate(moves) if not (
         k and abs(m.x - moves[k - 1].x) < 1e-6 and abs(m.z - moves[k - 1].z) < 1e-6)]
-    added = [e.comment for e in seen[-1] if not e.planned]
+    added = [e.comment for e in seen[-1] if not e.planned and e.move is not None]
     assert added[0] == "Move to park position" and any("Return to park" in c for c in added)
+    # and the lines that move the controlled point, in order: G49, T M6, G43
+    events = [(e.event, e.tool) for e in seen[-1] if e.move is None]
+    assert events == [("G49", 0), ("tool", _tool.tool_number), ("G43", 0)]
 
 
 @st.composite
@@ -212,7 +215,7 @@ def test_the_facing_only_check_and_the_program_rapid_gate_agree(monkeypatch, cas
     with monkeypatch.context() as m:
         # the block's own verdict, recorded; the plan kept so the gate can run
         m.setattr(pp, "facing_only_body_check",
-                  lambda pr, em: verdict.extend(real(pr, em)) or [])
+                  lambda pr, em, off=None: verdict.extend(real(pr, em, off)) or [])
         try:
             res = _run_case(**case)
         except ValueError:                      # a settings refusal: no program
@@ -224,4 +227,119 @@ def test_the_facing_only_check_and_the_program_rapid_gate_agree(monkeypatch, cas
     if errors:
         assert verdict, errors
     if any(k in said for k in GATE_KINDS):
+        assert errors, said
+
+
+# --- tool-length offsets (PR #50 re-review) ---------------------------------
+# Online, the gate runs the program with the active tool table: a G43 moves
+# the controlled point by (old - new offset), so the first move after it
+# starts somewhere else. The block judges the same start, from the same
+# table (pipeline._machine_tool_offsets, cut_regions.apply_tool_length_offset).
+
+def _online(tmp_path, rows):
+    """An online MachineConfig (hal/machine_config.resolve, as Generate
+    resolves it) on the repo INI with a tool table of `rows`: [(ToolDef,
+    X radius, Z)] - each row with the tool's own D / I / J / Q, so the
+    program's runtime tool check passes."""
+    import re
+    from types import SimpleNamespace
+    import hal.machine_config as mc
+    d = tmp_path / "live"
+    d.mkdir(parents=True, exist_ok=True)
+    text = re.sub(r"(?m)^TOOL_TABLE\s*=.*$", "TOOL_TABLE = live.tbl", open(mc.REPO_INI).read())
+    (d / "lathe.ini").write_text(text)
+    (d / "live.tbl").write_text("".join(
+        f"T{t.tool_number} P{t.tool_number} X{x:+.6f} Z{z:+.6f} D{2 * t.nose_radius:.6f} "
+        f"I{t.front_angle:.1f} J{t.back_angle:.1f} "
+        f"Q{int(getattr(t.orientation, 'value', t.orientation))} ;\n" for t, x, z in rows))
+    return mc.resolve(stat=SimpleNamespace(ini_filename=str(d / "lathe.ini")), env={})
+
+
+def test_a_live_offset_that_crashes_the_first_rapid_is_refused_by_the_block(tmp_path):
+    """The re-review repro, without rs274: the nominal OD facing-only block
+    (SUCCESS offline) with a live T4 at X1.2 (radius) Z3.5. G43 at park X3 Z3
+    puts the controlled point at X0.6 Z-0.5, inside the bar; the first rapid
+    to the clearance runs from there. Refused, naming the offset."""
+    tool = SIDES["od"]["tool"]
+    case = dict(side="od", tool=tool, feed=FaceFeed.X, xs=1.4, xe=0.4, zs=0.05, ze=0.0,
+                allow=0.010, doc=0.04, approach_z=0.1)
+    assert _run_case(machine=None, **case).status in OK                       # offline: zero
+    assert _run_case(machine=_online(tmp_path / "a", [(tool, 0.0, 0.0)]), **case).status in OK
+    res = _run_case(machine=_online(tmp_path / "b", [(tool, 1.2, 3.5)]), **case)
+    assert res.status == PipelineStatus.BLOCKED_BY_ERROR
+    msg = _errors(res)
+    assert "after G43, T4's tool-table offset (X+1.2000 on the radius, Z+3.5000)" in msg, msg
+    assert "controlled point at X0.6000 Z-0.5000" in msg, msg
+
+
+def test_an_unusable_or_tool_less_live_table_refuses_the_block(tmp_path):
+    """Fail closed, as the gate does: an online config that can't be read,
+    or a live table without the block's tool."""
+    from types import SimpleNamespace
+    import hal.machine_config as mc
+    tool = SIDES["od"]["tool"]
+    case = dict(side="od", tool=tool, feed=FaceFeed.X, xs=1.4, xe=0.4, zs=0.05, ze=0.0,
+                allow=0.010, doc=0.04, approach_z=0.1)
+    broken = mc.resolve(stat=SimpleNamespace(ini_filename=str(tmp_path / "nowhere.ini")), env={})
+    assert "can't be read" in _errors(_run_case(machine=broken, **case))
+    other = dataclasses.replace(tool, tool_number=7)
+    res = _run_case(machine=_online(tmp_path / "c", [(other, 0.0, 0.0)]), **case)
+    assert "T4 is not in the active tool table" in _errors(res)
+
+
+@st.composite
+def _offset_cases(draw):
+    case = draw(_rectangles())
+    t = case["tool"]
+    off = draw(st.one_of(st.just((0.0, 0.0)),
+                         st.tuples(st.floats(-1.5, 1.5), st.floats(-3.5, 3.5))))
+    other = dataclasses.replace(t, tool_number=t.tool_number + 10)
+    rows = [(t, round(off[0], 4), round(off[1], 4)),
+            (other, round(draw(st.floats(-1.0, 1.0)), 4), round(draw(st.floats(-1.0, 1.0)), 4))]
+    return case, rows
+
+
+def _program_gate(plan, machine):
+    """The whole-program rapid gate exactly as Generate calls it online."""
+    from validation.rapid_collision import (band_at_start, check_program_rapids,
+                                            leftover_at_start, leftover_doc_dia,
+                                            operator_findings, program_material)
+    reports = check_program_rapids(
+        GCodeWriter().write(plan), {plan.tool.tool_number: plan.tool}, program_material([plan]),
+        ini_path=machine.ini_path, tool_table=machine.tool_table_path,
+        leftover=leftover_at_start([plan]), band=band_at_start([plan]),
+        doc_dia=leftover_doc_dia([plan]))
+    return operator_findings(reports)[0]
+
+
+@pytest.mark.needs_rs274
+@settings(max_examples=50, deadline=None,
+          suppress_health_check=[HealthCheck.too_slow, HealthCheck.filter_too_much,
+                                 HealthCheck.function_scoped_fixture])
+@given(drawn=_offset_cases())
+@example(drawn=(dict(side="od", tool=SIDES["od"]["tool"], feed=FaceFeed.X, xs=1.4, xe=0.4,
+                     zs=0.05, ze=0.0, allow=0.010, doc=0.04, approach_z=0.1),
+                [(SIDES["od"]["tool"], 1.2, 3.5)]))
+def test_the_block_and_the_gate_agree_with_live_tool_offsets(monkeypatch, tmp_path_factory, drawn):
+    """Random facing-only rectangles with random live X / Z offsets (positive
+    and negative, per tool) on the online gate's own table: the block refuses
+    whatever the gate refuses, and every rapid / leftover refusal of the
+    block is the gate's too."""
+    case, rows = drawn
+    machine = _online(tmp_path_factory.mktemp("live"), rows)
+    verdict = []
+    real = pp.facing_only_body_check
+    with monkeypatch.context() as m:
+        m.setattr(pp, "facing_only_body_check",
+                  lambda pr, em, off=None: verdict.extend(real(pr, em, off)) or [])
+        try:
+            res = _run_case(machine=machine, **case)
+        except ValueError:
+            assume(False)
+    assume(res.plan_result is not None)
+    errors = _program_gate(res.plan_result, machine)
+    said = " ".join(v.message for v in verdict)
+    if errors:
+        assert verdict, errors
+    if any(k in said for k in GATE_KINDS + ("after G43",)):
         assert errors, said

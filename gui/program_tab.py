@@ -1874,10 +1874,13 @@ class ProgramTab(QWidget):
                 check_profile_tool(td, MachiningMode(mode), block.display_label,
                                    role).raise_if_refused()
 
+        # machine: the config the gouge / rapid gate runs with this Generate,
+        # so a facing-only block judges the same tool offsets (PR #50 review)
         pipeline_result = pipeline_execute(
             profile=profile, stock=stock_def, tool=tool_def,
             roughing_params=roughing_params, finishing_params=finishing_params,
             finish_tool=finish_tool_def, block_label=block.display_label,
+            machine=self._active_machine_config(),
         )
 
         if pipeline_result.status not in (PipelineStatus.SUCCESS, PipelineStatus.SUCCESS_WITH_WARNINGS):
