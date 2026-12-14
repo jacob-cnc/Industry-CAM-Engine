@@ -47,6 +47,45 @@ def _segments(emitted, offsets, point, unit):
     return segs, shifted
 
 
+def _park_refusal(stock, tool, name, end, work, r, at, assumed) -> ValidationResult:
+    """The plain settings refusal for a first rapid from the park position
+    into the bar. The values offered are the nearest park positions (Park Z
+    up in .050 steps at this Park X; Park X out from the stock OD in .050
+    steps at this Park Z) whose rapid to the same point the gate's own
+    replay (rapid_collision._replay) passes - so the fix named works."""
+    from validation.cut_regions import CanonMove
+    from validation.rapid_collision import _replay, operator_findings
+
+    def clears(x_dia, z):
+        mv = CanonMove("park", tool.tool_number, True, [(x_dia / 2.0, z), end], "0")
+        return not operator_findings(_replay([mv], {tool.tool_number: tool}, work))[0]
+
+    xp, zp, od = stock.x_park, stock.z_park, stock.diameter
+    z_need = next((round(zp + 0.05 * n, 4) for n in range(1, 101) if clears(xp, zp + 0.05 * n)),
+                  None)
+    x_need = next((round(od + 0.05 * n, 4) for n in range(1, 41) if clears(od + 0.05 * n, zp)),
+                  None)
+    x0, x1, z0, z1 = r.hit_bounds
+    inside = (stock.pilot_hole_dia if stock.mode.value == "id" else 0.0) <= xp <= od
+    fixes = []
+    if z_need is not None:
+        fixes.append(f"set Park Z to at least {z_need:.4f}")
+    if x_need is not None:
+        fixes.append(f"set Park X outside the bar, \u00d8{x_need:.4f} or more")
+    return ValidationResult(
+        severity=Severity.ERROR, category="settings",
+        message=(f"Facing block: the park position (Park X \u00d8{xp:.4f}, Park Z {zp:+.4f}) "
+                 + ("is in front of the face but inside the bar's diameter, so " if inside
+                    else "is too close to the bar: ")
+                 + f"the first rapid, from park to {at}, runs {name} {r.hit_depth:.4f} into the "
+                 f"bar near X{x0:.4f}-X{x1:.4f} Z{z0:.4f}-Z{z1:.4f}. This is a settings problem."
+                 + assumed),
+        recommendation=(("S" + " or ".join(fixes)[1:] + ".") if fixes else
+                        "Move the park position (Park X / Park Z) clear of the bar."),
+        consequence="No program is generated.",
+    )
+
+
 def facing_only_body_check(plan_result, emitted, tool_offsets=None) -> List[ValidationResult]:
     """The whole tool, not just its nose, on every move of a facing-only
     block's program (PR #33 re-review). `emitted`: the block's motion exactly
@@ -245,6 +284,12 @@ def facing_only_body_check(plan_result, emitted, tool_offsets=None) -> List[Vali
                     + "the park position (Park X / Park Z) so the way to park clears it."),
                 consequence="No program is generated.",
             )]
+        first = next((x for x in emitted if x.move is not None), None)
+        if k == 0 and first is not None and not first.planned \
+                and first.comment == "Move to park position":
+            # The first rapid starts at the park position: a settings error
+            # (Park X / Park Z), not an engine fault.
+            return [_park_refusal(stock, tool, name, shown[0][1], work, r, at, assumed)]
         if r.assumed:
             return [ValidationResult(
                 severity=Severity.ERROR, category="planning",

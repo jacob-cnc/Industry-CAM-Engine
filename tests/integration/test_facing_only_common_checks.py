@@ -108,7 +108,8 @@ def _case_tool(side, q, nose, angles, size):
                                back_angle=angles[1], insert_shape=size[0], insert_ic=size[1])
 
 
-def _run_case(side, tool, feed, xs, xe, zs, ze, allow, doc, approach_z, machine=None):
+def _run_case(side, tool, feed, xs, xe, zs, ze, allow, doc, approach_z, machine=None,
+              park=(3.0, 3.0)):
     s = SIDES[side]
     facing = FacingParams(face_roughing=True, finish_with_facing=False, stock_face_z=0.0,
                           face_limit_x=0.0, approach_x=0.0, approach_z=approach_z,
@@ -119,7 +120,7 @@ def _run_case(side, tool, feed, xs, xe, zs, ze, allow, doc, approach_z, machine=
         pilot_hole_dia=s["pilot"], doc_dia=doc, feed=0.008, strategy="staircase",
         fin_allowance=allow, peck_enabled=False, peck_length=None, spindle_rpm=900,
         finish_passes=1, finish_feed=0.003, finish_spring_pass=False, tool_def=tool,
-        facing=facing, stock_back_z=None)
+        facing=facing, stock_back_z=None, x_park=park[0], z_park=park[1])
     return pp.execute(profile, stock, tool, roughing, finishing, machine=machine)
 
 
@@ -404,3 +405,25 @@ def test_an_od_facing_only_return_never_crosses_the_face_below_park_z(monkeypatc
             assert abs(e.move.z - z_park) < 1e-9 and abs(pos[1] - z_park) < 1e-9, (pos, e)
         pos = (e.move.x, e.move.z)
     assert pos == (x_park, z_park)
+
+
+def test_a_park_position_whose_first_rapid_enters_the_bar_is_a_settings_error():
+    """Park X 0 / Park Z .06 on the review case: in front of the face but
+    inside the bar's diameter, so the first rapid from park runs the insert
+    into the bar. A settings refusal in plain words - never "engine fault" -
+    naming the park position, the rapid, the material and fixes that work."""
+    res = _run_case(**PARK_CASE, park=(0.0, 0.06))
+    assert res.status == PipelineStatus.BLOCKED_BY_ERROR
+    err = next(v for v in res.validations if v.severity.value == "error")
+    text = err.message + " " + err.recommendation
+    assert "engine fault" not in text and err.category == "settings"
+    assert "park position (Park X \u00d80.0000, Park Z +0.0600)" in err.message
+    assert "inside the bar's diameter" in err.message and "settings problem" in err.message
+    assert "the first rapid, from park to X1.3000 Z0.0490" in err.message and "into the bar near" in err.message
+    import re
+    z_need = float(re.search(r"Park Z to at least (\d+\.\d+)", err.recommendation).group(1))
+    x_need = float(re.search(r"Park X outside the bar, \u00d8(\d+\.\d+) or more", err.recommendation).group(1))
+    assert x_need > 1.4 and z_need > 0.06
+    # each fix it names works
+    assert _run_case(**PARK_CASE, park=(0.0, z_need)).status in OK
+    assert _run_case(**PARK_CASE, park=(x_need, 0.06)).status in OK
