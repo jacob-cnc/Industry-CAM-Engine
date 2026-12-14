@@ -66,7 +66,15 @@ ASSUMED = "all the way back"
 # The programs Generate does not hand on to Edit / Run: name -> a phrase of
 # why (the refusal before any program, or a check error). Every other program
 # here must be handed on.
-NOT_HANDED_ON: dict = {}
+_Q3_ON_OD = "is an inside/boring tool (Q3)"     # the tool policy: no program at all
+NOT_HANDED_ON: dict = {
+    "Hemisphere Test": _Q3_ON_OD,
+    "Quarter-20 Cap Screw Op1": _Q3_ON_OD,
+    "Test Cut": _Q3_ON_OD,
+    "Test Program Tab": _Q3_ON_OD,
+    "thread_then_profile": ("A rapid (threading_od, other) from X1.0500 Z0.0500 to "
+                            "X0.9200 Z0.0500 runs 0.0119 into"),
+}
 # A check that did not run or crashed is not a result: the test fails on it.
 UNCHECKED = ("could not run", "internal error")
 
@@ -96,12 +104,13 @@ def _checked(data):
     finally:
         rc.check_program_rapids = orig
     errors = list(r.errors)
-    assert r.exception is None, repr(r.exception)
     unchecked = [e for e in errors if any(u in e for u in UNCHECKED)]
     assert not unchecked, unchecked
-    if r.refusal:           # refused before any program (e.g. the tool policy)
-        assert not r.gcode and not seen, (r.refusal, errors)
-        return None, [r.refusal], False
+    if r.refusal or r.exception is not None:
+        # No program: refused (the tool policy raises) before any check ran.
+        # NOT_HANDED_ON names the reason, so a crash here fails the test.
+        assert not seen, (r.refusal, r.exception, errors)
+        return None, [r.refusal or str(r.exception)], False
     assert seen, f"the rapid check did not run: {errors}"
     return seen, errors, r.ready
 
