@@ -77,6 +77,19 @@ for pass in all_passes:
         assert not finished_part_poly.contains(Point(end_x_r, end_z))
 ```
 
+**Facing-only blocks (Profile Off) take the same gates (audit 1.5, 2026-12-14).**
+There are no zones, so Gate 2 runs on the block's finished part
+(`cut_regions.part_polygon`: the bar behind Z end and the ring beyond an X
+start inside the bar) via `ValidationPolygons.from_finished_part`. The block
+runs G40 throughout, so Gate 2's nose model also judges every move
+(`post_planning_validator.nose_gouges`). Then `validation/facing_only_body`:
+the insert body's feed checks (the face outside the rectangle, rubs), and the
+program rapid gate's own replay (`rapid_collision._replay` with
+`check_rapids`' inputs, on the printed coordinates) for rapids and leftover
+feeds. Every contact is judged by the gate's rule
+(`rapid_collision.contact`: deeper than HIT_ERROR .003). `material_sweep.GRAZE`
+(.004) is the Run-tab display's only.
+
 ### Gate 3: Pre-Output (G-code geometry)
 - No zero-length moves
 - Arc endpoint-to-center distance matches radius within 0.00283"
