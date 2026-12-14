@@ -45,8 +45,11 @@ def test_generate_refuses_to_hand_on_a_program_with_a_deep_rapid_hit(monkeypatch
     import validation.rapid_collision as rc
     real = rc.check_program_rapids        # Generate checks the whole program (A4b/A4d)
 
-    def deep(gcode, tools, material):
-        out = real(gcode, tools, material)
+    calls = []
+
+    def deep(gcode, tools, material, **kw):      # Generate's own call, keywords and all
+        out = real(gcode, tools, material, **kw)
+        calls.append(out)
         return out + [_r(0.010)]
     monkeypatch.setattr(rc, "check_program_rapids", deep)
     prog = os.path.join(os.path.dirname(__file__), "..", "..", "scripts", "regression", "corpus",
@@ -59,3 +62,8 @@ def test_generate_refuses_to_hand_on_a_program_with_a_deep_rapid_hit(monkeypatch
     assert not r["generated"]
     assert "NOT sent to Edit/Run" in r["status"]
     assert not r["refusal"] and r["errors"], r       # shown, not handed on
+    assert len(calls) == 1 and not operator_findings(calls[0])[0], r   # real program: clean
+    # refused by the injected hit itself, and only by it
+    injected = ("A rapid (rough) from X1.0000 Z-0.5000 to X1.2000 Z-0.5000 runs 0.0100 "
+                "into material that is still there")
+    assert [e for e in r["errors"] if injected in e] == r["errors"] and len(r["errors"]) == 1, r
