@@ -55,6 +55,9 @@ class RapidReport:
     assumed: str = ""                    # tier-2 body: what the check assumed (tool_body.note)
     leftover: str = ""                   # the leftover face material hit (its extent), if any
     feed: bool = False                   # a FEED cutting into leftover face material
+                                         # deeper than the rule allows; hit_depth is
+                                         # then its thickness normal to the feed
+    doc_dia: float = 0.0                 # the DOC it was held to (DIAMETER), feeds only
 
     @property
     def collides(self) -> bool:
@@ -152,24 +155,92 @@ def leftover_at_start(plan_results):
     return unary_union(parts).difference(band_at_start(plan_results)).buffer(0)
 
 
-FACE_EDGE_TOL = 1e-4      # in: polygon noise on the one-nose-radius strip
+FACE_EDGE_TOL = 1e-4      # in: polygon noise on the one-nose-radius strip and on
+                          # the depth-of-cut comparison
+
+
+def leftover_doc_dia(plan_results) -> float:
+    """The depth of cut (DIAMETER, the DOC field) a feed may take of the
+    program's leftover face material: the profile blocks' roughing DOC
+    (RoughingParams.doc_dia; face passes step by it too). 0 with no profile
+    block. shortcut: one DOC per program, the smallest of its profile blocks
+    (fail closed); make it per block if a multi-block program with mixed DOCs
+    is refused by it."""
+    docs = [pr.roughing_params.doc_dia for pr in plan_results
+            if getattr(pr, "roughing_params", None) is not None]
+    return min(docs) if docs else 0.0
 
 
 def beyond_face_edge(cut, band, nose_radius: float):
-    """THE FACE-BAND-EDGE RULE (audit 1.6, decision 2026-12-11, option (a)).
-
-    A feed that cuts into leftover face material within one nose radius of
-    the face band's edge (Face limit X, or the facing-only rectangle's edge)
-    is the face operation forming that edge - the nose of a face cut that
-    stops at Face limit X takes its radius past it - not a collision. So the
-    part of `cut` (a feed's sweep intersected with leftover face material)
-    within nose_radius of `band` (band_at_start) is excused; what is
-    returned is the rest, which the replay refuses when it is thicker than
-    HIT_ERROR. Rapids into leftover are never excused. The one place this
-    rule lives."""
+    """The part of `cut` (a feed's sweep intersected with leftover face
+    material) more than one nose radius from the face band (band_at_start):
+    the face-band-edge clause of leftover_feed_refused."""
     if cut.is_empty or band is None or band.is_empty:
         return cut
     return cut.difference(band.buffer(nose_radius + FACE_EDGE_TOL))
+
+
+def cut_thickness(cut, pts, segment_sweep) -> float:
+    """How thick a feed's cut into leftover face material is: the extent of
+    the cut NORMAL to the feed direction (owner ruling 2026-12-14). For a
+    straight feed, the cut projected on the feed's normal. For an arc (a
+    densified polyline) the largest such extent over its segments, each
+    segment's share of the cut being what that segment's own sweep
+    (segment_sweep([a, b])) covers. Disjoint pieces under the tool count
+    with the gap between them (fail closed). Inches, radius space."""
+    best = 0.0
+    for a, b in zip(pts, pts[1:], strict=False):
+        dx, dz = b[0] - a[0], b[1] - a[1]
+        L = math.hypot(dx, dz)
+        if L < 1e-12:
+            continue
+        piece = cut if len(pts) == 2 else cut.intersection(segment_sweep([a, b]))
+        coords = [p for g in getattr(piece, "geoms", [piece])
+                  if g.geom_type == "Polygon" and not g.is_empty for p in g.exterior.coords]
+        if coords:
+            proj = [(-dz * x + dx * z) / L for x, z in coords]
+            best = max(best, max(proj) - min(proj))
+    return best
+
+
+def leftover_feed_refused(cut, band, nose_radius: float, doc_dia: float, pts,
+                          segment_sweep):
+    """THE LEFTOVER-FEED RULE: may this feed cut this leftover face material?
+    The one place it lives (audit 1.6; owner rulings 2026-12-11 and
+    2026-12-14). Returns (refused, thickness).
+
+    `cut` is the feed's sweep intersected with the leftover face material
+    still standing: the bar's front outside every face band, raw up to Stock
+    face Z, which the operator chose not to face. The feed may cut it when
+    EITHER clause holds:
+
+    1. Face-band edge (decision 2026-12-11, option (a)): the whole cut lies
+       within one nose radius of the face band (Face limit X, or the
+       facing-only rectangle's edge). That is the face operation forming the
+       edge - the nose of a face cut, or of Finish with Facing coming down,
+       at Face limit X takes its radius past it.
+    2. Depth of cut (2026-12-14): the cut's thickness normal to the feed
+       (cut_thickness) is at most the block's DOC. The DOC field is a
+       DIAMETER and the thickness is material on the radius, so they are
+       compared as doc_dia / 2 (DOC .060 dia: .030). Every feed of the block
+       - face, rough, cleanup, finish - is held to the ROUGHING DOC
+       (leftover_doc_dia): a cleanup or finish cut is meant to take only the
+       allowance, so one that takes leftover deeper than the roughing DOC is
+       refused.
+
+    No double allowance: the thickness in clause 2 is measured on the WHOLE
+    cut, the face-band-edge strip included, so a cut is allowed one nose
+    radius at the band edge or one DOC, never the strip plus a DOC. Clause
+    1 decides only when the DOC is smaller than the nose radius (e.g. DOC
+    .020 dia = .010 with a .016 nose). Material thinner than HIT_DEPTH is
+    polygon noise. Rapids are not judged here: a rapid into leftover is
+    refused past the HIT_ERROR scallop allowance, as into any material."""
+    if _depth(cut) <= HIT_DEPTH:
+        return False, 0.0
+    if _depth(beyond_face_edge(cut, band, nose_radius)) <= HIT_DEPTH:
+        return False, 0.0
+    t = cut_thickness(cut, pts, segment_sweep)
+    return t > doc_dia / 2.0 + FACE_EDGE_TOL, t
 
 
 def check_rapids(gcode: str, plan_result) -> List[RapidReport]:
@@ -183,7 +254,7 @@ def check_rapids(gcode: str, plan_result) -> List[RapidReport]:
         tools[ft.tool_number] = ft
     moves = parse_canon(run_rs274(gcode, tools.values()))
     return _replay(moves, tools, material_at_start(pr, mode_id), leftover_at_start([pr]),
-                   band_at_start([pr]))
+                   band_at_start([pr]), leftover_doc_dia([pr]))
 
 
 def program_material(plan_results, ops=()):
@@ -214,12 +285,13 @@ def program_material(plan_results, ops=()):
 
 def check_program_rapids(gcode: str, tools: dict, material, ini_path: str | None = None,
                          tool_table: str | None = None, leftover=None,
-                         band=None) -> List[RapidReport]:
+                         band=None, doc_dia: float = 0.0) -> List[RapidReport]:
     """Every rapid of the WHOLE (multi-block) program as LinuxCNC runs it, in
     order, against the material still there (debug campaign A4b/A4d): tool
     changes, block-to-block moves and thread / groove blocks included.
     tools: {number: ToolDef} for every tool the program loads.
-    ini_path / tool_table: the machine's files (cut_regions.run_rs274); None = offline."""
+    ini_path / tool_table: the machine's files (cut_regions.run_rs274); None = offline.
+    leftover / band / doc_dia: leftover_at_start, band_at_start, leftover_doc_dia."""
     moves = parse_canon(run_rs274(gcode, tools.values(), ini_path, tool_table))
     unknown = sorted({mv.tool for mv in moves if mv.tool and mv.tool not in tools})
     if unknown:
@@ -227,10 +299,11 @@ def check_program_rapids(gcode: str, tools: dict, material, ini_path: str | None
         raise CutRegionsUnavailable(
             f"the program loads T{', T'.join(map(str, unknown))} but the check has no "
             f"geometry for it")
-    return _replay(moves, tools, material, leftover, band)
+    return _replay(moves, tools, material, leftover, band, doc_dia)
 
 
-def _replay(moves, tools, remaining, leftover=None, band=None) -> List[RapidReport]:
+def _replay(moves, tools, remaining, leftover=None, band=None,
+            doc_dia: float = 0.0) -> List[RapidReport]:
     """Replay moves in order: feeds remove what they sweep, rapids are tested
     against what remains. Each tool's body (validation/tool_body) is in its
     own Q frame, so ID and OD work need no flag; a tier-2 envelope runs out
@@ -239,9 +312,8 @@ def _replay(moves, tools, remaining, leftover=None, band=None) -> List[RapidRepo
     leftover: the face material the blocks leave in front of their faces by
     choice (leftover_at_start; owner ruling 2026-12-11). It is part of
     `remaining`; a rapid that runs into it is reported naming it, and so is a
-    FEED that cuts into it (feed=True) beyond the face-band-edge rule
-    (beyond_face_edge; band: band_at_start) - the leftover is material no
-    move was planned to cut."""
+    FEED that cuts into it (feed=True) when the leftover-feed rule refuses it
+    (leftover_feed_refused; band: band_at_start; doc_dia: leftover_doc_dia)."""
     out: List[RapidReport] = []
     pending: list = []                 # feed sweeps not yet taken off `remaining`
     reach = reach_over(remaining, (mv.pts for mv in moves))
@@ -297,19 +369,19 @@ def _replay(moves, tools, remaining, leftover=None, band=None) -> List[RapidRepo
         else:
             pending.append(sweep)
             if not left.is_empty:
-                cut = beyond_face_edge(sweep.intersection(left), band, t.nose_radius)
-                depth = _depth(cut)
-                # Fail closed beyond the face-band-edge allowance (PR #41
-                # review): no HIT_ERROR slack on leftover face material, only
-                # the polygon-noise floor HIT_DEPTH.
-                if depth > HIT_DEPTH:
+                cut = sweep.intersection(left)
+                refused, thick = leftover_feed_refused(
+                    cut, band, t.nose_radius, doc_dia, mv.pts,
+                    lambda seg, _t=t, _b=body: _sweep(_t, seg, _b.cut))
+                if refused:
                     x0, z0, x1, z1 = cut.bounds
                     out.append(RapidReport(len(out), mv.section,
                                            (2 * mv.pts[0][0], mv.pts[0][1]),
-                                           (2 * mv.pts[-1][0], mv.pts[-1][1]), cut.area, depth,
+                                           (2 * mv.pts[-1][0], mv.pts[-1][1]), cut.area, thick,
                                            0.0, (2 * x0, 2 * x1, z0, z1), cut,
                                            getattr(mv, "block", ""), "",
-                                           _leftover_hit(cut, left, leftover, HIT_DEPTH), True))
+                                           _leftover_hit(cut, left, leftover, HIT_DEPTH), True,
+                                           doc_dia))
                 left = left.difference(sweep).buffer(0)
     return out
 
@@ -333,26 +405,30 @@ def operator_findings(reports: List[RapidReport]):
             continue
         x0, x1, z0, z1 = r.hit_bounds
         where = f"X{x0:.4f}-X{x1:.4f} Z{z1:.4f} to Z{z0:.4f}"
-        # A feed into leftover face material is refused at any depth past the
-        # noise floor (it was already reported only beyond the face-band-edge
-        # allowance); rapids keep the HIT_ERROR scallop allowance.
+        # A feed is reported only when the leftover-feed rule refuses it
+        # (leftover_feed_refused), so every feed report is an error; rapids
+        # keep the HIT_ERROR scallop allowance.
         if r.hit_depth > (HIT_DEPTH if r.feed else HIT_ERROR):
             where_in = f"{r.block}, {r.section}" if r.block else r.section
             move = "A feed" if r.feed else "A rapid"
             what = ("face material left in front of the face" if r.leftover
                     else "material that is still there")
-            text = (f"{move} ({where_in}) from X{r.start[0]:.4f} Z{r.start[1]:.4f} to "
-                    f"X{r.end[0]:.4f} Z{r.end[1]:.4f} runs {r.hit_depth:.4f} into {what}, "
-                    f"near {where}.")
-            if r.leftover and r.feed:
-                # PR #41 review: moving the approach does not move a cut.
-                text += (f" That face material ({r.leftover}) is outside the block's face "
-                         "band, so no face pass removes it, and this cut runs into it. Widen "
-                         "the face band (Face limit X, or the facing-only rectangle) so the "
-                         "face passes remove it, or keep the cut out of it: Approach X / "
-                         "X start and the profile's first point set where the roughing, "
-                         "cleanup and finish start on the face.")
-            elif r.leftover:
+            ends = (f"{move} ({where_in}) from X{r.start[0]:.4f} Z{r.start[1]:.4f} to "
+                    f"X{r.end[0]:.4f} Z{r.end[1]:.4f}")
+            if r.feed:
+                # leftover_feed_refused: thicker than the block's DOC (owner
+                # ruling 2026-12-14). Moving the approach does not move a cut.
+                text = (f"{ends} takes {r.hit_depth:.4f} of {what} (measured across the "
+                        f"feed), deeper than the block's depth of cut {r.doc_dia / 2:.4f} on "
+                        f"the radius (DOC {r.doc_dia:.4f} dia), near {where}. That face "
+                        f"material ({r.leftover}) is outside the block's face band, so no "
+                        "face pass removes it. Widen the face band (Face limit X, or the "
+                        "facing-only rectangle) so the face passes remove it, or change X "
+                        "start / the profile's first point so the cut stays out of it.")
+                errors.append(text)
+                continue
+            text = f"{ends} runs {r.hit_depth:.4f} into {what}, near {where}."
+            if r.leftover:
                 text += (f" That face material ({r.leftover}) is outside the block's face "
                          "band, so no face pass removes it; widen the face band (Face limit X, "
                          "or the facing-only rectangle) or move the approach so the tool "

@@ -16,7 +16,7 @@ from shapely.geometry import box
 
 from validation.cut_regions import CanonMove
 from validation.rapid_collision import (HIT_ERROR, _replay, band_at_start, leftover_at_start,
-                                        material_at_start, operator_findings)
+                                        leftover_doc_dia, material_at_start, operator_findings)
 
 
 def _pr(face_passes, x_start, pilot=0.0):
@@ -48,10 +48,11 @@ def test_od_face_band_is_x_start_to_stock_od():
 
 # --- the face-band-edge rule -------------------------------------------------
 
-def _plan(side):
+def _plan(side, doc_dia=0.04):
     """Face roughing + Finish with Facing with a partial face band: OD Face
     limit X .400 on a 1.4 bar, ID Face limit X 1.300 on a 1.5 bar with a .4
-    pilot; Stock face Z .050. Returns (plan stand-in, tool)."""
+    pilot; Stock face Z .050; DOC doc_dia (diameter). Returns (plan
+    stand-in, tool)."""
     from models.params import FacingParams
     from models.profile import MachiningMode
     from pipeline.model_builder import build_from_fields
@@ -61,20 +62,20 @@ def _plan(side):
             else [{"type": "line", "x": 0.8, "z": 0.0}, {"type": "line", "x": 0.8, "z": -0.6}])
     tool = CNMG if od else BAR
     facing = FacingParams(True, True, 0.05, 0.4 if od else 1.3, 1.4 if od else 0.4, 0.05)
-    profile, stock, _r, _f = build_from_fields(
+    profile, stock, rough, _f = build_from_fields(
         segments=rows, stock_dia=1.4 if od else 1.5, x_start=0.0, z_start=0.0, z_end=-0.6,
-        mode=side, pilot_hole_dia=0.0 if od else 0.4, doc_dia=0.04, feed=0.008,
+        mode=side, pilot_hole_dia=0.0 if od else 0.4, doc_dia=doc_dia, feed=0.008,
         strategy="staircase", fin_allowance=0.01, peck_enabled=False, peck_length=None,
         spindle_rpm=900, finish_passes=1, finish_feed=0.003, tool_def=tool, facing=facing)
-    return SimpleNamespace(stock=stock, profile=SimpleNamespace(
+    return SimpleNamespace(stock=stock, roughing_params=rough, profile=SimpleNamespace(
         mode=MachiningMode.ID if not od else MachiningMode.OD), face_passes=[]), tool
 
 
-def _check(side, moves):
-    pr, tool = _plan(side)
+def _check(side, moves, doc_dia=0.04):
+    pr, tool = _plan(side, doc_dia)
     mat = material_at_start(pr, side == "id")
     reports = _replay(moves, {tool.tool_number: tool}, mat, leftover_at_start([pr]),
-                      band_at_start([pr]))
+                      band_at_start([pr]), leftover_doc_dia([pr]))
     return operator_findings(reports)[0], tool
 
 
@@ -106,31 +107,88 @@ def test_a_plunge_forming_the_face_band_edge_is_the_face_operation(side):
     assert errors == [], errors
 
 
-@pytest.mark.parametrize("shift", [0.001, 0.016 + 0.001])
+SMALL_DOC = 0.02      # dia: .010 on the radius, under the .016 / .0157 nose radius,
+                      # so the face-band-edge clause is the one that decides
+
+
+@pytest.mark.parametrize("shift,doc", [(0.001, SMALL_DOC), (0.016 + 0.001, SMALL_DOC),
+                                       (0.016 + 0.001, 0.04)])
 @pytest.mark.parametrize("side", ["od", "id"])
-def test_the_same_plunge_further_out_is_refused(side, shift):
+def test_the_same_plunge_further_out_is_refused(side, shift, doc):
     """PR #41 review: _plunge(side, 0) already puts the nose one radius past
     the edge, so the boundary probe is shift = .001 (the nose 1R + .001 into
-    the leftover); beyond the allowance there is no HIT_ERROR slack. A shift
-    of about one more nose radius is refused too."""
+    the leftover), refused while the DOC is under the nose radius. A shift of
+    one more nose radius (2R + .001 thick) is deeper than DOC .040 too: the
+    strip is never added to the DOC (no double allowance)."""
     moves, _ = _plunge(side, shift)
-    errors, _ = _check(side, moves)
+    errors, tool = _check(side, moves, doc)
     assert len(errors) == 1, errors
     e = errors[0]
     assert e.startswith("A feed (finish)") and "face material left in front of the face" in e
+    thick = tool.nose_radius + shift
+    assert f"takes {thick:.4f} of face material" in e
+    assert f"depth of cut {doc / 2:.4f} on the radius (DOC {doc:.4f} dia)" in e
     leftover = "X0.0000-X0.4000, Z0.0000 to Z0.0500" if side == "od" else \
         "X1.3000-X1.5000, Z0.0000 to Z0.0500"
     assert f"That face material ({leftover})" in e
-    # a feed: widen the band or keep the cut out of it; never "move the approach"
-    assert "Widen the face band" in e and "Approach X / X start" in e
+    # a feed: widen the band or change X start / the first point; never "move the approach"
+    assert "Widen the face band" in e and "change X start / the profile's first point" in e
     assert "move the approach" not in e
 
 
 @pytest.mark.parametrize("side", ["od", "id"])
 def test_the_band_edge_boundary_is_exact(side):
-    """Exactly one nose radius into the leftover passes; .0005 more is refused."""
-    assert _check(side, _plunge(side, 0.0)[0])[0] == []
-    assert len(_check(side, _plunge(side, 0.0005)[0])[0]) == 1
+    """With the DOC under the nose radius: exactly one nose radius into the
+    leftover passes; .0005 more is refused."""
+    assert _check(side, _plunge(side, 0.0)[0], SMALL_DOC)[0] == []
+    assert len(_check(side, _plunge(side, 0.0005)[0], SMALL_DOC)[0]) == 1
+
+
+# --- the depth-of-cut clause (owner ruling 2026-12-14) -----------------------
+
+def _step_in(side, z_tip):
+    """A roughing step-in at constant Z into the leftover, well clear of the
+    face-band-edge strip: OD -X from r .180 to .100 (band edge r .200), ID +X
+    from r .670 to .740 (band edge r .650). The leftover stands to Z .050, so
+    the cut's thickness normal to the feed is .050 - z_tip."""
+    from tests.integration.test_tool_reach import BAR, CNMG
+    t = CNMG if side == "od" else BAR
+    a, b = (0.18, 0.10) if side == "od" else (0.67, 0.74)
+    return [CanonMove("rough", t.tool_number, False, [(a, z_tip), (b, z_tip)], "")]
+
+
+@pytest.mark.parametrize("doc", [0.04, 0.06, 0.08])      # DOC + .001 under the .050 leftover
+@pytest.mark.parametrize("side", ["od", "id"])
+def test_a_feed_may_take_leftover_up_to_the_doc(side, doc):
+    """Thickness normal to the feed vs the DOC on the radius (the field is a
+    diameter): exactly DOC passes, DOC + .001 is refused - for a cut across
+    Z (a step-in, thickness in Z) and along it (a plunge, thickness in X)."""
+    d = doc / 2.0
+    assert _check(side, _step_in(side, 0.05 - d), doc)[0] == []
+    errors, _ = _check(side, _step_in(side, 0.05 - d - 0.001), doc)
+    assert len(errors) == 1 and errors[0].startswith("A feed (rough)"), errors
+    assert f"takes {d + 0.001:.4f} of face material" in errors[0]
+    R = _plan(side, doc)[1].nose_radius
+    assert _check(side, _plunge(side, d - R)[0], doc)[0] == []
+    assert len(_check(side, _plunge(side, d - R + 0.001)[0], doc)[0]) == 1
+
+
+def test_a_rapid_into_leftover_is_refused_whatever_the_doc():
+    """The DOC clause is for feeds: a rapid taking far less than the DOC of
+    the leftover is still a collision past the scallop allowance."""
+    moves = _step_in("od", 0.05 - 0.005)
+    rapid = [CanonMove("rough", m.tool, True, m.pts, m.block) for m in moves]
+    errors, _ = _check("od", rapid, 0.1)
+    assert len(errors) == 1 and errors[0].startswith("A rapid (rough)"), errors
+    assert "face material left in front of the face" in errors[0]
+
+
+def test_cut_thickness_is_normal_to_the_feed():
+    from shapely.geometry import box as _box
+    from validation.rapid_collision import cut_thickness
+    cut = _box(0.0, 0.0, 0.3, 0.02)                 # .3 along X, .02 across
+    assert cut_thickness(cut, [(0.4, 0.0), (0.0, 0.0)], None) == pytest.approx(0.02)
+    assert cut_thickness(cut, [(0.1, 0.5), (0.1, -0.5)], None) == pytest.approx(0.3)
 
 
 def test_the_rapid_message_offers_moving_the_approach():
