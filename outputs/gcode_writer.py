@@ -785,6 +785,7 @@ class GCodeWriter:
         else:
             # OD: find the maximum X (largest stock diameter) in the Z range
             extreme_x = 0.0
+            found = False
             for i in range(len(stock_boundary) - 1):
                 x1, z1 = stock_boundary[i]
                 x2, z2 = stock_boundary[i + 1]
@@ -793,6 +794,7 @@ class GCodeWriter:
                 if seg_z_max < z_min - TOLERANCE or seg_z_min > z_max + TOLERANCE:
                     continue
                 extreme_x = max(extreme_x, x1, x2)
+                found = True
             # Close the polygon
             if len(stock_boundary) >= 2:
                 x1, z1 = stock_boundary[-1]
@@ -801,6 +803,16 @@ class GCodeWriter:
                 seg_z_max = max(z1, z2)
                 if not (seg_z_max < z_min - TOLERANCE or seg_z_min > z_max + TOLERANCE):
                     extreme_x = max(extreme_x, x1, x2)
+                    found = True
+            if not found:
+                # No stock in the retract's Z range (the tool is already in
+                # front of the stock envelope, e.g. an OD facing-only block at
+                # its clearance Z): stay at this X, rise straight to park Z,
+                # then X to park - the empty-boundary case above. Owner ruling
+                # 2026-12-14 (PR #50, option B): retracting to X0 + clearance
+                # here sent the tool across the whole face, through the face
+                # material the block leaves. ID keeps its path.
+                return self._x
 
             return extreme_x + clearance
 

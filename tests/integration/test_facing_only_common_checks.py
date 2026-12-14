@@ -126,22 +126,50 @@ def _run_case(side, tool, feed, xs, xe, zs, ze, allow, doc, approach_z, machine=
 # PR #50 review: the block passed this one and the gate refused the writer's
 # return-to-park rapid X1.3800 Z0.0490 -> X0.0500 Z0.0490 (.0321 into the
 # leftover face X0-X.4524): the block did not replay the writer's own motion.
+# Owner ruling 2026-12-14 (option B): with no stock in the retract's Z range
+# an OD return to park rises straight to park Z first, so it now passes.
 PARK_CASE = dict(side="od", tool=_case_tool("od", 2, 0.008, (72.5, 107.5), ("C", 0.5)),
                  feed=FaceFeed.Z, xs=1.4, xe=0.4524, zs=0.0256, ze=-0.0053, allow=0.02,
                  doc=0.1, approach_z=0.049)
 
 
-def test_the_writer_park_retract_is_judged_by_the_block():
-    """PR #50 review blocker, without rs274: the block judges the motion the
-    writer adds (the return to park) and refuses it with a plain message
-    naming the move, the leftover and the fix."""
+def _return_to_park(writer):
+    """The writer-added motion after the last planned move."""
+    last = max(i for i, e in enumerate(writer.emitted) if e.planned)
+    return [e for e in writer.emitted[last + 1:] if e.move is not None]
+
+
+def test_the_od_return_to_park_rises_straight_first():
+    """Owner ruling 2026-12-14 (PR #50, option B): the review case passes,
+    and its return to park stays at the finish's X, rises to park Z, then
+    goes to park X - no traverse toward the centre across the face."""
     res = _run_case(**PARK_CASE)
-    assert res.status == PipelineStatus.BLOCKED_BY_ERROR
-    msg = _errors(res)
+    assert res.status in OK, _errors(res)
+    w = GCodeWriter()
+    w.write(res.plan_result)
+    back = [(e.move.x, e.move.z) for e in _return_to_park(w)]
+    assert back == [(1.38, 0.049), (1.38, 3.0), (3.0, 3.0)], back
+
+
+def test_a_writer_rapid_into_the_leftover_is_refused_with_a_plain_message():
+    """The block judges the motion the writer adds (PR #50 review): the
+    pre-ruling return to park (across the face to X0.0500 at the clearance)
+    is refused, naming the line, the leftover and the fix."""
+    import validation.facing_only_body as fob
+    from models.moves import EmittedMove
+    res = _run_case(**PARK_CASE)
+    w = GCodeWriter()
+    w.write(res.plan_result)
+    em = list(w.emitted)
+    k = next(i for i, e in enumerate(em) if e.move is not None and "Return to park (1/3)" in e.comment)
+    old = [(0.05, 0.049, em[k].comment), (0.05, 3.0, em[k + 1].comment)]
+    for j, (x, z, c) in enumerate(old):
+        em[k + j] = EmittedMove(dataclasses.replace(em[k + j].move, x=x, z=z), c, False)
+    msg = " ".join(v.message + " " + v.recommendation
+                   for v in fob.facing_only_body_check(res.plan_result, em))
     assert "'Return to park (1/3): retract X clear' from X1.3800 Z0.0490 to X0.0500 Z0.0490" in msg
     assert "(X0.0000-X0.4524, Z-0.0053 to Z0.0256)" in msg
-    assert "Set X end to the centre" in msg and "Approach Z" in msg
-    assert _run_case(**dict(PARK_CASE, xe=0.0)).status in OK    # the fix it names works
+    assert "Set X end to the centre" in msg and "park position" in msg
 
 
 @pytest.mark.parametrize("side", ["od", "id"])
@@ -343,3 +371,36 @@ def test_the_block_and_the_gate_agree_with_live_tool_offsets(monkeypatch, tmp_pa
         assert verdict, errors
     if any(k in said for k in GATE_KINDS + ("after G43",)):
         assert errors, said
+
+
+@settings(max_examples=60, deadline=None,
+          suppress_health_check=[HealthCheck.too_slow, HealthCheck.filter_too_much,
+                                 HealthCheck.function_scoped_fixture])
+@given(case=_rectangles(), z_up=st.floats(0.05, 3.0), x_park=st.floats(0.0, 3.0))
+def test_an_od_facing_only_return_never_crosses_the_face_below_park_z(monkeypatch, case,
+                                                                       z_up, x_park):
+    """Invariant (owner ruling 2026-12-14): after an OD facing-only block's
+    last planned move, the writer's return to park changes X only at park Z
+    (park Z above the clearance). Planned with the body check off, so every
+    rectangle's program is looked at, refused or not."""
+    assume(case["side"] == "od")
+    z_park, x_park = round(case["approach_z"] + z_up, 4), round(x_park, 4)
+    monkeypatch.setattr(pp, "facing_only_body_check", lambda pr, em, off=None: [])
+    try:
+        res = _run_case(**case)
+    except ValueError:
+        assume(False)
+    assume(res.plan_result is not None)
+    plan = res.plan_result
+    plan = dataclasses.replace(plan, stock=dataclasses.replace(plan.stock, x_park=x_park,
+                                                               z_park=z_park))
+    w = GCodeWriter()
+    w.write(plan)
+    back = _return_to_park(w)
+    last = max(i for i, e in enumerate(w.emitted) if e.planned)
+    pos = (w.emitted[last].move.x, w.emitted[last].move.z)
+    for e in back:
+        if abs(e.move.x - pos[0]) > 1e-9:
+            assert abs(e.move.z - z_park) < 1e-9 and abs(pos[1] - z_park) < 1e-9, (pos, e)
+        pos = (e.move.x, e.move.z)
+    assert pos == (x_park, z_park)

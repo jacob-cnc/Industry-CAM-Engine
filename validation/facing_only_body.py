@@ -241,10 +241,8 @@ def facing_only_body_check(plan_result, emitted, tool_offsets=None) -> List[Vali
                          f"near X{x0:.4f}-X{x1:.4f} Z{z0:.4f}-Z{z1:.4f}.{left}{assumed}"),
                 recommendation=(
                     (f"Set X end to the {far_name} (\u00d8{far_x:.4f}) so the face passes take "
-                     "that face material, or raise " if r.leftover else "Raise ")
-                    + "Approach Z so the tool clears it on the way to park. Changing the "
-                    "park position does not move this rapid: the program goes across the "
-                    "face at the clearance Z, then up to the park Z."),
+                     "that face material, or move " if r.leftover else "Move ")
+                    + "the park position (Park X / Park Z) so the way to park clears it."),
                 consequence="No program is generated.",
             )]
         if r.assumed:
