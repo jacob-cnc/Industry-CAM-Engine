@@ -13,9 +13,12 @@ from models.params import FaceFeed
 from models.validation import ValidationResult, Severity
 
 
-def facing_only_body_check(plan_result) -> List[ValidationResult]:
+def facing_only_body_check(plan_result, emitted) -> List[ValidationResult]:
     """The whole tool, not just its nose, on every move of a facing-only
-    block's plan (PR #33 re-review). The tool's body (validation/tool_body,
+    block's program (PR #33 re-review). `emitted`: the block's motion exactly
+    as the G-code writer writes it (GCodeWriter.emitted: the planned moves
+    and the park move and return-to-park retract the writer adds; PR #50
+    review), so this judges the same motion the program gate does. The tool's body (validation/tool_body,
     audit 1.2: the true-scale outline when the card gives the size, else the
     edge-angle envelope) is swept along the planned moves through the work -
     the whole bar, raw up to Z start (models.stock.initial_material_rect;
@@ -52,7 +55,10 @@ def facing_only_body_check(plan_result) -> List[ValidationResult]:
                                             material_at_start, operator_findings)
     from validation.tool_body import NOSE, reach_over, tool_body, tool_name
     pr = plan_result
-    tool, stock, tool_moves = pr.tool, pr.stock, pr.tool_moves
+    tool, stock = pr.tool, pr.stock
+    # The motion as written, from the park move on (the first line: where
+    # the tool is before it is unknown, as for rs274's replay, parse_canon).
+    tool_moves = [e.move for e in emitted]
     is_id = pr.profile.mode == MachiningMode.ID
     xs, xe, zs, ze = facing_rect(stock)
     q = int(getattr(tool.orientation, "value", tool.orientation) or 0)
@@ -83,6 +89,7 @@ def facing_only_body_check(plan_result) -> List[ValidationResult]:
         )]
     assumed = f" {body.note}" if body.note else ""
     edge = stock.pilot_hole_dia if is_id else stock.diameter
+    far_name, far_x = ("stock OD", stock.diameter) if is_id else ("centre", 0.0)
     keep = []        # (region, what, fixes)
     if (xs > edge + TOLERANCE) if is_id else (xs < edge - TOLERANCE):
         side = "pilot hole" if is_id else "stock OD"
@@ -92,11 +99,10 @@ def facing_only_body_check(plan_result) -> List[ValidationResult]:
                      f"Set X start to the {side} (\u00d8{edge:.4f}) so the face is cut to the "
                      "edge, or use a tool whose end clearance clears the ring beyond X start."))
     if (xe < stock.diameter - TOLERANCE) if is_id else (xe > TOLERANCE):
-        far = "stock OD" if is_id else "centre"
         keep.append((box(xe / 2.0, ze, R, zs) if is_id else box(0.0, ze, xe / 2.0, zs),
                      f"beyond X end \u00d8{xe:.4f}. Outside the rectangle the face is taken as "
                      "raw at Z start",
-                     f"Set X end to the {far} (\u00d8{(stock.diameter if is_id else 0.0):.4f}) "
+                     f"Set X end to the {far_name} (\u00d8{far_x:.4f}) "
                      "so the face is cut to it, or use a tool whose body clears the face beyond "
                      "X end."))
     # Feeds remove the body's cut (PR #40 review: a tier-2 feed removing the
@@ -111,9 +117,10 @@ def facing_only_body_check(plan_result) -> List[ValidationResult]:
     # shortcut: a metric program prints to .001 mm (4e-5 in) instead; a hit
     # that close to HIT_ERROR could still differ - replay that unit if one does.
     shown = [(printed(m.x, "inch") / 2.0, printed(m.z, "inch")) for m in tool_moves]
-    canon = [CanonMove("face" if m.pass_type == PassType.FACE else "finish", tool.tool_number,
-                       m.move_type == MoveType.RAPID, [a, b], str(k))
-             for k, (a, b, m) in enumerate(zip(shown, shown[1:], tool_moves[1:]))]
+    canon = [CanonMove(("face" if e.move.pass_type == PassType.FACE else "finish")
+                       if e.planned else "park", tool.tool_number,
+                       e.move.move_type == MoveType.RAPID, [a, b], str(k))
+             for k, (a, b, e) in enumerate(zip(shown, shown[1:], emitted[1:]))]
     gate = {}
     for r in _replay(canon, {tool.tool_number: tool}, work, leftover_at_start([pr]),
                      band_at_start([pr]), leftover_doc_dia([pr])):
@@ -165,6 +172,27 @@ def facing_only_body_check(plan_result) -> List[ValidationResult]:
                 consequence="No program is generated.",
             )]
         x0, x1, z0, z1 = r.hit_bounds
+        e = emitted[k + 1]
+        if not e.planned:
+            # Motion the writer adds itself (the park move, the return to
+            # park): the same gate verdict, said as what the program does.
+            prev = tool_moves[k]
+            left = (f" That is face material this block leaves in front of the face "
+                    f"({r.leftover}): it is outside the rectangle, so no pass removes it."
+                    if r.leftover else "")
+            return [ValidationResult(
+                severity=Severity.ERROR, category="planning",
+                message=(f"Facing block: the program's rapid '{e.comment}' from X{prev.x:.4f} "
+                         f"Z{prev.z:.4f} to {at} runs {name} {r.hit_depth:.4f} into material "
+                         f"near X{x0:.4f}-X{x1:.4f} Z{z0:.4f}-Z{z1:.4f}.{left}{assumed}"),
+                recommendation=(
+                    (f"Set X end to the {far_name} (\u00d8{far_x:.4f}) so the face passes take "
+                     "that face material, or raise " if r.leftover else "Raise ")
+                    + "Approach Z so the tool clears it on the way to park. Changing the "
+                    "park position does not move this rapid: the program goes across the "
+                    "face at the clearance Z, then up to the park Z."),
+                consequence="No program is generated.",
+            )]
         if r.assumed:
             return [ValidationResult(
                 severity=Severity.ERROR, category="planning",

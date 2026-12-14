@@ -868,7 +868,14 @@ def _execute_facing_only(profile: ClosedProfile, stock: StockDef, tool: ToolDef,
                                           profile.mode, rough_tool=tool))
     validations.extend(nose_gouges(tool_moves, tool, part))
     if not _has_errors(validations):
-        validations.extend(facing_only_body_check(plan_result))
+        # The body / rapid-gate check judges the block's motion as the writer
+        # writes it - the park move and return to park included (PR #50
+        # review) - so it sees what the program gate sees. A writer refusal
+        # (ValueError: an engine fault) propagates as for any block.
+        from outputs.gcode_writer import GCodeWriter
+        writer = GCodeWriter()
+        writer.write(plan_result)
+        validations.extend(facing_only_body_check(plan_result, writer.emitted))
     validations.extend(validate_gcode_geometry(tool_moves))
     if _has_errors(validations):
         return PipelineResult(plan_result=None, validations=validations,

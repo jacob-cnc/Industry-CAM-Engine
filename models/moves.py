@@ -50,3 +50,16 @@ class ToolMove:
     center_k: float = 0.0
     pass_type: PassType = PassType.ROUGH
     pass_index: int = 0
+
+
+@dataclass(frozen=True)
+class EmittedMove:
+    """One motion line the G-code writer emitted, in program order
+    (outputs/gcode_writer.GCodeWriter.emitted): the move (X DIAMETER, Z,
+    inches), the line's comment, and whether it is a planned move of the
+    PlanResult (False: motion the writer adds itself - the park move, the
+    return-to-park retract). The facing-only check replays exactly this
+    (audit 1.5)."""
+    move: ToolMove
+    comment: str
+    planned: bool

@@ -10,7 +10,7 @@ import textwrap
 from typing import List, Optional
 
 from models.results import PlanResult
-from models.moves import ToolMove, MoveType
+from models.moves import EmittedMove, ToolMove, MoveType
 from models.profile import SegmentType, CornerBreakType
 from models.tool import ToolDef, ToolDirection
 from models.program import ThreadingParams, GroovingParams, GroovePlunges, DrillingParams
@@ -83,6 +83,9 @@ class GCodeWriter:
             self.loaded_tool = None
         self._feed = None
         self._last_x_move = None
+        # Every motion line this write emits, in order (models.moves.
+        # EmittedMove): what the checks replay as the program really moves.
+        self.emitted: List[EmittedMove] = []
         # Operator notes from this write (e.g. concave fillets the tool nose
         # cannot follow). The Program tab shows them after Generate.
         self.notes: List[str] = []
@@ -601,14 +604,27 @@ class GCodeWriter:
                 return ""
 
         if move.move_type == MoveType.RAPID:
-            return self._rapid(move.x, move.z, comment)
+            line = self._rapid(move.x, move.z, comment)
         elif move.move_type == MoveType.FEED:
-            return self._feed_line(move.x, move.z, move.feed, comment)
+            line = self._feed_line(move.x, move.z, move.feed, comment)
         elif move.move_type in (MoveType.ARC_CW, MoveType.ARC_CCW):
-            return self._arc(move, comment)
+            line = self._arc(move, comment)
         elif move.move_type == MoveType.DWELL:
             return self._dwell(move.feed, comment)
-        return ""
+        else:
+            return ""
+        self._record_planned(move)
+        return line
+
+    def _record(self, move: ToolMove, comment: str) -> None:
+        """Note an emitted motion line (self.emitted)."""
+        if hasattr(self, "emitted"):
+            self.emitted.append(EmittedMove(move, comment, False))
+
+    def _record_planned(self, move: ToolMove) -> None:
+        """The motion line just emitted is this planned move (_emit_move)."""
+        if getattr(self, "emitted", None):
+            self.emitted[-1] = EmittedMove(move, self.emitted[-1].comment, True)
 
     def _rapid(self, x: float, z: float, comment: str) -> str:
         """Emit G00 — always shows both X and Z."""
@@ -619,6 +635,7 @@ class GCodeWriter:
             self._last_x_move = "rapid"
         self._x = x
         self._z = z
+        self._record(ToolMove(MoveType.RAPID, x, z), comment)
         return self._line(line, comment)
 
     def _dwell(self, seconds: float, comment: str) -> str:
@@ -637,6 +654,7 @@ class GCodeWriter:
             self._last_x_move = "feed"
         self._x = x
         self._z = z
+        self._record(ToolMove(MoveType.FEED, x, z, feed=feed), comment)
         return self._line(parts, comment)
 
     def _arc(self, move: ToolMove, comment: str) -> str:
@@ -669,6 +687,7 @@ class GCodeWriter:
             self._last_x_move = "arc"
         self._x = move.x
         self._z = move.z
+        self._record(move, comment)
         return self._line(parts, comment)
 
     def _safe_retract_to_park(

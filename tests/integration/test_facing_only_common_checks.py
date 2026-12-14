@@ -11,7 +11,7 @@ gate's own replay, and its feed hits by the gate's contact rule.
 import dataclasses
 
 import pytest
-from hypothesis import HealthCheck, assume, given, settings, strategies as st
+from hypothesis import HealthCheck, assume, example, given, settings, strategies as st
 
 import pipeline.pipeline as pp
 from models.params import FaceFeed, FacingParams
@@ -103,6 +103,70 @@ def test_the_pr40_contact_the_gate_refuses_is_refused_by_the_block(shape, ic):
     assert "the rapid to X1.3880 Z0.0150 runs T4 (Q7" in _errors(res)
 
 
+def _case_tool(side, q, nose, angles, size):
+    return dataclasses.replace(_insert_tool(side, q), nose_radius=nose, front_angle=angles[0],
+                               back_angle=angles[1], insert_shape=size[0], insert_ic=size[1])
+
+
+def _run_case(side, tool, feed, xs, xe, zs, ze, allow, doc, approach_z):
+    s = SIDES[side]
+    facing = FacingParams(face_roughing=True, finish_with_facing=False, stock_face_z=0.0,
+                          face_limit_x=0.0, approach_x=0.0, approach_z=approach_z,
+                          feed_direction=feed, profile=False, rect_x_start=xs,
+                          rect_x_end=xe, rect_z_start=zs, rect_z_end=ze)
+    profile, stock, roughing, finishing = build_from_fields(
+        segments=[], stock_dia=s["stock"], x_start=0.0, z_start=0.0, z_end=0.0, mode=side,
+        pilot_hole_dia=s["pilot"], doc_dia=doc, feed=0.008, strategy="staircase",
+        fin_allowance=allow, peck_enabled=False, peck_length=None, spindle_rpm=900,
+        finish_passes=1, finish_feed=0.003, finish_spring_pass=False, tool_def=tool,
+        facing=facing, stock_back_z=None)
+    return pp.execute(profile, stock, tool, roughing, finishing)
+
+
+# PR #50 review: the block passed this one and the gate refused the writer's
+# return-to-park rapid X1.3800 Z0.0490 -> X0.0500 Z0.0490 (.0321 into the
+# leftover face X0-X.4524): the block did not replay the writer's own motion.
+PARK_CASE = dict(side="od", tool=_case_tool("od", 2, 0.008, (72.5, 107.5), ("C", 0.5)),
+                 feed=FaceFeed.Z, xs=1.4, xe=0.4524, zs=0.0256, ze=-0.0053, allow=0.02,
+                 doc=0.1, approach_z=0.049)
+
+
+def test_the_writer_park_retract_is_judged_by_the_block():
+    """PR #50 review blocker, without rs274: the block judges the motion the
+    writer adds (the return to park) and refuses it with a plain message
+    naming the move, the leftover and the fix."""
+    res = _run_case(**PARK_CASE)
+    assert res.status == PipelineStatus.BLOCKED_BY_ERROR
+    msg = _errors(res)
+    assert "'Return to park (1/3): retract X clear' from X1.3800 Z0.0490 to X0.0500 Z0.0490" in msg
+    assert "(X0.0000-X0.4524, Z-0.0053 to Z0.0256)" in msg
+    assert "Set X end to the centre" in msg and "Approach Z" in msg
+    assert _run_case(**dict(PARK_CASE, xe=0.0)).status in OK    # the fix it names works
+
+
+@pytest.mark.parametrize("side", ["od", "id"])
+def test_the_block_check_replays_the_motion_the_writer_writes(monkeypatch, side):
+    """Structural (PR #50 review): the body / gate check gets the block's
+    motion exactly as the writer writes it - every planned move, and the
+    park move and return-to-park lines the writer adds."""
+    seen = []
+    real = pp.facing_only_body_check
+    monkeypatch.setattr(pp, "facing_only_body_check",
+                        lambda pr, em: seen.append(list(em)) or real(pr, em))
+    res, _tool = _run(side)
+    assert res.status in OK
+    written = GCodeWriter()
+    written.write(res.plan_result)
+    assert seen[-1] == written.emitted
+    planned = [e.move for e in seen[-1] if e.planned]
+    moves = res.plan_result.tool_moves      # all written but a move to where the tool is
+    assert all(any(p is m for m in moves) for p in planned)
+    assert [id(p) for p in planned] == [id(m) for k, m in enumerate(moves) if not (
+        k and abs(m.x - moves[k - 1].x) < 1e-6 and abs(m.z - moves[k - 1].z) < 1e-6)]
+    added = [e.comment for e in seen[-1] if not e.planned]
+    assert added[0] == "Move to park position" and any("Return to park" in c for c in added)
+
+
 @st.composite
 def _rectangles(draw):
     side = draw(st.sampled_from(["od", "id"]))
@@ -111,42 +175,46 @@ def _rectangles(draw):
     feed = draw(st.sampled_from([FaceFeed.X, FaceFeed.Z]))
     edge = s["stock"] if side == "od" else s["pilot"]
     if side == "od":
-        xs = draw(st.sampled_from([edge, round(draw(st.floats(0.9, 1.39)), 3)]))
-        xe = draw(st.sampled_from([0.0, round(draw(st.floats(0.1, 0.7)), 3)]))
+        xs = draw(st.sampled_from([edge, round(draw(st.floats(0.82, 1.39)), 4)]))
+        xe = draw(st.sampled_from([0.0, round(draw(st.floats(0.08, 0.7)), 4)]))
     else:
-        xs = draw(st.sampled_from([edge, round(draw(st.floats(0.41, 0.7)), 3)]))
-        xe = draw(st.sampled_from([s["stock"], round(draw(st.floats(1.0, 1.45)), 3)]))
-    nose = draw(st.sampled_from([0.004, 0.008, 0.016, 0.031]))
+        xs = draw(st.sampled_from([edge, round(draw(st.floats(0.41, 0.78)), 4)]))
+        xe = draw(st.sampled_from([s["stock"], round(draw(st.floats(0.9, 1.49)), 4)]))
+    zs = round(draw(st.floats(0.006, 0.12)), 4)
+    ze = round(draw(st.floats(-0.05, min(0.0, zs - 0.004))), 4)
+    nose = draw(st.sampled_from([0.004, 0.008, 0.0157, 0.016, 0.031]))
     angles = draw(st.sampled_from([(95.0, 175.0), (60.0, 120.0), (72.5, 107.5), (5.0, 85.0)]))
-    size = draw(st.sampled_from([("C", 0.5), ("custom", 0.0625), ("", 0.0)]))
-    allow = draw(st.sampled_from([0.0, 0.010]))
-    tool = dataclasses.replace(_insert_tool(side, q), nose_radius=nose, front_angle=angles[0],
-                               back_angle=angles[1], insert_shape=size[0], insert_ic=size[1])
-    return side, tool, feed, xs, xe, allow
+    size = draw(st.sampled_from([("C", 0.5), ("custom", 0.0625), ("custom", 0.125), ("", 0.0)]))
+    return dict(side=side, tool=_case_tool(side, q, nose, angles, size), feed=feed, xs=xs, xe=xe,
+                zs=zs, ze=ze, allow=draw(st.sampled_from([0.0, 0.002, 0.010, 0.020])),
+                doc=draw(st.sampled_from([0.02, 0.04, 0.06, 0.1])),
+                approach_z=round(zs + draw(st.floats(0.02, 0.1)), 4))
 
 
-GATE_KINDS = ("the rapid to", "Facing block: A feed (")
+GATE_KINDS = ("the rapid to", "the program's rapid", "Facing block: A feed (")
 
 
 @pytest.mark.needs_rs274
-@settings(max_examples=60, deadline=None,
+@settings(max_examples=100, deadline=None,
           suppress_health_check=[HealthCheck.too_slow, HealthCheck.filter_too_much,
                                  HealthCheck.function_scoped_fixture])
 @given(case=_rectangles())
+@example(case=PARK_CASE)
 def test_the_facing_only_check_and_the_program_rapid_gate_agree(monkeypatch, case):
     """For random facing-only rectangles: whatever the program rapid gate
-    (check_rapids + operator_findings, the program as LinuxCNC runs it)
-    refuses, the block refused first; and whatever the block refuses as a
-    rapid or a leftover feed, the gate refuses too."""
+    (check_rapids + operator_findings, the program as LinuxCNC runs it -
+    the writer's park move and return to park included) refuses, the block
+    refused first; and whatever the block refuses as a rapid or a leftover
+    feed, the gate refuses too."""
     from validation.rapid_collision import check_rapids, operator_findings
-    side, tool, feed, xs, xe, allow = case
     verdict = []
     real = pp.facing_only_body_check
     with monkeypatch.context() as m:
         # the block's own verdict, recorded; the plan kept so the gate can run
-        m.setattr(pp, "facing_only_body_check", lambda pr: verdict.extend(real(pr)) or [])
+        m.setattr(pp, "facing_only_body_check",
+                  lambda pr, em: verdict.extend(real(pr, em)) or [])
         try:
-            res = _run_tool(side, tool, feed=feed, xs=xs, xe=xe, allow=allow)
+            res = _run_case(**case)
         except ValueError:                      # a settings refusal: no program
             assume(False)
     assume(res.plan_result is not None)

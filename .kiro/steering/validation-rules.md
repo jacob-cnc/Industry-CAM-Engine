@@ -86,7 +86,10 @@ runs G40 throughout, so Gate 2's nose model also judges every move
 the insert body's feed checks (the face outside the rectangle, rubs), and the
 program rapid gate's own replay (`rapid_collision._replay` with
 `check_rapids`' inputs, on the printed coordinates) for rapids and leftover
-feeds. Every contact is judged by the gate's rule
+feeds. Both run on the block's motion exactly as the writer writes it
+(`GCodeWriter.emitted`: the planned moves plus the park move and
+return-to-park retract the writer adds; PR #50 review), so the block judges
+the same motion the program gate does. Every contact is judged by the gate's rule
 (`rapid_collision.contact`: deeper than HIT_ERROR .003). `material_sweep.GRAZE`
 (.004) is the Run-tab display's only.
 
