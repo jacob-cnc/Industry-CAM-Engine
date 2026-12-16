@@ -47,11 +47,16 @@ def _case(mode, kind, fd, a, limit, face_z, fin, doc, strategy):
                 finish_passes=1, finish_feed=0.003, tool_def=tool, facing=facing)
 
 
-def _run(kw):
+def _run(kw, prefix="Face limit X ("):
+    """(result, this check's settings messages). The profile-face check
+    (test_profile_face_settings.py, issue #49) refuses some of these random
+    cases on the other side of Face limit X; its messages are not this
+    check's (prefix "" gives every settings message)."""
     from pipeline.pipeline import execute
     p, s, r, f = build_from_fields(**kw)
     res = execute(p, s, kw["tool_def"], r, f)
-    return res, [v.message for v in res.validations if v.category == "settings"]
+    return res, [v.message for v in res.validations
+                 if v.category == "settings" and v.message.startswith(prefix)]
 
 
 @st.composite

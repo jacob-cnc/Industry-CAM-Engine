@@ -135,14 +135,20 @@ def plan_comp_contour(moves, start: Point, tool, is_id: bool, z_clear_stock: flo
         # a lead moving INWARD from X start to the contour start runs over the
         # finished face in air. Kept, comp treated it as a wall and stopped the
         # nose short of a face chamfer (the ID mouth-chamfer problem, mirrored).
-        # The same holds whenever such a lead runs at or in front of Z0 (OD X
-        # start outside the first point, issue #24): it runs inside X start,
-        # where no stock stands proud of Z0 (owner 2026-11-12,
-        # validation/rapid_collision.material_at_start), and over the face band
-        # outside X start only at its faced level, Z0+fin. Kept as a cut, comp
-        # made the corner at the contour start an inside corner and the nose
-        # stopped short of a face chamfer or rounded edge (CI 2026-12-09, the
-        # finish pass left up to .03 of the chamfer's allowance).
+        # Such a lead at or in front of Z0 (OD X start outside the first point,
+        # issue #24) is skipped the same way: it is approach motion, never cut;
+        # the entry comes down from the clearance Z at the contour start. Kept
+        # as a cut, comp made the corner at the contour start an inside corner
+        # and the nose stopped short of a face chamfer or rounded edge (CI
+        # 2026-12-09, the finish pass left up to .03 of the chamfer's
+        # allowance). With stock in front of Z0 it is NOT air (owner ruling
+        # 2026-12-11, audit 1.6, superseding 2026-11-12: the whole bar is raw up
+        # to Stock face Z, validation/rapid_collision.material_at_start): outside
+        # the face band raw face stands there, and the entry comes down through
+        # it. That is judged by the leftover-feed rule: before planning ends by
+        # the settings checks (validation/pre_planning_validator.
+        # validate_face_band_reaches_profile, validate_profile_face_is_faced;
+        # issue #49), then by the G-code check (rapid_collision.check_rapids).
         mostly_radial = abs(mv.x - px) / 2.0 > 5.0 * abs(mv.z - pz)
         in_front = pz >= -1e-9 and mv.z >= -1e-9
         if not is_id and mostly_radial and mv.x < px - 1e-9 and (face_at_z0 or in_front):

@@ -7,7 +7,7 @@ Imports from: models/
 """
 
 import math
-from typing import List
+from typing import List, Tuple
 
 from models.profile import ClosedProfile, SegmentType, MachiningMode
 from models.stock import StockDef
@@ -197,13 +197,21 @@ def profile_face_diameter(profile: ClosedProfile) -> float:
     face at once (a wall, a chamfer, a dome from X0) gives its first point; a
     face segment along Z0 gives its far end; a chamfer or fillet broken on
     the face edge gives where the break leaves the face."""
+    lo, hi = profile_face_span(profile)
+    return lo if profile.mode == MachiningMode.ID else hi
+
+
+def profile_face_span(profile: ClosedProfile) -> Tuple[float, float]:
+    """(smallest, largest) DIAMETER of the profile's run along the face from
+    its first point (profile_face_diameter's walk): OD the first point and the
+    face end, ID the face end and the first point; both the first point when
+    the profile leaves the face at once."""
     from geometry.tool_reach import densify_coords
     from geometry.zone_builder import profile_to_radius_coords
     pts, _ = densify_coords(profile_to_radius_coords(profile))
     z0 = pts[0][1]
     run = [r for r, _z in _takewhile_at_z(pts, z0)]
-    edge = min(run) if profile.mode == MachiningMode.ID else max(run)
-    return 2.0 * edge
+    return 2.0 * min(run), 2.0 * max(run)
 
 
 def _takewhile_at_z(pts, z0):
@@ -246,8 +254,9 @@ def validate_face_band_reaches_profile(profile: ClosedProfile, stock: StockDef, 
     off, or Stock face Z at or below the allowance: face_band is None), when
     Face limit X reaches the profile, or to a facing-only block (Profile
     Off): it has no profile, and pipeline.execute plans it on its own path.
-    Cleanup / finish cuts into leftover are judged by the G-code check
-    (rapid_collision.check_rapids), with its own advice."""
+    Cleanup / finish cuts into leftover over the profile's own face are
+    validate_profile_face_is_faced's (issue #49); any other is judged by the
+    G-code check (rapid_collision.check_rapids), with its own advice."""
     import math
     from models.stock import face_band
     from models.tool_policy import sweep_geometry_known
@@ -286,6 +295,85 @@ def validate_face_band_reaches_profile(profile: ClosedProfile, stock: StockDef, 
                  + fix),
         recommendation=fix,
         location=(fd, 0.0),
+    )]
+
+
+def validate_profile_face_is_faced(profile: ClosedProfile, stock: StockDef, tool, finish_tool,
+                                   roughing_params, tool_moves,
+                                   contour_passes) -> List[ValidationResult]:
+    """Settings check (issue #49, owner ruling 2026-12-16, option A): the
+    profile's own face must not lie in the unfaced part of the face where the
+    cleanup / finish would have to cut the raw face deeper than the
+    leftover-feed rule allows.
+
+    The mirror of validate_face_band_reaches_profile on the other side of
+    Face limit X. Raw face material stands in front of Z0 outside the face
+    band (models.stock.face_band): OD from the centre out to Face limit X,
+    ID from Face limit X out to the stock OD. When the profile has a face
+    segment there (profile_face_span; OD also a profile starting at X0, a
+    dome or a cone point), the operator asks to leave that face raw while the
+    profile asks to finish it: the cleanup / finish comes down through the
+    raw face onto it. Refused only when that really breaks the rule: the
+    planned face, roughing and cleanup / finish moves (pipeline Step 9) are
+    replayed against the bar (validation/rapid_collision.
+    contour_leftover_refusal -> leftover_feed_refused), the same answer the
+    G-code check gives later, here with the settings advice. A tool the
+    checks can't sweep fails closed, as in the face-band check.
+
+    The value named: Face limit X at the profile face's start (OD: its
+    smallest diameter, ID: its largest), so the face passes face all of the
+    profile's face. Not applied when nothing stands in front of Z0, or to a
+    profile without a face segment there (a wall or a chamfer at the face:
+    the face-band check's ring)."""
+    import math
+    from models.stock import face_band, stock_front_z
+    from models.tool_policy import sweep_geometry_known
+    from validation.rapid_collision import contour_leftover_refusal
+    is_id = profile.mode == MachiningMode.ID
+    band = face_band(stock, is_id)
+    if band is None or not profile.segments:
+        return []
+    lo, hi = profile_face_span(profile)
+    edge = 2.0 * (band[1] if is_id else band[0])
+    face = hi - lo > TOLERANCE
+    if is_id:
+        if not face or hi - edge <= TOLERANCE:
+            return []
+        span = (max(lo, edge), hi)
+    else:
+        if not (face or lo <= TOLERANCE) or edge - lo <= TOLERANCE:
+            return []
+        span = (lo, min(hi, edge))
+    why, who = "", "The cleanup / finish"
+    if sweep_geometry_known(tool) and sweep_geometry_known(finish_tool):
+        hit = contour_leftover_refusal(tool_moves, contour_passes, stock, is_id, tool,
+                                       finish_tool, roughing_params.doc_dia)
+        if hit is None:
+            return []
+        who = f"The {hit.section} pass"
+        why = (f": its feed X{hit.start[0]:.4f} Z{hit.start[1]:.4f} to "
+               f"X{hit.end[0]:.4f} Z{hit.end[1]:.4f} would take {hit.hit_depth:.4f} of it, "
+               f"deeper than the depth of cut {hit.doc_dia / 2:.4f} on the radius (DOC "
+               f"{hit.doc_dia:.4f} dia)")
+    # rounded toward the profile face's start, so the printed value is safe as stated
+    need = math.ceil(hi * 1e4 - 1e-6) / 1e4 if is_id else math.floor(lo * 1e4 + 1e-6) / 1e4
+    if not face:
+        what = "The profile starts at the centre, inside the unfaced centre of the face"
+    elif is_id:
+        what = (f"The profile's face from \u00d8{_show(span[0], 3)} to \u00d8{_show(span[1], 3)} "
+                "lies outside Face limit X, in the unfaced ring of the face")
+    else:
+        what = (f"The profile's face from \u00d8{_show(span[0], 3)} to \u00d8{_show(span[1], 3)} "
+                "lies inside the unfaced centre of the face")
+    more = " or more" if is_id else (" or less" if need > 0 else "")
+    fix = f"Set Face limit X to {_show(need, 3)}{more}, so the face passes take that raw face."
+    return [ValidationResult(
+        severity=Severity.ERROR, category="settings",
+        message=(f"{what} (Face limit X \u00d8{_show(edge, 3)}, Stock face Z "
+                 f"{_show(stock_front_z(stock), 3)}). {who} would have to cut that raw face "
+                 f"in one pass{why}. " + fix),
+        recommendation=fix,
+        location=(need, 0.0),
     )]
 
 
