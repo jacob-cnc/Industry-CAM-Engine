@@ -34,7 +34,8 @@ from transitions.transition_planner import TransitionPlanner
 
 from validation.nose_clearance import NoseClearance
 from validation.polygon_builder import ValidationPolygons
-from validation.pre_planning_validator import validate_face_band_reaches_profile, validate_profile
+from validation.pre_planning_validator import (validate_face_band_reaches_profile,
+                                               validate_profile, validate_profile_face_is_faced)
 from validation.post_planning_validator import nose_gouges, validate_all_moves
 from validation.pre_output_validator import validate_gcode_geometry, validate_contour_arcs
 from validation.facing_only_body import facing_only_body_check
@@ -378,8 +379,14 @@ def _execute(
     # Step 9b: the face band must reach the profile far enough that roughing
     # never cuts the unfaced face deeper than the leftover-feed rule allows
     # (owner rulings 2026-12-14; it needs the planned face and rough moves).
-    band_results = validate_face_band_reaches_profile(profile, stock, tool, roughing_params,
-                                                      tool_moves)
+    # Its mirror on the centre side of Face limit X (issue #49, owner ruling
+    # 2026-12-16): the profile's own face left unfaced, which the cleanup /
+    # finish would have to cut deeper than the rule allows.
+    band_results = (validate_face_band_reaches_profile(profile, stock, tool, roughing_params,
+                                                       tool_moves)
+                    or validate_profile_face_is_faced(profile, stock, tool, finish_tool or tool,
+                                                      roughing_params, tool_moves,
+                                                      cleanup_passes + finish_passes))
     if band_results:
         return PipelineResult(
             plan_result=None,

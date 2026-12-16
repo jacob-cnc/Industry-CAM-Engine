@@ -181,10 +181,17 @@ class CleanupPlanner:
         # first point, so it feeds INWARD along the face level to it. Skipping
         # that leg (the old outward-only test) ran the pass from X start
         # straight to the next point: a shallower bevel than a face chamfer, or
-        # with no allowance a cone. The leg runs at Z0+fin inside X start, where
-        # no stock stands proud of Z0 (validation/rapid_collision
-        # material_at_start, owner 2026-11-12), so comp treats it as air
-        # (planners/comp_contour.py, the inward face-lead rule). A contour that
+        # with no allowance a cone. The leg runs at Z0+fin inside X start. Comp
+        # skips it as approach motion (planners/comp_contour.py, the inward
+        # face-lead rule): it is never cut; the comp entry comes down from the
+        # clearance Z at the contour's first point. It is NOT air: the whole
+        # bar is raw up to Stock face Z (owner ruling 2026-12-11, audit 1.6;
+        # validation/rapid_collision.material_at_start), so outside the face
+        # band raw face can stand there. Coming down through it is judged by
+        # the leftover-feed rule: before planning ends by the settings checks
+        # (validation/pre_planning_validator.validate_face_band_reaches_profile,
+        # validate_profile_face_is_faced; issue #49), then by the G-code check
+        # (rapid_collision.check_rapids). A contour that
         # starts at the centre and leaves the face level at once (a dome,
         # issue #45) is reached the same way: inward to X0, where comp's centre
         # entry takes the nose across the centreline, as on the finish pass.

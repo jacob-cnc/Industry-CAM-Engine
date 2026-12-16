@@ -269,16 +269,122 @@ def roughing_leftover_refusal(tool_moves, stock, mode_id: bool, tool,
     check judges it). Face feeds remove what they cut, including the nose's
     reach into the leftover at the band edge; roughing and link feeds are
     judged. Rapids are not judged here (the G-code check does)."""
+    from validation.cut_regions import stock_polygon
+    start = _planned_leftover(stock, mode_id)
+    if start is None:
+        return None
+    band, leftover = start
+    canon = _rough_canon(tool_moves, tool)
+    for r in _replay(canon, {tool.tool_number: tool}, stock_polygon(stock, mode_id),
+                     leftover, band, doc_dia):
+        if r.feed and r.section == "rough":
+            return r
+    return None
+
+
+def contour_leftover_refusal(tool_moves, contour_passes, stock, mode_id: bool, tool,
+                             finish_tool, doc_dia: float) -> Optional[RapidReport]:
+    """The first CLEANUP / FINISH feed that the leftover-feed rule
+    (leftover_feed_refused) refuses, or None: the profile-face settings
+    check's question (issue #49, owner ruling 2026-12-16; validation/
+    pre_planning_validator.validate_profile_face_is_faced) - would the
+    contour passes have to cut the unfaced face deeper than the rule allows?
+
+    The face and roughing moves are replayed first, as roughing_leftover_refusal
+    does (a refusal there is the face-band check's), then every cleanup and
+    finish pass from its planned comp contour (pass.comp_contour,
+    planners/comp_contour.py) as the writer emits it (outputs/gcode_writer.
+    _emit_contour_pass): the comp entry from the clearance Z (collinear with
+    the first cut, or straight down and onto the face start), the contour,
+    the lead-out; a later finish pass's planned link before it, and the last
+    cleanup pass's retract. The comp-off feed in at the clearance Z is left
+    out: that Z is the approach Z, never below the raw face (models.stock.
+    stock_front_z), so it cuts none of the leftover. Rapids are not judged
+    and remove nothing (the G-code check judges them).
+
+    shortcut: the comp-on moves are taken as the tip path (nose centre = the
+    programmed point + nose_centre_offset), as with cutter comp off.
+    LinuxCNC's G41/G42 path puts the nose centre one nose radius off the
+    programmed path along its normal: the same point on the radial and axial
+    moves that cut the face (the -Z entry and the face along Z0), up to
+    ~.3 R apart on a slope or an arc. The G-code check with LinuxCNC's own
+    rs274 stays the record behind this settings check; build the comp offset
+    here if tests/unit/test_profile_face_settings.py's rs274 agreement test
+    ever finds a case it decides differently."""
     from models.moves import MoveType, PassType
-    from validation.cut_regions import (CanonMove, face_band_polygon, leftover_polygon,
-                                        stock_polygon)
-    from validation.post_planning_validator import _densify_arc_move
+    from validation.cut_regions import CanonMove, stock_polygon
+    start = _planned_leftover(stock, mode_id)
+    if start is None:
+        return None
+    band, leftover = start
+    canon = _rough_canon(tool_moves, tool)
+    tools = {tool.tool_number: tool, finish_tool.tool_number: finish_tool}
+    cleanups = [p for p in contour_passes if p.pass_type == PassType.CLEANUP]
+    finishes = [p for p in contour_passes if p.pass_type == PassType.FINISH]
+    pos = None
+
+    def to(section, t, x, z, mv=None, rapid=False):
+        """Move the tip to (x, z), X diameter: a feed (an arc when mv is
+        one), or a rapid; zero-length moves are not emitted."""
+        nonlocal pos
+        end = (x / 2.0, z)
+        if pos is not None and (abs(end[0] - pos[0]) > 1e-9 or abs(end[1] - pos[1]) > 1e-9):
+            canon.append(CanonMove(section, t.tool_number, rapid, _planned_pts(pos, end, mv), ""))
+        pos = end
+
+    def planned(section, t, mv):
+        to(section, t, mv.x, mv.z, mv, mv.move_type == MoveType.RAPID)
+
+    for section, t, passes in (("cleanup", tool, cleanups), ("finish", finish_tool, finishes)):
+        for n, p in enumerate(passes):
+            plan = p.comp_contour
+            if plan is None:
+                continue
+            if section == "finish" and n > 0:
+                for mv in p.approach_moves:
+                    planned(section, t, mv)
+            (ex, ez), (px, pz) = plan.entry, plan.start
+            pos = None                       # reached by rapids, comp off
+            if plan.collinear:
+                to(section, t, ex, ez, rapid=True)
+            else:
+                to(section, t, ex, plan.z_clear, rapid=True)
+                to(section, t, ex, pz)
+            if plan.collinear or plan.face_entry:
+                to(section, t, px, pz)
+            for mv in plan.contour:
+                planned(section, t, mv)
+            if plan.lead_out is not None:
+                to(section, t, *plan.lead_out)
+        if section == "cleanup" and cleanups:
+            for mv in cleanups[-1].retract_moves or ():
+                planned(section, t, mv)
+    for r in _replay(canon, tools, stock_polygon(stock, mode_id), leftover, band, doc_dia):
+        if r.feed and r.section in ("cleanup", "finish"):
+            return r
+    return None
+
+
+def _planned_leftover(stock, mode_id: bool):
+    """(band, leftover) of the planned-move replays, (r, z): what the block
+    faces (face_band_polygon) and the face material outside it (leftover_
+    polygon), or None when nothing is left in front of the face."""
+    from validation.cut_regions import face_band_polygon, leftover_polygon
     band = face_band_polygon(stock, mode_id)
     leftover = leftover_polygon(stock, mode_id)
     if leftover.is_empty:
         return None
     if not band.is_empty:
         leftover = leftover.difference(band).buffer(0)
+    return band, leftover
+
+
+def _rough_canon(tool_moves, tool):
+    """The block's face and roughing feeds as the writer emits them, comp off
+    (the tip path), for the planned-move replays (roughing_leftover_refusal):
+    up to the last roughing move, before the first cleanup / finish move."""
+    from models.moves import MoveType, PassType
+    from validation.cut_regions import CanonMove
     moves = []
     for mv in tool_moves:
         if mv.pass_type in (PassType.CLEANUP, PassType.FINISH):
@@ -306,19 +412,22 @@ def roughing_leftover_refusal(tool_moves, stock, mode_id: bool, tool,
             cuts = i > last_face
         before = mv
         if cuts and prev is not None and mv.move_type not in (MoveType.RAPID, MoveType.DWELL):
-            if mv.move_type in (MoveType.ARC_CW, MoveType.ARC_CCW):
-                segs = _densify_arc_move(prev[0], prev[1], end[0], end[1], mv)
-                pts = [segs[0].coords[0]] + [s.coords[1] for s in segs]
-            else:
-                pts = [prev, end]
             section = "face" if mv.pass_type == PassType.FACE else "rough"
-            canon.append(CanonMove(section, tool.tool_number, False, pts, ""))
+            canon.append(CanonMove(section, tool.tool_number, False,
+                                   _planned_pts(prev, end, mv), ""))
         prev = end
-    for r in _replay(canon, {tool.tool_number: tool}, stock_polygon(stock, mode_id),
-                     leftover, band, doc_dia):
-        if r.feed and r.section == "rough":
-            return r
-    return None
+    return canon
+
+
+def _planned_pts(prev, end, mv):
+    """The tip path (r, z) of a planned move from prev to end: an arc densified
+    on its centre (center_i / center_k), else the straight line."""
+    from models.moves import MoveType
+    from validation.post_planning_validator import _densify_arc_move
+    if mv is not None and mv.move_type in (MoveType.ARC_CW, MoveType.ARC_CCW):
+        segs = _densify_arc_move(prev[0], prev[1], end[0], end[1], mv)
+        return [segs[0].coords[0]] + [s.coords[1] for s in segs]
+    return [prev, end]
 
 
 def check_rapids(gcode: str, plan_result) -> List[RapidReport]:
