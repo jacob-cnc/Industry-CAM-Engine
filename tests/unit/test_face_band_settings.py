@@ -214,14 +214,19 @@ def test_the_check_refuses_exactly_when_the_gcode_check_refuses_roughing(monkeyp
     from outputs.gcode_writer import GCodeWriter
     from validation.rapid_collision import check_rapids
     real = pp.validate_face_band_reaches_profile
+    real_face = pp.validate_profile_face_is_faced
     checked = 0
     for kw in _reviewer_cases(40):
         _res, msgs = _run(kw)
+        # the profile-face check (issue #49) off too: it refuses some of these
+        # face cases for the cleanup / finish, which is not this check's question
         monkeypatch.setattr(pp, "validate_face_band_reaches_profile", lambda *a, **k: [])
+        monkeypatch.setattr(pp, "validate_profile_face_is_faced", lambda *a, **k: [])
         try:
             res, _ = _run(kw)
         finally:
             monkeypatch.setattr(pp, "validate_face_band_reaches_profile", real)
+            monkeypatch.setattr(pp, "validate_profile_face_is_faced", real_face)
         if res.plan_result is None:
             continue
         rough = [r for r in check_rapids(GCodeWriter().write(res.plan_result), res.plan_result)
