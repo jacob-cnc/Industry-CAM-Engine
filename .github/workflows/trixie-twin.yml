@@ -1,16 +1,24 @@
 # trixie-twin: a PROBE, not a verifier. Answers one question - what breaks if the
 # lathe PC moves to Debian 13 (trixie) and Python 3.13?
 #
-# It mirrors lathe-twin.yml with exactly one variable changed: the base image and
-# therefore the interpreter, Qt and fonts. LinuxCNC stays pinned to the same
-# 2.9.6 so the LinuxCNC version is NOT also in play (the trixie suite carries
-# 2.9.5 through 2.9.10, all built for Python 3.13; bookworm's are built for 3.11).
+# It mirrors lathe-twin.yml with the base image changed - and so the interpreter,
+# Qt and fonts - plus LinuxCNC moved to the version the migrated PC will actually
+# run. The trixie suite carries 2.9.5 through 2.9.10, every one built for Python
+# 3.13; bookworm's are built for 3.11.
 #
 #   bookworm (lathe-twin)        trixie (here)
 #   Python 3.11.2                Python 3.13.5
 #   PyQt5 5.15.9                 PyQt5 5.15.11
+#   LinuxCNC 2.9.6               2.9.10
 #   fonts-jetbrains-mono 2.242   2.304
 #   fonts-inter 4.0~beta7        4.1
+#
+# Why LinuxCNC moved too: it was pinned to 2.9.6 for the first two runs so the
+# LinuxCNC version was not also a variable, and that question is now answered -
+# 2.9.6 installs from the trixie suite and its bindings import on 3.13 (run
+# 49975285607). The owner then set the platform target for BOTH PCs at 2.9.10,
+# which is what the mill's commissioning folder pins, so the probe follows it.
+# Parity between the two machines is the whole reason a pin exists.
 #
 # A red run here does NOT mean a change is bad - it means the migration has work
 # left. A green run means "the engine and GUI run on 3.13", never
@@ -53,8 +61,10 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  # Same LinuxCNC as lathe-twin, from the trixie suite (built for Python 3.13).
-  LINUXCNC_VERSION: "1:2.9.6"
+  # The version the migrated lathe PC will run (owner, 2026-12-17), from the
+  # trixie suite (built for Python 3.13) and matching the mill's pin. NOT the
+  # bookworm 2.9.6 lathe-twin uses: see the header.
+  LINUXCNC_VERSION: "1:2.9.10"
   # NOT the key lathe-twin uses. The bookworm archive is signed by the old DSA key
   # EEDD0D29F81DCAA0D258661F3CB9FD148F374FEF ("EMC Archive Signing Key",
   # emc-board@linuxcnc.org). Debian 13's apt verifies with Sequoia (sqv), which
@@ -64,6 +74,10 @@ env:
   # https://www.linuxcnc.org/dists/trixie/Release.gpg verifies as made by this key,
   # and the keyserver UID matches. Full fingerprint, not a short id.
   LINUXCNC_KEY: "0CE3E44425B11F871BBCC6F5E43B5A8E78CC2927"
+  # Which candidate set to resolve. requirements-trixie-candidate.txt is the
+  # proven minimum step (build123d 0.11 / OCCT 7.9); -latest removes the cap and
+  # asks for the newest of everything. Branches override it.
+  CANDIDATE: "requirements-trixie-candidate.txt"
   # Reported, not enforced: the probe records what the number is on 3.13.
   ARCH_ERROR_BASELINE: "15"
 
@@ -131,11 +145,12 @@ jobs:
           python3 -m pip install --user --break-system-packages --dry-run \
             -r requirements-lathe.txt 2>&1 | tail -n 5 | tee lock-on-313.txt
 
-      - name: Python packages (the trixie CANDIDATE set, pip --user as on the lathe)
+      - name: Python packages (the trixie candidate set, pip --user as on the lathe)
         id: pip
         run: |
+          echo "Candidate set: $CANDIDATE" | tee -a "$GITHUB_STEP_SUMMARY"
           python3 -m pip install --user --break-system-packages --no-warn-script-location \
-            -r requirements-trixie-candidate.txt
+            -r "$CANDIDATE"
           python3 -c "import build123d, OCP, shapely; from PyQt5.QtCore import PYQT_VERSION_STR; print('PyQt5', PYQT_VERSION_STR)"
 
       - name: Generate the candidate lock (pip freeze)
@@ -146,6 +161,71 @@ jobs:
           echo '```' >> "$GITHUB_STEP_SUMMARY"
           cat requirements-lathe-trixie.generated.txt >> "$GITHUB_STEP_SUMMARY" || true
           echo '```' >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Where each runtime module resolves from (apt or pip --user)
+        if: always()
+        continue-on-error: true
+        run: |
+          # `pip freeze --user` lists only ~/.local, so anything apt supplies is
+          # INVISIBLE to the lock. On bookworm pip had to install numpy (Debian
+          # had 1.x); if trixie ships 2.x, pip is satisfied and numpy becomes an
+          # apt package the lock does not pin. Record it rather than assume it.
+          python3 - <<'PY' | tee -a "$GITHUB_STEP_SUMMARY"
+          import importlib, sys
+          print("### Where the runtime resolves from\n")
+          print("| module | version | file | supplied by |")
+          print("|---|---|---|---|")
+          user_site = __import__("site").getusersitepackages()
+          for name in ("numpy", "scipy", "shapely", "matplotlib", "pyqtgraph",
+                       "build123d", "OCP", "ezdxf", "PyQt5", "linuxcnc", "hal"):
+              try:
+                  m = importlib.import_module(name)
+              except Exception as e:
+                  print(f"| {name} | - | - | NOT IMPORTABLE: {type(e).__name__} |")
+                  continue
+              f = getattr(m, "__file__", "") or ""
+              v = getattr(m, "__version__", "") or getattr(m, "version", "")
+              if name == "PyQt5":
+                  from PyQt5.QtCore import PYQT_VERSION_STR as v
+              where = ("pip --user" if f.startswith(user_site)
+                       else "apt (dist-packages)" if "dist-packages" in f
+                       else "other")
+              print(f"| {name} | {v} | `{f}` | **{where}** |")
+          PY
+          {
+            echo
+            echo "apt-supplied python3-* packages present:"
+            dpkg-query -W -f='  ${Package} ${Version}\n' 'python3-*' 2>/dev/null | sort
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Compare the freeze with the committed lock (reported, not enforced)
+        if: always()
+        run: |
+          # requirements-lathe-trixie.txt is the lock the migration guide installs
+          # from (docs/migration/). It lives on main with the guide, not on this
+          # probe branch, so its absence here is normal and not a failure. When
+          # both are present, a diff here means the guide would install something
+          # other than what this run proved.
+          if [ -f requirements-lathe-trixie.txt ]; then
+            # Compare the pins only: the committed lock carries a header of
+            # comments explaining itself, and pip freeze carries none.
+            strip() { sed 's/#.*//' "$1" | sed 's/[[:space:]]*$//' | grep -v '^$' | sort; }
+            strip requirements-lathe-trixie.txt > committed-pins.txt
+            strip requirements-lathe-trixie.generated.txt > frozen-pins.txt
+            if diff -u committed-pins.txt frozen-pins.txt > lock-drift.txt; then
+              echo "**Committed lock matches this run's freeze.**" | tee -a "$GITHUB_STEP_SUMMARY"
+            else
+              {
+                echo "**The committed lock and this run's freeze DIFFER:**"
+                echo '```diff'
+                cat lock-drift.txt
+                echo '```'
+              } | tee -a "$GITHUB_STEP_SUMMARY"
+            fi
+          else
+            echo "_No committed lock on this branch - it lives on main with docs/migration/._" \
+              | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
 
       - name: Record what trixie actually gave us
         if: always()
@@ -258,5 +338,6 @@ jobs:
             trixie-pins-junit.xml
             arch.txt
             lock-on-313.txt
+            lock-drift.txt
             requirements-lathe-trixie.generated.txt
           if-no-files-found: ignore
