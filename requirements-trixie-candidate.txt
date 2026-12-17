@@ -27,7 +27,12 @@ ocp_gordon>=0.2,<0.3
 shapely>=2.1.0
 ezdxf>=1.4.0
 pyqtgraph>=0.14.0
-numpy>=2
+# FLOOR, not a bare ">=2". Trixie's apt python3-numpy is 2.2.4 and satisfies ">=2",
+# so pip installs nothing, numpy resolves from dist-packages, and the lock - which
+# is `pip freeze --user` - cannot see it. Worse, 2.2.4 is a DOWNGRADE from the 2.4.5
+# the lathe runs today. The floor forces numpy into ~/.local where the lock pins it.
+# Found by the provenance step, run 50180726415.
+numpy>=2.4.5
 matplotlib>=3.8.0
 hypothesis>=6.0.0
 pytest>=9
