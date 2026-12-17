@@ -120,6 +120,16 @@ Notes:
 
 > Facing terms (F22): Face roughing, Finish with Facing, Stock face Z, Face limit X and Approach X / Z are the Program tab's Facing section. Profile off makes a facing-only block (X start / X end / Z start / Z end rectangle). The park position the writer returns to is the Stock section's `X Park` (diameter) and `Z Park` fields; the messages call them Park X / Park Z.
 
+> **Tool-table note (the Gate, 2026-12-17).** This packet's expected coordinates came from the Windows
+> twin with the test CNMG tool (nose R.016). **The lathe runs T4 = VNMG `D0.064000`, nose R.032.**
+> 55.2 now carries the live-table text. 50.2, 50.3 and 55.4 were checked against the live table and are
+> correct as written. **50.8 did not reproduce:** with the park position it names (X Park 0, Z Park .06)
+> the 50.1 block generated on both tool tables, so its quoted message could not be checked - either the
+> rebuilt block differs from the original facing-grid case or that park position does not refuse for it.
+> Treat 50.8 as unverified and find a park position that does refuse before relying on it; see the Gate's
+> comment on PR #50. Verified with `scripts/regression/regen.py` on `gate/2026-12-16` @ 6a22c79;
+> software only, nothing has run on the machine.
+
 ### PR #50: [Audit 1.5] Facing-only blocks on the common move checks
 - **50.1** **Post and read, machine idle.** OD facing-only block: Profile off, stock Ø1.4, X start 1.400 (stock OD), X end 0, Z start .004, Z end 0, Face roughing off, allowance .010, the real OD tool (T4) and its live offsets. Generate.
 - **50.2** Expected: it generates. In the return-to-park section, after the last finish pass, the first motion is a `G00` straight up in +Z at the finish's X (about `X0.9160` with the grid's CNMG; record the X), to park Z, and only then a `G00` in X to park X. The "(1/3) retract X clear" line is a G00 to where the tool already is.
@@ -136,7 +146,14 @@ Notes:
 
 ### PR #55: [#49] Settings check: the profile's face inside the unfaced centre
 - **55.1** **The new settings message on a partial face band with a profile face segment, no motion.** OD: stock Ø1.4, profile X.3 Z0 -> X1.0 Z0 -> X1.0 Z-.6 (a face segment from Ø.3 to Ø1.0), T4, allowance .004, DOC .080, staircase; Face roughing on, Feed in X, Finish with Facing off, Stock face Z .050, Face limit X .900, Approach X 1.4, Approach Z .050. Generate.
-- **55.2** Expected (twin-verified with the test CNMG tool R.016; the feed coordinates may differ with the live T4): refused, nothing sent to Edit/Run, with "The profile's face from Ø0.300 to Ø0.900 lies inside the unfaced centre of the face (Face limit X Ø0.900, Stock face Z 0.050). The cleanup pass would have to cut that raw face in one pass: its feed X0.2680 Z0.0500 to X0.2680 Z0.0020 would take 0.2810 of it, deeper than the depth of cut 0.0400 on the radius (DOC 0.0800 dia). Set Face limit X to 0.300 or less, so the face passes take that raw face."
+- **55.2** Expected (live T4, VNMG `D0.064000`, nose R.032): refused, nothing sent to Edit/Run, with "The
+  profile's face from Ø0.300 to Ø0.900 lies inside the unfaced centre of the face (Face limit X Ø0.900,
+  Stock face Z 0.050). The cleanup pass would have to cut that raw face in one pass: its feed **X0.2360
+  Z0.0760 to X0.2360 Z0.0020** would take **0.3137** of it, deeper than the depth of cut 0.0400 on the
+  radius (DOC 0.0800 dia). Set Face limit X to 0.300 or less, so the face passes take that raw face."
+  The two feed coordinates and the depth move with nose radius; the first and last sentences, including
+  the suggested Face limit X, do not. (With the test CNMG tool R.016 the feed reads `X0.2680 Z0.0500 to
+  X0.2680 Z0.0020` taking `0.2810`.)
 - **55.3** **The suggested Face limit X generates.** Set Face limit X to the value the message names (0.300). Expected: it generates (the twin ran the pipeline; the Program tab also runs LinuxCNC's G-code check, so record any other refusal raw). Read the face passes: they reach in to X.300.
 - **55.4** **Dome, no motion (optional).** Profile X0 Z0, arc to X1.0 Z-.5 R.5, line to X1.0 Z-.8; stock Ø1.2; T4; allowance .004; DOC .060; offset contour; Face roughing on, Finish with Facing off, Stock face Z .020, Face limit X .100. Expected: refused with a message starting "The profile starts at the centre, inside the unfaced centre of the face (Face limit X Ø0.100, Stock face Z 0.020)." and ending "Set Face limit X to 0.000, so the face passes take that raw face." With Face limit X 0.000 it generates.
 - **55.5** Abort if 55.1 generates, if the message names a Face limit X that is then refused by a settings check, or if a program that generated on gate/2026-12-14 is now refused with this message (record its settings).
