@@ -1,0 +1,34 @@
+# PROBE INPUT - not the lathe's runtime set. The lathe runs requirements-lathe.txt
+# (Debian 12, Python 3.11); this file exists only so trixie-twin can test what a
+# Python 3.13 set would have to be, and generate the lock file from it.
+#
+# Why the geometry stack has to move (found by trixie-twin, 2026-12-17):
+#   cadquery-ocp 7.8.1.1.post1 hard-pins `vtk==9.3.1`, and vtk has no cp313 wheel
+#   (cp313 starts at 9.4.0). So OCP 7.8's own cp313 wheel is uninstallable on 3.13.
+#   The first OCP that works is 7.9.3.x, and build123d 0.10.0 caps OCP at <7.9 -
+#   so build123d must move too. build123d 0.11.0 is the smallest step, and it
+#   switched from `cadquery-ocp` to `cadquery-ocp-novtk`, which drops VTK from the
+#   tree entirely.
+#
+# CORRECTED 2026-12-17 by a 2x2 isolation run: OCCT 7.9 is NOT the problem.
+#   build123d 0.10 + OCCT 7.9 on Python 3.11 -> full suite 1756 passed, 0 failed.
+#   Python 3.13 is not the problem either: the failures reproduce on 3.11.
+# All 54 failures come from build123d 0.10 -> 0.11 itself. The NX ground truth is
+# not in question from the kernel; what changed is build123d's own validation and
+# its arc parameterisation. See the PR #56 thread for the three root causes.
+#
+# Loose on purpose: pip resolves the closure and the probe publishes `pip freeze`
+# as the candidate lock, so nothing is hand-pinned and missed (hand-checking wheel
+# tags is exactly how the vtk pin was missed in the first place).
+#
+# PyQt5 comes from Debian (apt), as on the lathe - never pip.
+build123d>=0.11,<0.12
+ocp_gordon>=0.2,<0.3
+shapely>=2.1.0
+ezdxf>=1.4.0
+pyqtgraph>=0.14.0
+numpy>=2
+matplotlib>=3.8.0
+hypothesis>=6.0.0
+pytest>=9
+psutil

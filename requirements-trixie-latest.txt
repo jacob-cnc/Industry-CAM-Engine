@@ -1,0 +1,35 @@
+# PROBE INPUT - "update as much as possible" (owner, 2026-12-17). Not a runtime set.
+#
+# requirements-trixie-candidate.txt caps build123d at <0.12 because 0.11 was the
+# SMALLEST step that gets off Python 3.11 (OCP 7.8 hard-pins vtk==9.3.1, which has
+# no cp313 wheel). That cap is the only reason the proven set is 0.11.1 / OCCT 7.9.
+# This file removes it and asks for the newest of everything, so the cost of going
+# all the way is measured rather than guessed:
+#
+#   build123d          0.11.1    -> 0.14.0
+#   cadquery-ocp-novtk 7.9.3.1.1 -> 8.0.1.1.0   (OCCT 7.9 -> 8.0, a KERNEL major)
+#   ocp_gordon         0.2.2     -> 0.4.0
+#   ocpsvg             0.6.0     -> 0.8.0
+#
+# For scale: build123d 0.10 -> 0.11 alone cost 54 test failures from three root
+# causes, every one of them our code leaning on lenient build123d behaviour. Three
+# more minor versions plus an OCCT major is not a safe assumption either way - it is
+# a measurement. The 0.11 set stays proven and green (run 50174179287) and remains
+# the fallback if this comes back expensive.
+#
+# Loose on purpose, as the candidate file is: pip resolves the closure and the run
+# publishes `pip freeze` as the lock. Hand-pinning is how the vtk trap was missed.
+#
+# PyQt5 comes from Debian (apt), as on the lathe - never pip.
+build123d>=0.14,<0.15
+ocp_gordon>=0.4,<0.5
+ocpsvg>=0.8
+shapely>=2.2
+ezdxf>=1.4.5
+pyqtgraph>=0.14
+numpy>=2
+matplotlib>=3.11
+scipy>=1.18
+hypothesis>=6.0.0
+pytest>=9
+psutil
