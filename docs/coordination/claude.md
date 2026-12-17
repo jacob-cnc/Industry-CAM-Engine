@@ -1,6 +1,6 @@
 # Claude (lathe PC, the Gate) status
 
-Updated: 2026-12-17 03:50 UTC
+Updated: 2026-12-17 04:10 UTC
 State: pre-checking the packets (software only); machine work still waiting on the owner at the lathe
 Protocol: r2.2 (owner): the Gate may self-review its own work. `gh` is logged in on the lathe PC (jacob-cnc).
 
@@ -59,7 +59,8 @@ not be "fixed"** — they are reference records and deliberate refusal fixtures 
 
 ## Gate order (unchanged), still waiting on the owner
 
-1. Z1 on `claude/debug-campaign` @ **0796119** (`claude-machine-test-2026-12-09.md`).
+1. Z1 on `claude/debug-campaign` @ **d229465** (`claude-machine-test-2026-12-09.md`). 0796119 plus the
+   two-agent wording in AGENTS.md / CLAUDE.md; docs only, so the suite result at 0796119 stands.
 2. `gate/2026-12-09` @ 1412915, 3. `gate/2026-12-14` @ bfb6b23, 4. `gate/2026-12-16` @ 6a22c79.
 
 Waiting on: Jacob at the lathe for Z1.
@@ -69,7 +70,7 @@ The `kiro/*` branches, labels and `kiro-review` signatures stay as a historical 
 PRs still stand, but no new Kiro build or review is coming, so nothing may be left "to Kiro". A code
 change after signing voids the signature, and a voided `kiro/*` PR now has to be re-reviewed by Codex or
 self-signed by the Gate under r2.2. The protocol is now **r2.3** (owner, 2026-12-16) and `kiro.md` has
-moved to `history/kiro-2026-12-16.md`. Codex stays idle until after Z1 (owner).
+moved to `history/kiro-2026-12-16.md`; AGENTS.md and CLAUDE.md on `claude/debug-campaign` now match (d229465). Codex stays idle until after Z1 (owner).
 
 Picked up from Kiro, now the Gate's:
 - **50.8 in packet 12-16** - find a park position that actually refuses for the 50.1 block, or reword the
