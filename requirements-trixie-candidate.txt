@@ -10,9 +10,12 @@
 #   switched from `cadquery-ocp` to `cadquery-ocp-novtk`, which drops VTK from the
 #   tree entirely.
 #
-# That makes this a geometry KERNEL change, OCCT 7.8 -> 7.9, not just a new
-# interpreter. Every geometry result has to be re-checked against the NX ground
-# truth before this goes anywhere near the lathe.
+# CORRECTED 2026-12-17 by a 2x2 isolation run: OCCT 7.9 is NOT the problem.
+#   build123d 0.10 + OCCT 7.9 on Python 3.11 -> full suite 1756 passed, 0 failed.
+#   Python 3.13 is not the problem either: the failures reproduce on 3.11.
+# All 54 failures come from build123d 0.10 -> 0.11 itself. The NX ground truth is
+# not in question from the kernel; what changed is build123d's own validation and
+# its arc parameterisation. See the PR #56 thread for the three root causes.
 #
 # Loose on purpose: pip resolves the closure and the probe publishes `pip freeze`
 # as the candidate lock, so nothing is hand-pinned and missed (hand-checking wheel

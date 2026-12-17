@@ -22,6 +22,16 @@
 # file is run on its own below so its failures stay out of the real signal and
 # instead read as the to-do list.
 #
+# SECOND REAL FINDING (2026-12-17): all 54 suite failures are build123d 0.10->0.11,
+# NOT the OCCT kernel and NOT Python 3.13. Proved by a 2x2: build123d 0.10 with
+# OCCT 7.9 on Python 3.11 runs the full suite 1756 passed / 0 failed, and the
+# failures reproduce on 3.11. Three root causes, all our code leaning on lenient
+# build123d behaviour: (1) Face() now rejects non-closed wires, which catches a
+# genuinely degenerate retraced wire that zone_builder has always built; (2) arc
+# position_at direction changed, which mis-orients geometry/tool_outline.py's
+# _polyline; (3) position_at now raises on degenerate edges, plus small fillet
+# tangency drift, in corner_breaks_od.py.
+#
 # FIRST REAL FINDING (2026-12-17): the archive signing key changes. See the
 # LINUXCNC_KEY comment below. This affects the lathe and the mill, not just CI:
 # both reference the old DSA key today, and it is inert on Debian 13. Confirm the
