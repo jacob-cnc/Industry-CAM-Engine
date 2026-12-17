@@ -37,9 +37,15 @@ def _pins():
 
 def test_lock_file_lists_the_runtime_set():
     pins = {k.lower().replace("_", "-"): v for k, v in _pins().items()}
-    for name in ("shapely", "pyqtgraph", "numpy", "scipy", "build123d", "cadquery-ocp",
+    for name in ("shapely", "pyqtgraph", "numpy", "scipy", "build123d",
                  "ocp-gordon", "ezdxf", "matplotlib", "pytest", "hypothesis"):
         assert name in pins, f"{name} missing from requirements-lathe.txt"
+    # OCP is named for its VTK content, and build123d 0.11 swapped which one it
+    # pulls: `cadquery-ocp` carries VTK, `cadquery-ocp-novtk` does not. Either
+    # satisfies "the kernel is pinned"; requiring the first by name would fail on
+    # the Debian 13 lock for a package-naming reason and nothing else.
+    assert ("cadquery-ocp" in pins) or ("cadquery-ocp-novtk" in pins), (
+        "no cadquery-ocp* pin in requirements-lathe.txt")
 
 
 def test_interpreter_is_the_lathes():

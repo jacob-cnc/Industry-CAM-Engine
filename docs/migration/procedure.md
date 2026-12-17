@@ -281,8 +281,17 @@ step and lists what must be preserved.
 ~~~
 
 `~/.local/lib/python3.11` does not carry over — the path is interpreter-versioned
-and becomes `python3.13`. All 60 packages are reinstalled; none are copied. The
+and becomes `python3.13`. All 61 packages are reinstalled; none are copied. The
 lock was resolved and proven by two CI runs that produced it byte for byte.
+
+**Check that numpy came from pip, not apt.** Trixie's `python3-numpy` is 2.2.4 and
+satisfies a bare `>=2`, which would leave numpy unpinned by the lock *and* a
+downgrade from today's 2.4.5. The lock pins 2.5.5; confirm where it resolved from:
+
+~~~sh
+/usr/bin/python3 -c 'import numpy; print(numpy.__version__, numpy.__file__)'
+# expect 2.5.5 under ~/.local/lib/python3.13/site-packages, NOT /usr/lib/python3/dist-packages
+~~~
 
 PyQt5 comes from apt, never pip. Confirm:
 

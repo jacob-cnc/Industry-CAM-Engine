@@ -100,6 +100,13 @@ assumed. `SERVO_PERIOD` 2000000 (2 ms, 500 Hz) is forgiving. Acceptance is
 reinstalled from `requirements-lathe-trixie.txt`. Do not copy the old tree
 across; a 3.11 extension module in a 3.13 tree is worse than nothing.
 
+One package changes hands in a way the lock alone would not show: **numpy**.
+Debian 12 ships numpy 1.x, so pip had to install 2.x into `~/.local` and the lock
+pinned it (2.4.5 today). Trixie ships 2.2.4, which satisfies a bare `>=2`, so pip
+would install nothing and numpy would become an apt package — unpinned, and a
+downgrade. The trixie lock pins 2.5.5 to keep it on the pip side.
+[versions.md](versions.md) has the detail.
+
 ## apt sources: what not to bring back
 
 Five of the eight third-party entries on this machine have nothing installed

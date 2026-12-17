@@ -14,6 +14,7 @@ unexecuted.
 |---|---|
 | [procedure.md](procedure.md) | The ordered runbook, phase 0 to phase 8, with the commands |
 | [blockers.md](blockers.md) | What must be cleared first, and every open decision |
+| [versions.md](versions.md) | How far each layer goes, where the ceiling is, and the one place the newest version was measured and refused |
 | [machine-state.md](machine-state.md) | What this PC holds that a reinstall destroys, and what has to be rebuilt |
 | [`requirements-lathe-trixie.txt`](../../requirements-lathe-trixie.txt) | The Python lock the migrated PC installs, proven in CI |
 
@@ -61,10 +62,10 @@ lathe — different hardware, different Mesa cards, different machine config.
 | OS | Debian 12.12 bookworm | Debian 13 trixie (13.8.0 netinst, USB written and verified) |
 | Kernel | 6.1.0-30-rt-amd64 (`linux-image-6.1.0-30-rt-amd64` 6.1.124-1, **versioned image only — cannot be updated**) | 6.12 series PREEMPT_RT via `linux-image-rt-amd64` (metapackage, so it tracks) |
 | Interpreter | `/usr/bin/python3` 3.11.2-1+b1 | 3.13.5 |
-| LinuxCNC | `linuxcnc-uspace` 1:2.9.6 (bookworm suite) | 1:2.9.10 (trixie suite), matching the mill |
+| LinuxCNC | `linuxcnc-uspace` 1:2.9.6 (bookworm suite) | 1:2.9.10 (trixie suite) — the **newest that exists for trixie**, and the mill's pin |
 | PyQt5 | 5.15.9+dfsg-1 (apt) | 5.15.11 / Qt 5.15.15 (apt) |
 | Geometry | build123d 0.10.0, cadquery-ocp 7.8.1.1.post1, vtk 9.3.1 | build123d 0.11.1, cadquery-ocp-novtk 7.9.3.1.1, **no vtk** |
-| Python set | `requirements-lathe.txt`, 47 packages in `~/.local/lib/python3.11` | `requirements-lathe-trixie.txt`, 60 packages in `~/.local/lib/python3.13` |
+| Python set | `requirements-lathe.txt`, 47 packages in `~/.local/lib/python3.11` | `requirements-lathe-trixie.txt` in `~/.local/lib/python3.13` — PyPI latest for everything except the geometry kernel ([versions.md](versions.md)) |
 | GPU | Intel `8086:46d4`, unsupported by 6.1's i915 — no DRM connectors, monitor must be on at POST | Supported from 6.12. The migration is the fix. |
 
 ## What is proven, and where
@@ -75,12 +76,16 @@ importing on Python 3.13.5:
 
 | Run | Branch | Suite | Layout | Architecture |
 |---|---|---|---|---|
-| [50174026885](https://github.com/jacob-cnc/Industry-CAM-Engine/actions/runs/50174026885) | `claude/debian13-probe-2910` (platform only, no fixes) | 1690 passed, **54 failed** | 36 / 0 | 15 = baseline |
-| [50174179287](https://github.com/jacob-cnc/Industry-CAM-Engine/actions/runs/50174179287) | `claude/debian13-verify-stack` (the four-PR fix stack) | **1502 passed, 0 failed**, 13 skipped | 36 / 0 | 15 = baseline |
+| [50183262841](https://github.com/jacob-cnc/Industry-CAM-Engine/actions/runs/50183262841) | `claude/debian13-probe-2910` (platform only, no fixes) | 1690 passed, **54 failed** | 36 / 0 | 15 = baseline |
+| [50184193012](https://github.com/jacob-cnc/Industry-CAM-Engine/actions/runs/50184193012) | `claude/debian13-verify-stack` (the four-PR fix stack) | **1502 passed, 0 failed**, 13 skipped | 36 / 0 | 15 = baseline |
 
 The second run is the one that matters: it is what we would ship, on the
 platform we would ship it to. Both runs resolved the same lock byte for byte.
 The fonts — the risk flagged as most likely — moved no layout.
+
+Those two supersede the first pair (50174026885 / 50174179287), which resolved
+numpy from apt at 2.2.4 before the lock pinned it at 2.5.5. Same result, 0
+failed, on the set actually being installed — see [versions.md](versions.md).
 
 **What is NOT proven, and cannot be proven in CI:** the realtime kernel, latency,
 HAL, Mesa link, motion, and every behavioural difference between LinuxCNC 2.9.6

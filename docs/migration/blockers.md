@@ -94,22 +94,24 @@ from 6.12. The boot arguments carry over and `SERVO_PERIOD` 2000000 (2 ms,
 Phase 7.6 is the stop point: a materially worse figure ends the migration there
 and the image goes back.
 
-### S2 · LinuxCNC 2.9.6 → 2.9.10 is four point releases, and nobody has read them
+### S2 · Nobody has read what changed across LinuxCNC 2.9.7–2.9.10
 
-This is the thinnest part of the plan and it is called out deliberately.
-Everything proven so far shows 2.9.10 **installs** on trixie and its Python
-bindings **import** on 3.13. Nothing has been checked about what changed in
-2.9.7, 2.9.8, 2.9.9 or 2.9.10 in the interpreter, the motion planner, hostmot2,
-`hm2_eth` or the HAL components this machine uses.
+**Decided (owner, 2026-12-17): 2.9.10.** "2.9.10 has been out long enough now
+it's worth rolling into." It is also the ceiling — see [versions.md](versions.md) —
+so this is not a half-step.
 
-The version bump is not forced by the migration — the trixie suite still carries
-2.9.6, and CI proved that combination too (run 50174026885). 2.9.10 is a
-*choice*, made for parity with the mill. Before the machine session, read the
-upstream changes between 2.9.6 and 2.9.10 and record anything touching stepgen,
-encoder, hostmot2, `hm2_eth`, watchdog, tool table handling or G-code
-interpretation. **If that review is not done, pin 2.9.6 instead** and leave
-parity for later; it costs nothing and removes a variable from a machine that
-cuts metal.
+That closes the *decision* and leaves the *preparation*. Everything proven so far
+is that 2.9.10 installs on trixie and its Python bindings import on 3.13; nothing
+is known about what changed in 2.9.7, 2.9.8, 2.9.9 or 2.9.10 in the interpreter,
+the motion planner, hostmot2, `hm2_eth` or the HAL components this machine uses.
+
+Before the machine session, read the upstream changes between 2.9.6 and 2.9.10
+and record anything touching stepgen, encoder, hostmot2, `hm2_eth`, watchdog,
+tool-table handling or G-code interpretation. The purpose is no longer to choose
+a version — it is to know **what to watch for in phase 7**, so a changed
+behaviour is recognised as a known upstream change rather than investigated from
+scratch at the machine with the owner standing there. Write the findings into the
+phase 7 table as extra rows.
 
 ### S3 · HAL, Mesa and motion are entirely untested on the new platform
 
@@ -159,15 +161,26 @@ copy the untracked files (phase 1 does this automatically).
 
 | # | Decision | Default if unanswered |
 |---|---|---|
-| **D1** | LinuxCNC **2.9.10** (mill parity) or **2.9.6** (no behavioural change)? See S2. | 2.9.10 is written into the procedure because the owner set it on 2026-12-17; S2 argues for 2.9.6 if the changelog review is skipped. |
+| ~~**D1**~~ | ~~LinuxCNC 2.9.10 or 2.9.6?~~ | **CLOSED 2026-12-17: 2.9.10.** Owner: "2.9.10 has been out long enough now it's worth rolling into." Also the newest available for trixie, so it is the ceiling and not a compromise. The changelog review survives as S2, as preparation for phase 7. |
 | **D2** | Which commit does the migrated machine come back on? | None. This must be answered. |
 | **D3** | `pip --user` (today's proven path, used by the probe) or a virtual environment (what the mill repo requires of itself)? | `pip --user`, because that is what CI proved on 3.13 and what `scripts/run_tests.sh` and `tests/test_runtime_env.py` assume. A venv means changing the runner, the env tests and the GUI launcher. |
 | **D4** | Keep `mesact`? It is the only third-party package actually installed, and its trixie availability is **unchecked**. | Leave it out. It generated the original config; it is not runtime. Reinstall later if a config needs regenerating. |
 | **D5** | Keep VS Code and Chrome on a controller PC? | Owner's call; neither is needed to run the machine. |
-| **D6** | Migrate the mill PC at the same time, or deliberately not at all? | The 2.9.10 pin exists for parity; the mill is being built on Debian 13 regardless. If the lathe stays on 2.9.6 (D1), parity is lost on purpose and should be written down. |
+| **D6** | Migrate the mill PC at the same time, or deliberately not at all? | The mill is being built on Debian 13 / 2.9.10 regardless, and with D1 closed both PCs land on the same platform. Nothing further is needed for parity; the question is only whether the two machine sessions share a week. |
 | **D7** | Does `CLAUDE.md`'s platform line get corrected on `claude/debug-campaign` as well as `main`? | Yes — the campaign branch's copy is the one agents read today, and it still says Debian 12 / 2.9.6. |
 
 ---
+
+## Deferred on purpose
+
+### The geometry kernel stops at build123d 0.11 / OCCT 7.9
+
+Measured, not assumed: 0.14.0 / OCCT 8.0 gives **513 suite failures**, of which
+**501 are a single API rename** — OCP 8.0 dropped the `_s` suffix from static
+methods, across 20 call sites in four `geometry/` files. Tractable, but it is the
+motion-critical kernel and nothing forces it. Full reasoning and the numbers:
+[versions.md](versions.md). Good candidate for the first job after the migration
+lands, against the same corpus-byte-identical bar as #58–#63.
 
 ## Not blockers, but they will be read as migration failures if not fixed first
 
