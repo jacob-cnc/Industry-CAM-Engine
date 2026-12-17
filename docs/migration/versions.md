@@ -91,9 +91,21 @@ reasons:
 3. Folding it into the OS migration puts two unrelated variables on the machine
    at once, which is the specific thing this whole plan exists to avoid.
 
-**Recommended:** take it as its own piece of work after the migration lands,
-against the same corpus-byte-identical bar as PRs #58–#63. It is a good
-candidate for the first job on the new platform.
+**Scoped and parked**, 2026-12-17, at the owner's direction: issue
+[#66](https://github.com/jacob-cnc/Industry-CAM-Engine/issues/66), labelled
+`rainy-day` and `after-migration`, with the full line-by-line scope in
+[`docs/prompts/ocp8-static-method-rename.md`](../prompts/ocp8-static-method-rename.md)
+on branch `claude/ocp8-rename` (PR #67, document only). Nothing is scheduled; the
+scope exists so picking it up later costs nothing but reading.
+
+Two things that scoping turned up, both of which change how it should be done:
+
+- **It is a flag day.** Checked against the lathe's own OCP 7.8.1.1 — the
+  unsuffixed names do not exist, so the rename and the dependency bump are one PR
+  and the suite cannot be green on both versions at once.
+- **The other 12 failures are all GUI tests** whose symptoms read as downstream of
+  an engine that threw inside geometry, so the real job may be the rename alone.
+  Recorded as a hypothesis; step 2 of the method is to re-run and find out.
 
 ## Deliberately not updated
 

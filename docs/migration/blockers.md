@@ -177,10 +177,15 @@ copy the untracked files (phase 1 does this automatically).
 
 Measured, not assumed: 0.14.0 / OCCT 8.0 gives **513 suite failures**, of which
 **501 are a single API rename** — OCP 8.0 dropped the `_s` suffix from static
-methods, across 20 call sites in four `geometry/` files. Tractable, but it is the
-motion-critical kernel and nothing forces it. Full reasoning and the numbers:
-[versions.md](versions.md). Good candidate for the first job after the migration
-lands, against the same corpus-byte-identical bar as #58–#63.
+methods, across 20 occurrences on 19 lines in four `geometry/` files. Tractable,
+but it is the motion-critical kernel and nothing forces it.
+
+**Scoped and parked:** issue
+[#66](https://github.com/jacob-cnc/Industry-CAM-Engine/issues/66) (`rainy-day`,
+`after-migration`), scope in
+[`docs/prompts/ocp8-static-method-rename.md`](../prompts/ocp8-static-method-rename.md),
+branch `claude/ocp8-rename` / PR #67. Not scheduled, and nothing in the migration
+waits on it. Numbers and reasoning: [versions.md](versions.md).
 
 ## Not blockers, but they will be read as migration failures if not fixed first
 
