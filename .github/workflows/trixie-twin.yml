@@ -74,6 +74,10 @@ env:
   # https://www.linuxcnc.org/dists/trixie/Release.gpg verifies as made by this key,
   # and the keyserver UID matches. Full fingerprint, not a short id.
   LINUXCNC_KEY: "0CE3E44425B11F871BBCC6F5E43B5A8E78CC2927"
+  # Which candidate set to resolve. requirements-trixie-candidate.txt is the
+  # proven minimum step (build123d 0.11 / OCCT 7.9); -latest removes the cap and
+  # asks for the newest of everything. Branches override it.
+  CANDIDATE: "requirements-trixie-candidate.txt"
   # Reported, not enforced: the probe records what the number is on 3.13.
   ARCH_ERROR_BASELINE: "15"
 
@@ -141,11 +145,12 @@ jobs:
           python3 -m pip install --user --break-system-packages --dry-run \
             -r requirements-lathe.txt 2>&1 | tail -n 5 | tee lock-on-313.txt
 
-      - name: Python packages (the trixie CANDIDATE set, pip --user as on the lathe)
+      - name: Python packages (the trixie candidate set, pip --user as on the lathe)
         id: pip
         run: |
+          echo "Candidate set: $CANDIDATE" | tee -a "$GITHUB_STEP_SUMMARY"
           python3 -m pip install --user --break-system-packages --no-warn-script-location \
-            -r requirements-trixie-candidate.txt
+            -r "$CANDIDATE"
           python3 -c "import build123d, OCP, shapely; from PyQt5.QtCore import PYQT_VERSION_STR; print('PyQt5', PYQT_VERSION_STR)"
 
       - name: Generate the candidate lock (pip freeze)
@@ -156,6 +161,42 @@ jobs:
           echo '```' >> "$GITHUB_STEP_SUMMARY"
           cat requirements-lathe-trixie.generated.txt >> "$GITHUB_STEP_SUMMARY" || true
           echo '```' >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Where each runtime module resolves from (apt or pip --user)
+        if: always()
+        continue-on-error: true
+        run: |
+          # `pip freeze --user` lists only ~/.local, so anything apt supplies is
+          # INVISIBLE to the lock. On bookworm pip had to install numpy (Debian
+          # had 1.x); if trixie ships 2.x, pip is satisfied and numpy becomes an
+          # apt package the lock does not pin. Record it rather than assume it.
+          python3 - <<'PY' | tee -a "$GITHUB_STEP_SUMMARY"
+          import importlib, sys
+          print("### Where the runtime resolves from\n")
+          print("| module | version | file | supplied by |")
+          print("|---|---|---|---|")
+          user_site = __import__("site").getusersitepackages()
+          for name in ("numpy", "scipy", "shapely", "matplotlib", "pyqtgraph",
+                       "build123d", "OCP", "ezdxf", "PyQt5", "linuxcnc", "hal"):
+              try:
+                  m = importlib.import_module(name)
+              except Exception as e:
+                  print(f"| {name} | - | - | NOT IMPORTABLE: {type(e).__name__} |")
+                  continue
+              f = getattr(m, "__file__", "") or ""
+              v = getattr(m, "__version__", "") or getattr(m, "version", "")
+              if name == "PyQt5":
+                  from PyQt5.QtCore import PYQT_VERSION_STR as v
+              where = ("pip --user" if f.startswith(user_site)
+                       else "apt (dist-packages)" if "dist-packages" in f
+                       else "other")
+              print(f"| {name} | {v} | `{f}` | **{where}** |")
+          PY
+          {
+            echo
+            echo "apt-supplied python3-* packages present:"
+            dpkg-query -W -f='  ${Package} ${Version}\n' 'python3-*' 2>/dev/null | sort
+          } | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Compare the freeze with the committed lock (reported, not enforced)
         if: always()
