@@ -1,16 +1,24 @@
 # trixie-twin: a PROBE, not a verifier. Answers one question - what breaks if the
 # lathe PC moves to Debian 13 (trixie) and Python 3.13?
 #
-# It mirrors lathe-twin.yml with exactly one variable changed: the base image and
-# therefore the interpreter, Qt and fonts. LinuxCNC stays pinned to the same
-# 2.9.6 so the LinuxCNC version is NOT also in play (the trixie suite carries
-# 2.9.5 through 2.9.10, all built for Python 3.13; bookworm's are built for 3.11).
+# It mirrors lathe-twin.yml with the base image changed - and so the interpreter,
+# Qt and fonts - plus LinuxCNC moved to the version the migrated PC will actually
+# run. The trixie suite carries 2.9.5 through 2.9.10, every one built for Python
+# 3.13; bookworm's are built for 3.11.
 #
 #   bookworm (lathe-twin)        trixie (here)
 #   Python 3.11.2                Python 3.13.5
 #   PyQt5 5.15.9                 PyQt5 5.15.11
+#   LinuxCNC 2.9.6               2.9.10
 #   fonts-jetbrains-mono 2.242   2.304
 #   fonts-inter 4.0~beta7        4.1
+#
+# Why LinuxCNC moved too: it was pinned to 2.9.6 for the first two runs so the
+# LinuxCNC version was not also a variable, and that question is now answered -
+# 2.9.6 installs from the trixie suite and its bindings import on 3.13 (run
+# 49975285607). The owner then set the platform target for BOTH PCs at 2.9.10,
+# which is what the mill's commissioning folder pins, so the probe follows it.
+# Parity between the two machines is the whole reason a pin exists.
 #
 # A red run here does NOT mean a change is bad - it means the migration has work
 # left. A green run means "the engine and GUI run on 3.13", never
@@ -53,8 +61,10 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  # Same LinuxCNC as lathe-twin, from the trixie suite (built for Python 3.13).
-  LINUXCNC_VERSION: "1:2.9.6"
+  # The version the migrated lathe PC will run (owner, 2026-12-17), from the
+  # trixie suite (built for Python 3.13) and matching the mill's pin. NOT the
+  # bookworm 2.9.6 lathe-twin uses: see the header.
+  LINUXCNC_VERSION: "1:2.9.10"
   # NOT the key lathe-twin uses. The bookworm archive is signed by the old DSA key
   # EEDD0D29F81DCAA0D258661F3CB9FD148F374FEF ("EMC Archive Signing Key",
   # emc-board@linuxcnc.org). Debian 13's apt verifies with Sequoia (sqv), which
@@ -146,6 +156,31 @@ jobs:
           echo '```' >> "$GITHUB_STEP_SUMMARY"
           cat requirements-lathe-trixie.generated.txt >> "$GITHUB_STEP_SUMMARY" || true
           echo '```' >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Compare the freeze with the committed lock (reported, not enforced)
+        if: always()
+        run: |
+          # requirements-lathe-trixie.txt is the lock the migration guide installs
+          # from (docs/migration/). It lives on main with the guide, not on this
+          # probe branch, so its absence here is normal and not a failure. When
+          # both are present, a diff here means the guide would install something
+          # other than what this run proved.
+          if [ -f requirements-lathe-trixie.txt ]; then
+            if diff -u requirements-lathe-trixie.txt \
+                 requirements-lathe-trixie.generated.txt > lock-drift.txt; then
+              echo "**Committed lock matches this run's freeze.**" | tee -a "$GITHUB_STEP_SUMMARY"
+            else
+              {
+                echo "**The committed lock and this run's freeze DIFFER:**"
+                echo '```diff'
+                cat lock-drift.txt
+                echo '```'
+              } | tee -a "$GITHUB_STEP_SUMMARY"
+            fi
+          else
+            echo "_No committed lock on this branch - it lives on main with docs/migration/._" \
+              | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
 
       - name: Record what trixie actually gave us
         if: always()
@@ -258,5 +293,6 @@ jobs:
             trixie-pins-junit.xml
             arch.txt
             lock-on-313.txt
+            lock-drift.txt
             requirements-lathe-trixie.generated.txt
           if-no-files-found: ignore
