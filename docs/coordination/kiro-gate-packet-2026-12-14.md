@@ -24,7 +24,8 @@ model family from the builder). Software-verified only (lathe-twin CI); nothing 
   the cleanup and finish now come down to that first point instead of cutting from X start straight
   to the chamfer. A face chamfer is entered straight down (-Z only) at its start X. If that leaves an
   edge sliver of .002 or more, the pass enters in line with the chamfer instead; if neither works,
-  Generate refuses. Signed: [kiro-review](https://github.com/jacob-cnc/Industry-CAM-Engine/pull/30#issuecomment-7590879505).
+  Generate refuses. **The lathe's T4 (nose R.032) takes that fallback on the 45 deg chamfer in these
+  steps**, so expect the in-line entry, not the straight-down one. Signed: [kiro-review](https://github.com/jacob-cnc/Industry-CAM-Engine/pull/30#issuecomment-7590879505).
 - **#32 F21** (motion-affecting). At finish allowance 0 there is no cleanup: the finish planner cuts
   the final contour once, with the roughing tool, feed and RPM, and only one tool is loaded.
   Signed: [kiro-review](https://github.com/jacob-cnc/Industry-CAM-Engine/pull/32#issuecomment-7590879545).
@@ -178,19 +179,34 @@ Notes:
 
 > Under F22 (#33) the old X start / Z start fields are the Facing section. "X start at the stock (no facing)" in #30 and #32 means Face roughing off, Finish with Facing off, Approach X = the stock diameter; with both off the face is at Z0 (#41).
 
-> **Tool-table correction (the Gate, 2026-12-17).** The expected coordinates in this packet were computed
-> with the repo `tool.tbl` (T4 = CNMG `D0.032000`, nose R.016). The lathe runs T4 = VNMG `D0.064000`,
-> nose **R.032**, so comp entry sits at `X = -(2*TNR + .004)` and the clearance Z differs. **30.5 and
-> 32.16 are reworded below** - as originally written they aborted on correct behaviour. Steps 30.3, 30.7,
-> 30.11, 32.11, 48.2, 48.4 and 48.6 still carry the R.016 numbers; the corrected live-table text is in the
-> Gate's comments on PRs #30, #32, #48, #50 and #55, and in `claude.md` in this folder. Verified with
-> `scripts/regression/regen.py` on `gate/2026-12-16` @ 6a22c79; software only, nothing run on the machine.
+> **Tool-table correction (the Gate, 2026-12-17).** This packet was first written against the repo
+> `tool.tbl` (T4 = CNMG `D0.032000`, nose R.016). **The lathe runs T4 = VNMG `D0.064000`, nose R.032**, so
+> comp entry sits at `X = -(2*TNR + .004)` and the clearance Z differs. Steps **30.3, 30.5, 30.7, 30.11,
+> 32.11, 32.16, 48.2, 48.4, 48.5 and 48.6 now carry the live-table values**, with the R.016 reading kept
+> alongside where it helps tell the two apart. 30.5 and 32.16 were also reworded: as first written they
+> aborted on correct behaviour, because on the live tool the 45 deg chamfer takes the collinear entry and
+> its X changes by design.
+>
+> Every other coordinate in this packet was checked against the live table and is unchanged, including all
+> of 32.10 and the .194 bore steps (T1 is the same row in both tables, so that program is byte-identical).
+> **If the T4 insert changes, re-derive these numbers** - or read the entry line's own comment, which says
+> which entry the engine chose whatever the tool. Verified with `scripts/regression/regen.py` on
+> `gate/2026-12-16` @ 6a22c79; software only, nothing has run on the machine.
 
 ### PR #30: [F20] Cleanup reaches the profile's first point when an OD X start is outside it
 - **30.1** **Post and read, machine idle.** Post an OD with a face chamfer, X start at the stock (no facing) and allowance 0. For example: stock Ø1.4, profile X1.1 Z0 -> X1.2 Z-.05 -> X1.2 Z-.6, Z start .05, T4.
 - **30.2** Expected: no refusal.
-- **30.3** Expected contour section: a comp-off feed in to `X1.1000` at a positive Z (`Z0.0500` here), then `G42`, then `G01 X1.1000 Z0.0000` (same X, -Z only), then `X1.2000 Z-0.0500` and `X1.2000 Z-0.6000`.
-- **30.4** Expected: no cleanup move from X1.4 straight to Z-.05, and no entry move that changes X and Z together.
+- **30.3** Expected contour section (live T4, VNMG `D0.064000`, nose R.032): a comp-off feed in to `X0.9520` at a positive Z
+  (`Z0.0740` here), then `G42  ; Cutter comp on (TNR=0.0320)`, then
+  `G01 X1.1000 Z0.0000  ; Comp entry move (in air, in line with the first cut)` and a `; NOTE:` line
+  predicting a 0.0020 sliver, then `X1.2000 Z-0.0500` and `X1.2000 Z-0.6000`.
+  The entry comes down **inside** the chamfer start and feeds out along the chamfer at 45 deg in radius
+  terms; it is not the -Z-only entry. With a nose radius small enough to enter straight down (the repo
+  table's R.016, for instance) the same section reads: feed in to `X1.1000` at `Z0.0500`, `G42`, then
+  `G01 X1.1000 Z0.0000  ; Comp entry move (in air)`, same X, -Z only, and no sliver note. See 30.5.
+- **30.4** Expected: no cleanup move from X1.4 straight to Z-.05. On the entry move see 30.3 and 30.5:
+  with the live T4 it changes X and Z together, in line with the chamfer, and that is **correct**. Only
+  the straight-down entry (`; Comp entry move (in air)`) must not change X and Z together.
 - **30.5** Abort if any contour feed starts at X1.4 and ends below Z0, or if the program is refused.
   For the entry move after `G42`, **which entry is correct depends on the tool. The entry line says which
   one the engine chose - read its comment before judging it:**
@@ -204,11 +220,20 @@ Notes:
     changes X.**
   Record which of the two you saw.
 - **30.6** **Air cut: the approach comes down at the chamfer start from +Z.** Shift the Z touch-off by +0.5" (G54 Z +0.5), or run with no part in the chuck. Feed override 25%, rapid override 25%, hand on the physical E-stop. Single-block through the contour approach, the `G42` line, the entry move, and the first chamfer move.
-- **30.7** Expected: the tool comes in over the face at the chamfer start's X (Ø1.1), in front of the face, moves straight toward the chuck (-Z only) onto the chamfer start, then moves outward and toward the chuck along the chamfer. LinuxCNC raises no comp error.
+- **30.7** Expected (live T4, VNMG `D0.064000`, nose R.032): the tool comes in over the face at **Ø0.9520**, inside the chamfer start,
+  in front of the face, then feeds out and toward the chuck in one move onto the chamfer start (Ø1.1 at
+  Z0), and on along the chamfer. X and Z move together on that entry, by design. LinuxCNC raises no comp
+  error. (With a small enough nose radius the entry is instead -Z only at Ø1.1 onto the chamfer start;
+  the entry line's comment says which one you have - see 30.5.)
 - **30.8** Abort (E-stop) on an unexpected direction, an entry that moves in X, any move toward the centreline below the face level, a following-error fault, or a comp error.
 - **30.9** **Cut and measure.**
 - **30.10** Setup: real touch-off on the faced end (face truly at Z0; with facing off this program assumes no stock in front of Z0 inside X start), normal speed, 50% feed override for the first chamfer.
-- **30.11** Expected: chamfer .05 x 45 deg from Ø1.1 at the face to Ø1.2; wall Ø1.200; no step or bevel line at the chamfer top. At the face/chamfer edge expect at most a sliver of about .001 (R .016 insert, 45 deg; always under .002 by design) that comp cannot reach in the inside corner of the -Z entry (see Safety Impact); note what you see.
+- **30.11** Expected: chamfer .05 x 45 deg from Ø1.1 at the face to Ø1.2; wall Ø1.200; no step or bevel
+  line at the chamfer top. At the face/chamfer edge expect a sliver that comp cannot reach in the inside
+  corner (see Safety Impact). **With the live T4 (R.032) Generate predicts 0.0020** and says so in a
+  `; NOTE:` line - read the figure off that line and compare it with what you measure, rather than
+  treating ~.002 as a failure. (A smaller nose, such as the repo table's R.016, predicts about .001.)
+  Note what you see.
 - **30.12** Abort (feed hold, then E-stop) on chatter, or a heavy cut at the chamfer top (more than the roughing step), or the tool touching the face inside Ø1.1.
 - **30.13** **Repeat with an allowance** (.010, two tools if available). Expected: the cleanup and the finish both come down at the chamfer start (cleanup at its offset start, about Ø1.104 for .010), and the chamfer and wall are finished by the finish pass.
 - **30.14** **Regenerate saved programs.** Re-post every saved program that has an OD X start outside or exactly at its first point, and read the cleanup and finish entries before running. Programs with X start inside the first point (including X0) post unchanged.
@@ -226,11 +251,19 @@ Notes:
 - **32.8** no `CLEANUP PASS` section, and one `FINISH PASS` section;
 - **32.9** the finish feed equals the roughing feed;
 - **32.10** the finish entry is `G42` (OD) / `G41` (ID), and it reaches the first point (X1.2000 Z0 / X1.1000 Z0 / X0.1940 Z0) before cutting;
-- **32.11** for (b): a comp-off feed in to `X1.1000` at a positive Z, `G42`, then `G01 X1.1000 Z0.0000` (same X, -Z only), then `X1.2000 Z-0.0500`; the same with X start = 1.1 (exactly at the chamfer start);
+- **32.11** for (b) (live T4, VNMG `D0.064000`, nose R.032): a comp-off feed in to `X0.9520` at a positive Z (`Z0.0740`), `G42`, then
+  `G01 X1.1000 Z0.0000  ; Comp entry move (in air, in line with the first cut)` plus the 0.0020 sliver
+  `; NOTE:`, then `X1.2000 Z-0.0500`. X start = 1.1 (exactly at the chamfer start) gives the **same**
+  contour section, line for line. With a nose small enough to enter straight down the feed in is to
+  `X1.1000` and the entry is same-X, -Z only. See 30.5 for which one you are looking at;
 - **32.12** with an R .031 tool and a 60 deg chamfer instead: a Generate note naming the predicted .0028 sliver, and the entry in line with the chamfer.
 - **32.13** Abort if a cleanup section or a tool change appears, the feed differs, or any cutting move lies outside the profile.
 - **32.14** **Air cuts (a) and (b).** Shift the Z touch-off by +0.5" (or run with no part in the chuck). Feed override 25%, rapid override 25%, hand on the physical E-stop. Single-block through the roughing passes and the finish approach, the `G42` line, the entry and the first cut.
-- **32.15** Expected: (a) the tool comes down the wall line from above X1.2. (b) **The approach comes down at the chamfer start from +Z:** over the face at Ø1.1, straight toward the chuck (-Z only) onto the chamfer start, then along the chamfer. No comp error in either.
+- **32.15** Expected: (a) the tool comes down the wall line from above X1.2. (b) **The approach comes down
+  in front of the face and reaches the chamfer start:** with the live T4 it comes over the face at
+  **Ø0.9520**, inside the chamfer start, and feeds out onto the chamfer start (Ø1.1 at Z0) in one move,
+  X and Z together; with a nose small enough for the straight-down entry it comes over the face at Ø1.1
+  and moves -Z only onto the chamfer start. Then along the chamfer. No comp error in either.
 - **32.16** Abort (E-stop) on an unexpected direction, a following-error fault, a comp error, or any move
   toward the centreline below the face level. For the entry move after `G42`, **apply 30.5's rule, not a
   flat "any X change aborts"**: read the entry line's own comment. `(in air, in line with the first cut)`
@@ -288,11 +321,11 @@ Notes:
 
 ### PR #48: Audit integration 3: #47 + #41
 - **48.1** **#41 stock top at Stock face Z, no motion.** OD wall: stock Ø1.4, profile X1.2 Z0 -> Z-.6, T4, allowance .010, DOC .060; Face roughing off, Finish with Facing on, Stock face Z .008, Face limit X .4, Approach Z .05. Generate. Expected: header `; Stock Face Z: 0.0080` (twin-verified); the graph's stock top at Z.008, not .050; the true-face shading X.4-1.4 from Z.005 to Z.008. Debug tab DXF export: `STOCK` top Z.008, back Z-.600; `ZONES_TRUE_FACE` X.4-1.4.
-- **48.2** **#41 a partial face band is refused with the plain Face limit X message, no motion.** OD step: stock Ø1.4, profile X.6 Z0 -> Z-.4 -> X1.0 -> Z-1.0, T4, DOC .060, allowance .004, staircase; Face roughing on, Finish with Facing **off**, Approach X 1.4, Stock face Z .050, Face limit X 1.000. Expected (twin-verified): refused, nothing sent to Edit/Run, with "Face limit X (Ø1.000) is larger than the profile's diameter at the face (Ø0.600). Roughing would have to cut the unfaced face between Ø0.600 and Ø1.000 in one pass: the rough feed X0.9800 Z0.0020 to X0.9200 Z0.0020 would take 0.0480 of it, deeper than the depth of cut 0.0300 on the radius (DOC 0.0600 dia). Set Face limit X to 0.604 or less (the profile's Ø0.600 plus the 0.004 finish allowance)." Then set Face limit X to 0.604: it generates. (With Finish with Facing on, F22's own rule refuses first: Face limit X must be smaller than the first point.)
+- **48.2** **#41 a partial face band is refused with the plain Face limit X message, no motion.** OD step: stock Ø1.4, profile X.6 Z0 -> Z-.4 -> X1.0 -> Z-1.0, T4, DOC .060, allowance .004, staircase; Face roughing on, Finish with Facing **off**, Approach X 1.4, Stock face Z .050, Face limit X 1.000. Expected (twin-verified): refused, nothing sent to Edit/Run, with "Face limit X (Ø1.000) is larger than the profile's diameter at the face (Ø0.600). Roughing would have to cut the unfaced face between Ø0.600 and Ø1.000 in one pass: the rough feed X0.9800 Z0.0020 to X0.9200 Z0.0020 would take 0.0479 of it, deeper than the depth of cut 0.0300 on the radius (DOC 0.0600 dia). Set Face limit X to 0.604 or less (the profile's Ø0.600 plus the 0.004 finish allowance)." Then set Face limit X to 0.604: it generates. (With Finish with Facing on, F22's own rule refuses first: Face limit X must be smaller than the first point.)
 - **48.3** **#41 a feed within the DOC passes, no motion.** The 48.2 block with Face limit X 1.000 and Stock face Z .030 (= the DOC on the radius). Expected (twin-verified): it generates; roughing takes the .030 of unfaced face in one cut. At Stock face Z .035 it is refused as in 48.2, naming 0.0330. Abort if .030 is refused or .035 generates. The twin ran the pipeline only; the Program tab also runs LinuxCNC's G-code check, so record any other refusal raw.
-- **48.4** **#46 Hemisphere Test (T4 derived), no motion.** Open `scripts/regression/corpus/Hemisphere Test (T4 derived).json` and Generate it. Expected cleanup entry: `G01 X-0.0360 Z0.0025  ; Comp entry move (in air)`, `G01 X0.0000 Z0.0025  ; Comp entry: onto face start`, then one `G03 X0.5031 Z-0.2720 I0.0000 K-0.2525`. Abort if the cleanup starts its G03 from X0.0050 (the old program, which LinuxCNC ran as a slight spiral).
-- **48.5** **#46 air cut of Hemisphere Test.** Z touch-off shifted +0.5" (or no part in the chuck), feed and rapid override 25%, single block, hand on the physical E-stop, through the cleanup approach, `G42`, both entry moves and the first `G03`. Expected: the tool comes down at X-.036 in front of the face, steps to X0, then follows the dome with no jump or spiral; no LinuxCNC arc error. Abort (E-stop) on an unexpected direction, a following-error fault or a comp/arc error.
-- **48.6** **#46 one dome grid program.** Profile: line X0 Z0, arc to X1.0 Z-0.5 R0.5, line to X1.0 Z-0.8; stock Ø1.2; T4; allowance .004; DOC .060; Face roughing off, Finish with Facing off, Approach X 1.2, Approach Z .05 (the grid's `od_dome` X start = stock). On gate/2026-12-09 this failed closed ("Program NOT sent to Edit/Run"). Expected (twin-verified): it posts, and the cleanup reads `G00 X-0.0160 Z0.0500`, `G01 X-0.0360 Z0.0500`, `G42`, `G01 X-0.0360 Z0.0020`, `G01 X0.0000 Z0.0020`, `G03 X1.0040 Z-0.5000 I0.0000 K-0.5020`. Air-cut its cleanup as in 48.5.
+- **48.4** **#46 Hemisphere Test (T4 derived), no motion.** Open `scripts/regression/corpus/Hemisphere Test (T4 derived).json` and Generate it. Expected cleanup entry (live T4, VNMG `D0.064000`, nose R.032): `G42  ; Cutter comp on (TNR=0.0320)`, `G01 X-0.0680 Z0.0025  ; Comp entry move (in air)`, `G01 X0.0000 Z0.0025  ; Comp entry: onto face start`, then one `G03 X0.3109 Z-0.4490 I0.0000 K-0.2525`. The arc endpoint moves a long way with nose radius (the repo table's R.016 gives `X-0.0360` and `G03 X0.5031 Z-0.2720`, same `I`/`K`), so check the **shape**: one G03 with `I0.0000 K-0.2525`, starting from X0.0000 on the face. Abort if the cleanup starts its G03 from X0.0050 (the old program, which LinuxCNC ran as a slight spiral), or if there is more than one arc.
+- **48.5** **#46 air cut of Hemisphere Test.** Z touch-off shifted +0.5" (or no part in the chuck), feed and rapid override 25%, single block, hand on the physical E-stop, through the cleanup approach, `G42`, both entry moves and the first `G03`. Expected: the tool comes down past the centreline in front of the face (**X-.068** with the live T4; X-.036 with an R.016 nose - take the value from 48.4's entry line), steps out to X0, then follows the dome with no jump or spiral; no LinuxCNC arc error. Abort (E-stop) on an unexpected direction, a following-error fault or a comp/arc error.
+- **48.6** **#46 one dome grid program.** Profile: line X0 Z0, arc to X1.0 Z-0.5 R0.5, line to X1.0 Z-0.8; stock Ø1.2; T4; allowance .004; DOC .060; Face roughing off, Finish with Facing off, Approach X 1.2, Approach Z .05 (the grid's `od_dome` X start = stock). On gate/2026-12-09 this failed closed ("Program NOT sent to Edit/Run"). Expected (live T4, VNMG `D0.064000`, nose R.032): it posts, and the cleanup reads `G00 X-0.0480 Z0.0760`, `G01 X-0.0680 Z0.0760`, `G42`, `G01 X-0.0680 Z0.0020`, `G01 X0.0000 Z0.0020`, `G03 X1.0040 Z-0.5000 I0.0000 K-0.5020`. Only the entry shifts with nose radius here - this dome's arc is tangent at X0, so the `G03` is the same on any tool (the repo table's R.016 gives `X-0.0160`/`X-0.0360` at `Z0.0500`). Air-cut its cleanup as in 48.5.
 - **48.7** **#44 preview start after G43 with a live tool offset, no motion.** Pick a tool whose live table X or Z offset is not zero (the repo table's T1 has X+0.0005; record which tool and offset). Generate a program that loads it. Expected: in the preview, the first move after that tool's `T M6` / `G43` starts at park minus the offset (X offsets are on the radius), not at park. The Run tab's `Est.` may move slightly against gate/2026-12-09 (at most 0.0145 s in #44's proof, for T1's .0005). Abort: n/a; record what is drawn.
 - **48.8** **#44 optional, air.** Single-block that program in the air through `T M6`, `G43` and the first rapid. Expected: right after `G43` the DRO reads the point the preview's first segment starts from. E-stop on unexpected motion.
 - **48.9** **#42 layout at 1920x1080.** On the lathe's screen, maximize the GUI. Program tab: expand Facing (Profile on with Face roughing and Finish with Facing on; Face roughing off; both off; Profile off with Face roughing on and off), Grooving Parameters (OD and ID groove, a grooving and a turning tool) and Drilling Parameters (G81, G83, G73). Expected: every field visible, reachable with the tab's scrollbar, not overlapping another, text not cut off (including Blade Width's read-only text and Pilot Depth's `through`). Tools tab: the `IC / W:` field on every card. Record a FAIL with a UI snapshot.
