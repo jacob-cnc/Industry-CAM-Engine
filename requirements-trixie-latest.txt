@@ -9,8 +9,9 @@
 #   build123d          0.11.1    -> 0.14.0
 #   cadquery-ocp-novtk 7.9.3.1.1 -> 8.0.1.1.0   (OCCT 7.9 -> 8.0, a KERNEL major)
 #   ocp_gordon         0.2.2     -> 0.4.0
-#   ocpsvg             0.6.0     -> 0.7.x    (0.8 exists, but build123d 0.14
-#                                             requires >=0.7,<0.8 - let it resolve)
+#   ocpsvg             0.6.0     -> 0.7.x    (0.8 exists; build123d 0.14 caps it)
+#   ocp_gordon         0.2.2     -> 0.3.x    (0.4 exists; build123d 0.14 caps it)
+#   numpy              2.2.4 apt -> newest   (see the floor below)
 #
 # For scale: build123d 0.10 -> 0.11 alone cost 54 test failures from three root
 # causes, every one of them our code leaning on lenient build123d behaviour. Three
@@ -23,11 +24,21 @@
 #
 # PyQt5 comes from Debian (apt), as on the lathe - never pip.
 build123d>=0.14,<0.15
-ocp_gordon>=0.4,<0.5
+# ocp_gordon and ocpsvg are build123d's OWN dependencies and it caps both
+# (0.14.0: ocp_gordon >=0.3.1,<0.4 and ocpsvg >=0.7,<0.8). Listed bare because our
+# code imports ocp_gordon directly; the version is build123d's to choose. Pinning
+# either to the PyPI latest makes the resolve impossible - which this probe proved
+# twice before the lesson stuck.
+ocp_gordon
 shapely>=2.2
 ezdxf>=1.4.5
 pyqtgraph>=0.14
-numpy>=2
+# numpy FLOOR, not just ">=2": trixie's python3-numpy is 2.2.4 and satisfies a bare
+# ">=2", so pip installs nothing and numpy silently becomes an apt package the lock
+# cannot pin - and 2.2.4 is a DOWNGRADE from the 2.4.5 the lathe runs today. The
+# floor forces it into ~/.local where the lock can see it. Found by the provenance
+# step in run 50180726415.
+numpy>=2.4.5
 matplotlib>=3.11
 scipy>=1.18
 hypothesis>=6.0.0
