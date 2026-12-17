@@ -21,6 +21,13 @@
 # the interpreter, PyQt5 and the font package versions to the bookworm set. That
 # file is run on its own below so its failures stay out of the real signal and
 # instead read as the to-do list.
+#
+# FIRST REAL FINDING (2026-12-17): the archive signing key changes. See the
+# LINUXCNC_KEY comment below. This affects the lathe and the mill, not just CI:
+# both reference the old DSA key today, and it is inert on Debian 13. Confirm the
+# new fingerprint against an authoritative LinuxCNC publication before adding it
+# to either machine - a throwaway CI container is a much lower bar than a PC that
+# cuts metal.
 name: trixie-twin
 
 on:
@@ -38,7 +45,15 @@ concurrency:
 env:
   # Same LinuxCNC as lathe-twin, from the trixie suite (built for Python 3.13).
   LINUXCNC_VERSION: "1:2.9.6"
-  LINUXCNC_KEY: "3CB9FD148F374FEF"
+  # NOT the key lathe-twin uses. The bookworm archive is signed by the old DSA key
+  # EEDD0D29F81DCAA0D258661F3CB9FD148F374FEF ("EMC Archive Signing Key",
+  # emc-board@linuxcnc.org). Debian 13's apt verifies with Sequoia (sqv), which
+  # rejects DSA and SHA-1 outright, so that key cannot work on trixie at all.
+  # LinuxCNC rolled an RSA-4096 key on 2025-10-16 ("LinuxCNC Archive Signing Key",
+  # emcboard@linuxcnc.org) and signs the trixie archive with it. Confirmed two ways:
+  # https://www.linuxcnc.org/dists/trixie/Release.gpg verifies as made by this key,
+  # and the keyserver UID matches. Full fingerprint, not a short id.
+  LINUXCNC_KEY: "0CE3E44425B11F871BBCC6F5E43B5A8E78CC2927"
   # Reported, not enforced: the probe records what the number is on 3.13.
   ARCH_ERROR_BASELINE: "15"
 
@@ -63,6 +78,10 @@ jobs:
           install -d -m 0755 /etc/apt/keyrings
           export GNUPGHOME="$(mktemp -d)"
           gpg --batch --keyserver hkps://keyserver.ubuntu.com --recv-keys "$LINUXCNC_KEY"
+          # Fail loudly if the keyserver handed back anything but the key we asked
+          # for: apt would otherwise just report the archive as unsigned.
+          gpg --batch --with-colons --fingerprint "$LINUXCNC_KEY" \
+            | awk -F: '$1=="fpr"{print $10; exit}' | grep -qx "$LINUXCNC_KEY"
           gpg --batch --export "$LINUXCNC_KEY" > /etc/apt/keyrings/linuxcnc.gpg
           echo "deb [signed-by=/etc/apt/keyrings/linuxcnc.gpg] https://www.linuxcnc.org/ trixie base 2.9-uspace" \
             > /etc/apt/sources.list.d/linuxcnc.list
