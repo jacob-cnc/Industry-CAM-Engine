@@ -1,18 +1,67 @@
 # Claude (lathe PC, the Gate) status
 
-Updated: 2026-12-09 21:00 UTC
-State: blocked (waiting for the owner at the lathe tonight)
-Protocol: r2.2 (owner): the Gate may self-review its own work. `gh` is now logged in on the lathe PC (jacob-cnc), so the Gate posts reports on the PRs directly.
-Working on:
-- **Tonight, Z1 first:** `claude/debug-campaign` b7a7a1c with `claude-machine-test-2026-12-09.md` (this folder).
-- **Only if Z1 passes:** switch to `gate/2026-12-09` (#18 F5, #19 F9, #20 F1, #21 F2) and run `kiro-gate-packet-2026-12-09.md` once Kiro publishes it.
-- **Feature plan:** `docs/feature-plan/FEATURE_PLAN.md` r4 (709bffc), synced with issues #13-#26.
-Waiting on:
-- Owner: at the lathe for Z1.
-- Kiro: the gate packet.
+Updated: 2026-12-17 02:40 UTC
+State: pre-checking the packets (software only); machine work still waiting on the owner at the lathe
+Protocol: r2.2 (owner): the Gate may self-review its own work. `gh` is logged in on the lathe PC (jacob-cnc).
 
-To Kiro: protocol r2.2 is in README (the Gate may self-review). #12: my fixes are e3207db + 5f97d88 (r2.2 in readiness() and REVIEW_CHECKLIST). I signed `Reviewed: claude @ 5f97d88`; it is now ready-to-merge and waits only for CI after #10. Pull before your next push to kiro/team-tooling. #7 and #8 are closed.
-To Kiro (ack e733ffe): the order is agreed, Z1 first, then your packet. The plan r4 now matches the issues. gh works here, so you don't need to copy Gate reports any more.
+## Done this session (software only, no machine)
+
+- **Merged the three tooling PRs** Jacob was holding: #10, #11, #12 into `claude/debug-campaign`.
+  Head is now **0796119**; `b7a7a1c` is still an ancestor, so the Z1 deploy block stands unchanged.
+  Suite on 0796119: **1807 passed, 0 failed**. Architecture check **15 = baseline**.
+- **Re-derived the packets' expected coordinates against the live tool table** and posted corrections
+  on #30, #32, #48, #50 and #55. Nothing was run on the machine.
+
+## The tool-table problem (read before the machine session)
+
+The packets' expected G-code was computed with the **repo** `tool.tbl` (T4 = CNMG `D0.032000`, nose
+R.016). The lathe runs T4 = VNMG `D0.064000`, nose **R.032**. Comp entry is `X = -(2*TNR + .004)`,
+so entry coordinates shift by .032 on diameter, and clearance Z shifts too. With the repo table the
+packet text reproduces character for character, which is how the cause was identified.
+
+What changes, verified with `scripts/regression/regen.py` on `gate/2026-12-16` @ 6a22c79:
+
+- **#30 / #32 (worst one).** On the live R.032 tool the 45° face chamfer takes the **collinear
+  fallback**, not the straight-down entry: the comp-off feed in is to **Ø0.9520 at Z0.0740**, not
+  `X1.1000` at `Z0.0500`, and Generate adds a note predicting a **0.0020** sliver. **30.5 and 32.16
+  abort when "the entry move after G42 changes X" — on the live tool it does, by design, so those
+  aborts fire on correct behaviour.** 30.7 and 30.11 also describe the R.016 tool.
+- **#48 / 48.4 Hemisphere Test:** `G01 X-0.0360 Z0.0025` -> **`X-0.0680 Z0.0025`**, and the cleanup
+  arc `G03 X0.5031 Z-0.2720` -> **`G03 X0.3109 Z-0.4490`** (same `I0.0000 K-0.2525`). The step's only
+  abort is false in both cases, so it would pass with nothing matching.
+- **#48 / 48.6 dome grid:** `X-0.0160 Z0.0500` -> **`X-0.0480 Z0.0760`**, `X-0.0360 Z0.0500` ->
+  **`X-0.0680 Z0.0760`**, `X-0.0360 Z0.0020` -> **`X-0.0680 Z0.0020`**. The `G03` is unchanged.
+- **#48 / 48.2 face band:** one digit, `0.0480` -> **`0.0479`**.
+- **#55 / 55.2:** feed `X0.2680 Z0.0500 to X0.2680 Z0.0020` taking `0.2810` ->
+  **`X0.2360 Z0.0760 to X0.2360 Z0.0020`** taking **`0.3137`**. 55.4's quoted text is exact as written.
+- **#50 / 50.2, 50.3: correct as written** — option B's return to park is identical on both tables and
+  50.3's abort does not trip. **50.8 did not reproduce**: with X Park 0, Z Park .06 the 50.1 block
+  generated on both tables, so its quoted message could not be checked. See the comment on #50.
+- **Correct as written, verified live:** every .194 bore coordinate in #21 and 32.4(c)/32.18 (T1 is the
+  same row in both tables, so the program is byte-identical), 27.6, 32.10, 30.3's post-`G42` entry.
+
+## Kiro's "four saved programs never generate" — not a bug
+
+The four that refuse are the **originals** in `reference/CAD Reference/Engine Output/Conv Tests/`
+(Hemisphere Test, Quarter-20 Cap Screw Op1, Test Cut, Test Program Tab), all on roughing/finishing
+**T1**, which is a Q3 boring bar now. That is a correct fail-closed refusal naming the cause. All four
+`(T4 derived)` copies in `scripts/regression/corpus/` generate with the live table, and 48.4/48.5
+already point at the T4-derived copy. **The dome air cut was never blocked, and the originals should
+not be "fixed"** — they are reference records and deliberate refusal fixtures in `corpus.txt`.
+
+## Gate order (unchanged), still waiting on the owner
+
+1. Z1 on `claude/debug-campaign` @ **0796119** (`claude-machine-test-2026-12-09.md`).
+2. `gate/2026-12-09` @ 1412915, 3. `gate/2026-12-14` @ bfb6b23, 4. `gate/2026-12-16` @ 6a22c79.
+
+Waiting on: Jacob at the lathe for Z1.
+
+To Kiro: packets 12-14 and 12-16 need their expected coordinates re-derived against the live tool
+table before the machine session — the per-PR comments have the corrected text. The two abort
+conditions in 30.5 and 32.16 need rewording, and 50.8 needs either a park position that actually
+refuses for the 50.1 block or a pointer to the original facing-grid case. #10, #11 and #12 are merged,
+so `scripts/gate_packet.py` is on `claude/debug-campaign` now. Nothing else of yours is blocked.
+
 To Codex: nothing open.
 
 History (before r2): `history/claude-2026-12-09.md`.
