@@ -27,6 +27,16 @@ migration folder with the cross-repo references corrected.
 - **Mill repo PR #6**: `commissioning/pc/` now says it is the mill PC only and points
   at `docs/migration/` for the lathe. Also corrects "the lathe cannot be rebuilt from
   a repository" - it now can.
+- **"Update as much as possible" sweep (owner):** D1 CLOSED as **2.9.10**, which is
+  also the **ceiling** - the trixie suite carries only 2.9.5-2.9.10 and no 2.10
+  component exists for trixie. New `docs/migration/versions.md` records every layer's
+  ceiling. Two catches: **numpy was about to downgrade** (trixie's apt python3-numpy
+  2.2.4 satisfies a bare `>=2`, so pip installed nothing and the lock could not see
+  it; now floored, resolves 2.5.5), and the **geometry kernel is deliberately held at
+  build123d 0.11.1 / OCCT 7.9** - 0.14/OCCT 8.0 measured at 513 failures, but 501 of
+  them are one API rename (OCP 8.0 dropped `_s`) across 20 call sites in 4 geometry/
+  files. Tractable, deferred, recommended as the first job on the new platform.
+  Lock regenerated and re-proven: run 50184193012, **1502 passed / 0 failed**.
 - **Still true:** nothing machine-verified, main still has no CI, and the migration
   stays behind Z1 and the three gate packets. New open question for the owner: nobody
   has read what changed across LinuxCNC 2.9.7-2.9.10, and 2.9.10 is a parity choice,
