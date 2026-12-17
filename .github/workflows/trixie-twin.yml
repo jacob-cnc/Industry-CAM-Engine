@@ -111,12 +111,31 @@ jobs:
 
       - uses: actions/checkout@v4
 
-      - name: Python packages (requirements-lathe.txt unchanged, pip --user as on the lathe)
+      - name: Show that the lathe's own lock cannot install on 3.13 (expected)
+        id: lockcheck
+        continue-on-error: true
+        run: |
+          # Kept as a standing regression: the day OCP 7.8 or vtk 9.3.1 gains a
+          # cp313 wheel, this step starts passing and the candidate set below is
+          # no longer needed. Resolve only - nothing is installed.
+          python3 -m pip install --user --break-system-packages --dry-run \
+            -r requirements-lathe.txt 2>&1 | tail -n 5 | tee lock-on-313.txt
+
+      - name: Python packages (the trixie CANDIDATE set, pip --user as on the lathe)
         id: pip
         run: |
           python3 -m pip install --user --break-system-packages --no-warn-script-location \
-            -r requirements-lathe.txt
+            -r requirements-trixie-candidate.txt
           python3 -c "import build123d, OCP, shapely; from PyQt5.QtCore import PYQT_VERSION_STR; print('PyQt5', PYQT_VERSION_STR)"
+
+      - name: Generate the candidate lock (pip freeze)
+        if: always()
+        run: |
+          python3 -m pip freeze --user > requirements-lathe-trixie.generated.txt || true
+          echo "### Candidate lock (pip freeze on trixie / 3.13)" >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          cat requirements-lathe-trixie.generated.txt >> "$GITHUB_STEP_SUMMARY" || true
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
 
       - name: Record what trixie actually gave us
         if: always()
@@ -133,7 +152,10 @@ jobs:
             for p in fonts-jetbrains-mono fonts-inter fonts-dejavu-core; do
               echo "| $p | $(dpkg-query -W -f='${Version}' $p 2>&1) |"
             done
-            echo "| cadquery-ocp | $(python3 -m pip show cadquery-ocp 2>/dev/null | sed -n 's/^Version: //p') |"
+            for m in build123d cadquery-ocp cadquery-ocp-novtk cadquery-ocp-proxy ocpsvg ocp-gordon vtk; do
+              v=$(python3 -m pip show "$m" 2>/dev/null | sed -n 's/^Version: //p')
+              echo "| $m | ${v:-not installed} |"
+            done
             echo "| glibc | $(getconf GNU_LIBC_VERSION | awk '{print $2}') |"
           } | tee -a "$GITHUB_STEP_SUMMARY"
 
@@ -225,4 +247,6 @@ jobs:
             trixie-layout-junit.xml
             trixie-pins-junit.xml
             arch.txt
+            lock-on-313.txt
+            requirements-lathe-trixie.generated.txt
           if-no-files-found: ignore
