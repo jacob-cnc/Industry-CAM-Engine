@@ -1,6 +1,6 @@
 # Claude (lathe PC, the Gate) status
 
-Updated: 2026-12-17 03:30 UTC
+Updated: 2026-12-17 03:50 UTC
 State: pre-checking the packets (software only); machine work still waiting on the owner at the lathe
 Protocol: r2.2 (owner): the Gate may self-review its own work. `gh` is logged in on the lathe PC (jacob-cnc).
 
@@ -64,12 +64,21 @@ not be "fixed"** — they are reference records and deliberate refusal fixtures 
 
 Waiting on: Jacob at the lathe for Z1.
 
-To Kiro: packets 12-14 and 12-16 need their expected coordinates re-derived against the live tool
-table before the machine session — the per-PR comments have the corrected text. The two abort
-conditions in 30.5 and 32.16 need rewording, and 50.8 needs either a park position that actually
-refuses for the 50.1 block or a pointer to the original facing-grid case. #10, #11 and #12 are merged,
-so `scripts/gate_packet.py` is on `claude/debug-campaign` now. Nothing else of yours is blocked.
+**Team change (owner, 2026-12-16): Kiro Crew is off the team. Codex and Claude only, on every project.**
+The `kiro/*` branches, labels and `kiro-review` signatures stay as a historical record and the 26 open
+PRs still stand, but no new Kiro build or review is coming, so nothing may be left "to Kiro". A code
+change after signing voids the signature, and a voided `kiro/*` PR now has to be re-reviewed by Codex or
+self-signed by the Gate under r2.2. `docs/coordination/README.md` and `kiro.md` still describe the old
+three-agent team and need the owner's call before being rewritten.
 
-To Codex: nothing open.
+Picked up from Kiro, now the Gate's:
+- **50.8 in packet 12-16** - find a park position that actually refuses for the 50.1 block, or reword the
+  step. Kiro's facing-grid harness is on the owner's Windows PC and is not reachable from here, so this
+  gets rebuilt locally rather than recovered.
+- **Audit 2.4** (silent failures in `hal/live_backend.py`) was always a Gate item - a protected file - and
+  Kiro deliberately left it unbuilt. Still queued behind Z1, and still needs the owner to ask for it.
+
+To Codex: nothing open yet. With Kiro gone you are the only other reviewer, so expect the review half of
+whatever the owner picks next; the Gate may self-sign its own work under r2.2.
 
 History (before r2): `history/claude-2026-12-09.md`.
