@@ -35,7 +35,13 @@ migration folder with the cross-repo references corrected.
   it; now floored, resolves 2.5.5), and the **geometry kernel is deliberately held at
   build123d 0.11.1 / OCCT 7.9** - 0.14/OCCT 8.0 measured at 513 failures, but 501 of
   them are one API rename (OCP 8.0 dropped `_s`) across 20 call sites in 4 geometry/
-  files. Tractable, deferred, recommended as the first job on the new platform.
+  files. Tractable, and now **scoped and parked at the owner's direction**: issue
+  #66 (`rainy-day` + `after-migration`, both labels new), scope in
+  `docs/prompts/ocp8-static-method-rename.md` on `claude/ocp8-rename`, PR #67 (doc
+  only; merging it schedules nothing). Scoping found two things: it is a FLAG DAY
+  (the unsuffixed names do not exist on OCP 7.8/7.9, so rename + bump are one PR),
+  and the 12 non-rename failures are all GUI tests that look downstream of the same
+  break - so the real job may be the rename alone. Nothing waits on it.
   Lock regenerated and re-proven: run 50184193012, **1502 passed / 0 failed**.
 - **Still true:** nothing machine-verified, main still has no CI, and the migration
   stays behind Z1 and the three gate packets. New open question for the owner: nobody
