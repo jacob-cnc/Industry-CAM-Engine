@@ -15,6 +15,7 @@ machine is otherwise quiet.
 | Forced by | **Nothing.** See "Why this is optional" |
 | Measured | 2026-12-17, CI runs 50182302665 and 50184193012 |
 | Branch | `claude/ocp8-rename` (this document only; no code) |
+| Issue | [#66](https://github.com/jacob-cnc/Industry-CAM-Engine/issues/66), labelled `rainy-day` + `after-migration` |
 
 ## Why this is optional
 
