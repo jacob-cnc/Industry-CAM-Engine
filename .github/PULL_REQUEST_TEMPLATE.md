@@ -21,6 +21,17 @@ Describe the focused change and why it is needed.
 
 Verification details:
 
+## Team Protocol (r2)
+
+- Issue: #
+- Author: kiro / codex / claude
+- [ ] `lathe-twin` CI green (the evidence of record for software-verified)
+- [ ] Reviewed by a different agent: `Reviewed: <agent> @ <commit>` (for a Kiro PR, an independent `Reviewed: kiro-review @ <commit>` counts)
+- [ ] Kiro build: on its own `kiro/*` branch, labelled `kiro-build`; the Gate and the owner integrate it
+- [ ] Motion-affecting or machine-control: machine checklist for the Gate below
+
+Machine checklist for the Gate (steps, expected result, abort condition):
+
 ## Safety Impact
 
 Explain possible effects on motion, machine state, deployment, or operator

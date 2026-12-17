@@ -2,12 +2,20 @@
 
 ## Required cross-agent coordination
 
-Before repository work and before edits, commits, merges, or deployment, follow
-`docs/coordination/README.md`: fetch `agent-sync`, read both agent status files,
-and publish your scope before implementation. Poll at least every five minutes
-during active work and after long commands. Use the remote branch's current
-contents, not a stale feature-branch copy. The user directs priorities and
-observes the machine; agents exchange status and handoffs through this folder.
+Follow the team protocol, `docs/coordination/README.md` on branch `agent-sync`
+(revision 2.1, owner, 2026-12-09); read the live copy, not a stale feature-branch
+copy. Kiro Crew, Codex and Claude have equal scope: work items are GitHub issues,
+claimed by label with a draft PR, and every PR is reviewed by a different agent
+(for a Kiro PR, an independent Kiro reviewer on another model family counts).
+
+**The Claude session on the lathe PC is the Gate.** It is the only agent that
+deploys to the live checkout, runs machine tests with the owner, and records
+machine evidence (PASS / FAIL / SKIP with raw text) on each `needs-gate` PR. It
+batches gated PRs into one deploy session. It can also build like any other
+agent. Nothing reaches `main` until you and the owner have reviewed its live
+machine and software behavior together. Kiro builds arrive on their own `kiro/*`
+branches (label `kiro-build`) for you and the owner to integrate. The owner
+picks the work and merges.
 
 ## Machine: Industry-CAM ZX CNC Lathe
 
