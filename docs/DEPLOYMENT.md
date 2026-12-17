@@ -3,6 +3,12 @@
 This document defines the intended deployment discipline. It does not replace a
 careful review of the exact change being deployed.
 
+**Scope: deploying this repository's code to the lathe as it is today.** Moving
+the lathe PC to a new operating system is a different job with a different
+rollback, and `docs/migration/` governs it. The "Files That Hold Machine State"
+table below still applies there — it is what a reinstall destroys — but the
+procedure is not this one.
+
 ## Current Warning
 
 Do not run `package_for_linux.py` from the current flattened repository layout.

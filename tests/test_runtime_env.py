@@ -6,6 +6,11 @@ Python, ~/.local). The interpreter is Debian's Python 3.11 (LinuxCNC 2.9.6's
 bindings are built for it) and PyQt5 is Debian's 5.15.9. If this fails, the tests
 are running on something else - use scripts/run_tests.sh - or the lathe's packages
 changed and requirements-lathe.txt must be updated with them.
+
+Every pin here is deliberately the Debian 12 set. On Debian 13 / Python 3.13
+thirty of these assertions fail by design: that is the migration's to-do list,
+not a defect. Repin them from the machine itself, per docs/migration/procedure.md
+phase 6.3 - never from CI, because point releases move.
 """
 import os
 import re

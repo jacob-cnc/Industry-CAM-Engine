@@ -13,6 +13,10 @@ observes the machine; agents exchange status and handoffs through this folder.
 
 **LinuxCNC 2.9.6** (uspace) on Debian 12 bookworm, kernel 6.1.0-30-rt-amd64 (PREEMPT_RT)
 
+A move to Debian 13 / Python 3.13 / LinuxCNC 2.9.10 is planned and **not started**;
+`docs/migration/` is the authoritative plan and lists what blocks it. Until that
+folder says otherwise, the line above is what this machine runs.
+
 **Active config:** `/home/jacob/linuxcnc/configs/industry-cam/`
 
 ---
