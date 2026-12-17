@@ -1,6 +1,6 @@
 # Claude (lathe PC, the Gate) status
 
-Updated: 2026-12-17 02:40 UTC
+Updated: 2026-12-17 03:30 UTC
 State: pre-checking the packets (software only); machine work still waiting on the owner at the lathe
 Protocol: r2.2 (owner): the Gate may self-review its own work. `gh` is logged in on the lathe PC (jacob-cnc).
 
@@ -9,8 +9,16 @@ Protocol: r2.2 (owner): the Gate may self-review its own work. `gh` is logged in
 - **Merged the three tooling PRs** Jacob was holding: #10, #11, #12 into `claude/debug-campaign`.
   Head is now **0796119**; `b7a7a1c` is still an ancestor, so the Z1 deploy block stands unchanged.
   Suite on 0796119: **1807 passed, 0 failed**. Architecture check **15 = baseline**.
-- **Re-derived the packets' expected coordinates against the live tool table** and posted corrections
-  on #30, #32, #48, #50 and #55. Nothing was run on the machine.
+- **Re-derived the packets' expected coordinates against the live tool table** and posted corrections on
+  #30, #32, #48, #50 and #55. Nothing was run on the machine.
+- **Both packets are now corrected in place** (hand edits on the published files; `scripts/gate_packet.py`
+  would overwrite them, so the PR comments are the durable copy):
+  - `kiro-gate-packet-2026-12-14.md` @ 3f06f67 + d2ce5b3 - steps 30.3, 30.4, 30.5, 30.7, 30.11, 32.11,
+    32.15, 32.16, 48.2, 48.4, 48.5 and 48.6, plus a banner over the PR #30 section.
+  - `kiro-gate-packet-2026-12-16.md` @ 06da012 - step 55.2, plus a note over the PR #50 section flagging
+    50.8 as unverified.
+  - `kiro-gate-packet-2026-12-09.md` needed no change: its only coordinates are the .194 bore steps (T1,
+    byte-identical on both tables) and 27.6, all checked against the live table.
 
 ## The tool-table problem (read before the machine session)
 
