@@ -1,0 +1,262 @@
+# trixie-twin: a PROBE, not a verifier. Answers one question - what breaks if the
+# lathe PC moves to Debian 13 (trixie) and Python 3.13?
+#
+# It mirrors lathe-twin.yml with exactly one variable changed: the base image and
+# therefore the interpreter, Qt and fonts. LinuxCNC stays pinned to the same
+# 2.9.6 so the LinuxCNC version is NOT also in play (the trixie suite carries
+# 2.9.5 through 2.9.10, all built for Python 3.13; bookworm's are built for 3.11).
+#
+#   bookworm (lathe-twin)        trixie (here)
+#   Python 3.11.2                Python 3.13.5
+#   PyQt5 5.15.9                 PyQt5 5.15.11
+#   fonts-jetbrains-mono 2.242   2.304
+#   fonts-inter 4.0~beta7        4.1
+#
+# A red run here does NOT mean a change is bad - it means the migration has work
+# left. A green run means "the engine and GUI run on 3.13", never
+# "machine-verified": only the Gate on the lathe gives that, and this says
+# nothing at all about the realtime kernel, HAL or motion.
+#
+# Expected to fail until the migration is done: tests/test_runtime_env.py pins
+# the interpreter, PyQt5 and the font package versions to the bookworm set. That
+# file is run on its own below so its failures stay out of the real signal and
+# instead read as the to-do list.
+#
+# SECOND REAL FINDING (2026-12-17): all 54 suite failures are build123d 0.10->0.11,
+# NOT the OCCT kernel and NOT Python 3.13. Proved by a 2x2: build123d 0.10 with
+# OCCT 7.9 on Python 3.11 runs the full suite 1756 passed / 0 failed, and the
+# failures reproduce on 3.11. Three root causes, all our code leaning on lenient
+# build123d behaviour: (1) Face() now rejects non-closed wires, which catches a
+# genuinely degenerate retraced wire that zone_builder has always built; (2) arc
+# position_at direction changed, which mis-orients geometry/tool_outline.py's
+# _polyline; (3) position_at now raises on degenerate edges, plus small fillet
+# tangency drift, in corner_breaks_od.py.
+#
+# FIRST REAL FINDING (2026-12-17): the archive signing key changes. See the
+# LINUXCNC_KEY comment below. This affects the lathe and the mill, not just CI:
+# both reference the old DSA key today, and it is inert on Debian 13. Confirm the
+# new fingerprint against an authoritative LinuxCNC publication before adding it
+# to either machine - a throwaway CI container is a much lower bar than a PC that
+# cuts metal.
+name: trixie-twin
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ["claude/trixie-twin", "claude/debian13-**"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: trixie-twin-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Same LinuxCNC as lathe-twin, from the trixie suite (built for Python 3.13).
+  LINUXCNC_VERSION: "1:2.9.6"
+  # NOT the key lathe-twin uses. The bookworm archive is signed by the old DSA key
+  # EEDD0D29F81DCAA0D258661F3CB9FD148F374FEF ("EMC Archive Signing Key",
+  # emc-board@linuxcnc.org). Debian 13's apt verifies with Sequoia (sqv), which
+  # rejects DSA and SHA-1 outright, so that key cannot work on trixie at all.
+  # LinuxCNC rolled an RSA-4096 key on 2025-10-16 ("LinuxCNC Archive Signing Key",
+  # emcboard@linuxcnc.org) and signs the trixie archive with it. Confirmed two ways:
+  # https://www.linuxcnc.org/dists/trixie/Release.gpg verifies as made by this key,
+  # and the keyserver UID matches. Full fingerprint, not a short id.
+  LINUXCNC_KEY: "0CE3E44425B11F871BBCC6F5E43B5A8E78CC2927"
+  # Reported, not enforced: the probe records what the number is on 3.13.
+  ARCH_ERROR_BASELINE: "15"
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    container: debian:trixie
+    timeout-minutes: 60
+    steps:
+      - name: Debian packages (trixie's set, versions unpinned so we learn them)
+        run: |
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            ca-certificates git gnupg dirmngr procps coreutils \
+            python3 python3-pip python3-pyqt5 \
+            fonts-jetbrains-mono fonts-inter fonts-dejavu-core \
+            fontconfig libgl1 libegl1 libglu1-mesa libxkbcommon0 libxrender1 libxext6 libsm6 libice6 libx11-6
+          python3 --version
+
+      - name: LinuxCNC rs274 from the trixie suite (uspace, no realtime)
+        run: |
+          install -d -m 0755 /etc/apt/keyrings
+          export GNUPGHOME="$(mktemp -d)"
+          gpg --batch --keyserver hkps://keyserver.ubuntu.com --recv-keys "$LINUXCNC_KEY"
+          # Fail loudly if the keyserver handed back anything but the key we asked
+          # for: apt would otherwise just report the archive as unsigned.
+          gpg --batch --with-colons --fingerprint "$LINUXCNC_KEY" \
+            | awk -F: '$1=="fpr"{print $10; exit}' | grep -qx "$LINUXCNC_KEY"
+          gpg --batch --export "$LINUXCNC_KEY" > /etc/apt/keyrings/linuxcnc.gpg
+          echo "deb [signed-by=/etc/apt/keyrings/linuxcnc.gpg] https://www.linuxcnc.org/ trixie base 2.9-uspace" \
+            > /etc/apt/sources.list.d/linuxcnc.list
+          # linuxcnc.org times out from GitHub runners often enough that the
+          # bookworm packet notes call a first-attempt failure infrastructure.
+          # Retry here rather than making a human rerun the job.
+          for attempt in 1 2 3 4 5; do
+            apt-get update && \
+            DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+              "linuxcnc-uspace=$LINUXCNC_VERSION" && break
+            echo "attempt $attempt failed to reach the LinuxCNC archive; retrying in $((attempt * 20))s"
+            sleep $((attempt * 20))
+          done
+          command -v rs274
+          # Prove the bindings are the 3.13 build, not a 3.11 leftover. Reported,
+          # never fatal: a probe must reach its summary even when this is the
+          # thing that is broken.
+          python3 - <<'PY' | tee -a "$GITHUB_STEP_SUMMARY"
+          import sys
+          v = sys.version.split()[0]
+          try:
+              import linuxcnc, hal  # noqa: F401
+              print(f"**LinuxCNC bindings:** `linuxcnc` and `hal` import on Python {v}.")
+          except Exception as e:
+              print(f"**LinuxCNC bindings FAILED to import on Python {v}:** `{type(e).__name__}: {e}`")
+          PY
+
+      - uses: actions/checkout@v4
+
+      - name: Show that the lathe's own lock cannot install on 3.13 (expected)
+        id: lockcheck
+        continue-on-error: true
+        run: |
+          # Kept as a standing regression: the day OCP 7.8 or vtk 9.3.1 gains a
+          # cp313 wheel, this step starts passing and the candidate set below is
+          # no longer needed. Resolve only - nothing is installed.
+          python3 -m pip install --user --break-system-packages --dry-run \
+            -r requirements-lathe.txt 2>&1 | tail -n 5 | tee lock-on-313.txt
+
+      - name: Python packages (the trixie CANDIDATE set, pip --user as on the lathe)
+        id: pip
+        run: |
+          python3 -m pip install --user --break-system-packages --no-warn-script-location \
+            -r requirements-trixie-candidate.txt
+          python3 -c "import build123d, OCP, shapely; from PyQt5.QtCore import PYQT_VERSION_STR; print('PyQt5', PYQT_VERSION_STR)"
+
+      - name: Generate the candidate lock (pip freeze)
+        if: always()
+        run: |
+          python3 -m pip freeze --user > requirements-lathe-trixie.generated.txt || true
+          echo "### Candidate lock (pip freeze on trixie / 3.13)" >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          cat requirements-lathe-trixie.generated.txt >> "$GITHUB_STEP_SUMMARY" || true
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Record what trixie actually gave us
+        if: always()
+        run: |
+          {
+            echo "## What this run is standing on"
+            echo
+            echo '| | version |'
+            echo '|---|---|'
+            echo "| Python | $(python3 -c 'import sys; print(sys.version.split()[0])') |"
+            echo "| PyQt5 | $(python3 -c 'from PyQt5.QtCore import PYQT_VERSION_STR as v; print(v)' 2>&1) |"
+            echo "| Qt | $(python3 -c 'from PyQt5.QtCore import QT_VERSION_STR as v; print(v)' 2>&1) |"
+            echo "| linuxcnc-uspace | $(dpkg-query -W -f='${Version}' linuxcnc-uspace 2>&1) |"
+            for p in fonts-jetbrains-mono fonts-inter fonts-dejavu-core; do
+              echo "| $p | $(dpkg-query -W -f='${Version}' $p 2>&1) |"
+            done
+            for m in build123d cadquery-ocp cadquery-ocp-novtk cadquery-ocp-proxy ocpsvg ocp-gordon vtk; do
+              v=$(python3 -m pip show "$m" 2>/dev/null | sed -n 's/^Version: //p')
+              echo "| $m | ${v:-not installed} |"
+            done
+            echo "| glibc | $(getconf GNU_LIBC_VERSION | awk '{print $2}') |"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Test suite, without the environment pins
+        id: suite
+        continue-on-error: true
+        run: scripts/run_tests.sh tests --ignore=tests/test_runtime_env.py --junitxml=trixie-junit.xml
+
+      - name: Layout tests on their own (the fonts are the known risk)
+        id: layout
+        if: always()
+        continue-on-error: true
+        run: |
+          scripts/run_tests.sh \
+            tests/unit/test_ribbon_layout.py \
+            tests/unit/test_block_list_layout.py \
+            tests/unit/test_segment_builder_layout.py \
+            --junitxml=trixie-layout-junit.xml
+
+      - name: Environment pins, as a to-do list (expected to fail)
+        id: pins
+        if: always()
+        continue-on-error: true
+        run: scripts/run_tests.sh tests/test_runtime_env.py --junitxml=trixie-pins-junit.xml
+
+      - name: Architecture check (reported, not enforced)
+        if: always()
+        run: |
+          set +e
+          python3 -m validation.architecture_check > arch.txt 2>&1
+          set -e
+          errors=$(sed -n 's/^  Errors: *\([0-9]*\).*/\1/p' arch.txt | head -n1)
+          echo "**Architecture errors:** ${errors:-?} (bookworm baseline $ARCH_ERROR_BASELINE)" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Verdict
+        if: always()
+        run: |
+          python3 - <<'EOF' | tee -a "$GITHUB_STEP_SUMMARY"
+          import os, xml.etree.ElementTree as ET
+
+          def read(path):
+              if not os.path.exists(path):
+                  return None
+              r = ET.parse(path).getroot()
+              s = r if r.tag == "testsuite" else r.find("testsuite")
+              t, f, e, k = (int(s.get(a, 0)) for a in ("tests", "failures", "errors", "skipped"))
+              fails = [f"{c.get('classname')}::{c.get('name')}" for c in r.iter("testcase")
+                       if c.find("failure") is not None or c.find("error") is not None]
+              return {"passed": t - f - e - k, "failed": f + e, "skipped": k, "fails": fails}
+
+          suite, layout, pins = (read(p) for p in
+              ("trixie-junit.xml", "trixie-layout-junit.xml", "trixie-pins-junit.xml"))
+
+          print("\n## Verdict\n")
+          if suite is None:
+              print("The suite did not run - the environment did not come up. "
+                    "Read the failing step above; that is the first migration blocker.\n")
+          else:
+              print(f"**Engine and GUI on Python 3.13:** {suite['passed']} passed, "
+                    f"{suite['failed']} failed, {suite['skipped']} skipped "
+                    "(environment pins excluded).\n")
+          if layout:
+              verdict = "fonts did NOT move the layouts" if layout["failed"] == 0 else \
+                        "**the fonts moved the layouts** - this is the expected risk"
+              print(f"**Layout tests:** {layout['passed']} passed, {layout['failed']} failed "
+                    f"- {verdict}.\n")
+          if pins:
+              print(f"**Environment pins:** {pins['failed']} need updating for trixie "
+                    "(expected; this is the to-do list, not a defect).\n")
+
+          for name, res in (("suite", suite), ("layout", layout), ("pins", pins)):
+              if res and res["fails"]:
+                  print(f"<details><summary>{name}: {len(res['fails'])} failing</summary>\n")
+                  for f in res["fails"]:
+                      print(f"- `{f}`")
+                  print("\n</details>\n")
+
+          print("\nThis probe says nothing about the realtime kernel, HAL or motion. "
+                "Nothing here is machine-verified.")
+          EOF
+
+      - name: Keep the reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: trixie-twin-reports
+          path: |
+            trixie-junit.xml
+            trixie-layout-junit.xml
+            trixie-pins-junit.xml
+            arch.txt
+            lock-on-313.txt
+            requirements-lathe-trixie.generated.txt
+          if-no-files-found: ignore
