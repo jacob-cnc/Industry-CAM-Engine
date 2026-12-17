@@ -178,12 +178,31 @@ Notes:
 
 > Under F22 (#33) the old X start / Z start fields are the Facing section. "X start at the stock (no facing)" in #30 and #32 means Face roughing off, Finish with Facing off, Approach X = the stock diameter; with both off the face is at Z0 (#41).
 
+> **Tool-table correction (the Gate, 2026-12-17).** The expected coordinates in this packet were computed
+> with the repo `tool.tbl` (T4 = CNMG `D0.032000`, nose R.016). The lathe runs T4 = VNMG `D0.064000`,
+> nose **R.032**, so comp entry sits at `X = -(2*TNR + .004)` and the clearance Z differs. **30.5 and
+> 32.16 are reworded below** - as originally written they aborted on correct behaviour. Steps 30.3, 30.7,
+> 30.11, 32.11, 48.2, 48.4 and 48.6 still carry the R.016 numbers; the corrected live-table text is in the
+> Gate's comments on PRs #30, #32, #48, #50 and #55, and in `claude.md` in this folder. Verified with
+> `scripts/regression/regen.py` on `gate/2026-12-16` @ 6a22c79; software only, nothing run on the machine.
+
 ### PR #30: [F20] Cleanup reaches the profile's first point when an OD X start is outside it
 - **30.1** **Post and read, machine idle.** Post an OD with a face chamfer, X start at the stock (no facing) and allowance 0. For example: stock Ø1.4, profile X1.1 Z0 -> X1.2 Z-.05 -> X1.2 Z-.6, Z start .05, T4.
 - **30.2** Expected: no refusal.
 - **30.3** Expected contour section: a comp-off feed in to `X1.1000` at a positive Z (`Z0.0500` here), then `G42`, then `G01 X1.1000 Z0.0000` (same X, -Z only), then `X1.2000 Z-0.0500` and `X1.2000 Z-0.6000`.
 - **30.4** Expected: no cleanup move from X1.4 straight to Z-.05, and no entry move that changes X and Z together.
-- **30.5** Abort if any contour feed starts at X1.4 and ends below Z0, if the entry move after `G42` changes X, or if the program is refused.
+- **30.5** Abort if any contour feed starts at X1.4 and ends below Z0, or if the program is refused.
+  For the entry move after `G42`, **which entry is correct depends on the tool. The entry line says which
+  one the engine chose - read its comment before judging it:**
+  - `; Comp entry move (in air, in line with the first cut)` - the collinear entry. This is what the live
+    T4 (nose R.032) does on this 45 deg chamfer. The entry changes X and Z together **by design**: it
+    comes down inside the chamfer start and runs out along the chamfer line. Abort only if it does not end
+    exactly on the chamfer start (`X1.1000 Z0.0000`), or if it starts at an X *outside* the chamfer start
+    (on the stock side). The program also carries a matching `; NOTE:` line ending "entered in line with
+    the chamfer instead", naming the sliver it predicts; record that figure.
+  - `; Comp entry move (in air)` - the straight-down entry. The entry must be -Z only. **Abort if it
+    changes X.**
+  Record which of the two you saw.
 - **30.6** **Air cut: the approach comes down at the chamfer start from +Z.** Shift the Z touch-off by +0.5" (G54 Z +0.5), or run with no part in the chuck. Feed override 25%, rapid override 25%, hand on the physical E-stop. Single-block through the contour approach, the `G42` line, the entry move, and the first chamfer move.
 - **30.7** Expected: the tool comes in over the face at the chamfer start's X (Ø1.1), in front of the face, moves straight toward the chuck (-Z only) onto the chamfer start, then moves outward and toward the chuck along the chamfer. LinuxCNC raises no comp error.
 - **30.8** Abort (E-stop) on an unexpected direction, an entry that moves in X, any move toward the centreline below the face level, a following-error fault, or a comp error.
@@ -212,7 +231,12 @@ Notes:
 - **32.13** Abort if a cleanup section or a tool change appears, the feed differs, or any cutting move lies outside the profile.
 - **32.14** **Air cuts (a) and (b).** Shift the Z touch-off by +0.5" (or run with no part in the chuck). Feed override 25%, rapid override 25%, hand on the physical E-stop. Single-block through the roughing passes and the finish approach, the `G42` line, the entry and the first cut.
 - **32.15** Expected: (a) the tool comes down the wall line from above X1.2. (b) **The approach comes down at the chamfer start from +Z:** over the face at Ø1.1, straight toward the chuck (-Z only) onto the chamfer start, then along the chamfer. No comp error in either.
-- **32.16** Abort (E-stop) on an unexpected direction, an entry move that changes X, a following-error fault, a comp error, or any move toward the centreline below the face level.
+- **32.16** Abort (E-stop) on an unexpected direction, a following-error fault, a comp error, or any move
+  toward the centreline below the face level. For the entry move after `G42`, **apply 30.5's rule, not a
+  flat "any X change aborts"**: read the entry line's own comment. `(in air, in line with the first cut)`
+  is the collinear entry - what the live T4 does here - and it changes X and Z together by design; there
+  the abort is an entry that does not end on the chamfer start (`X1.1000 Z0.0000`) or that starts outside
+  it. Plain `(in air)` is the straight-down entry, which must be -Z only, and any X change is an abort.
 - **32.17** **Air cut (c).** Same overrides and offset. Single-block through the bore approach, `G41`, the entry and the cut to Z-.400.
 - **32.18** Expected: the tool stays inside the pilot until the entry and comes straight down the wall line; the DRO reads X0.1940 during the cut; the retract moves toward the centreline.
 - **32.19** Abort as in step 2.
