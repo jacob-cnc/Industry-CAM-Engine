@@ -68,8 +68,8 @@ Waiting on: Jacob at the lathe for Z1.
 The `kiro/*` branches, labels and `kiro-review` signatures stay as a historical record and the 26 open
 PRs still stand, but no new Kiro build or review is coming, so nothing may be left "to Kiro". A code
 change after signing voids the signature, and a voided `kiro/*` PR now has to be re-reviewed by Codex or
-self-signed by the Gate under r2.2. `docs/coordination/README.md` and `kiro.md` still describe the old
-three-agent team and need the owner's call before being rewritten.
+self-signed by the Gate under r2.2. The protocol is now **r2.3** (owner, 2026-12-16) and `kiro.md` has
+moved to `history/kiro-2026-12-16.md`. Codex stays idle until after Z1 (owner).
 
 Picked up from Kiro, now the Gate's:
 - **50.8 in packet 12-16** - find a park position that actually refuses for the 50.1 block, or reword the

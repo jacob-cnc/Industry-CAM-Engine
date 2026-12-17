@@ -1,6 +1,12 @@
 # Kiro handoff, 2026-12-16: finishing the debug/audit campaign
 
-For the agent that picks this up. Read this whole file, then `docs/coordination/kiro.md`, `README.md` (team protocol r2.2) and the two gate packets in this folder. Everything below was read live from GitHub on 2026-12-16 unless marked otherwise. Re-read live before you act on any of it.
+> **Note added 2026-12-17.** Kiro Crew is off the team as of 2026-12-16 (owner): Codex and Claude only.
+> This handoff stands - it is still the clearest map of the campaign - but `kiro.md` has moved to
+> `history/kiro-2026-12-16.md`, the protocol is now r2.3, and its section 7 paths are on the owner's
+> Windows PC, which is **not reachable from the lathe**. The Gate has taken the two items it left open:
+> 50.8 in packet 12-16 and audit 2.4. Nothing here is waiting on a reply from Kiro.
+
+For the agent that picks this up. Read this whole file, then `history/kiro-2026-12-16.md`, `README.md` (team protocol r2.3) and the two gate packets in this folder. Everything below was read live from GitHub on 2026-12-16 unless marked otherwise. Re-read live before you act on any of it.
 
 ## 1. Where the campaign stands
 
