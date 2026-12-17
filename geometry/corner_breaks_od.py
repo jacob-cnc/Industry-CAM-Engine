@@ -55,6 +55,15 @@ from geometry.face_ops import circle_of
 from models.profile import ClosedProfile, CornerBreakType, SegmentType
 
 EPS = 1e-9
+
+# Two points this close are the same point, and an edge this short IS a point.
+# OCCT's fillet_2d / chamfer_2d can hand back a zero-length sliver edge beside
+# the real break (seen at 1.0e-07 long, one vertex, reported closed). build123d
+# 0.11 raises Standard_ConstructionError when asked for a position along one -
+# GCPnts_AbscissaPoint cannot walk a zero-length curve - where 0.10 quietly
+# returned a point. Such an edge carries no geometry, so it is dropped before
+# the break chain is walked rather than guarded at each use.
+_COINCIDENT = 1e-7
 # Legacy fallback default when a size/radius of 0 slips through.
 _DEFAULT_SIZE = 0.015
 
@@ -269,11 +278,11 @@ def _kernel_break(e_in, e_out, corner, kind, size):
     # orientation); the break is the edge that lies on neither neighbour.
     ends = [(p.X, p.Y) for p in (e_in.position_at(0), e_in.position_at(1))]
     cur = max(ends, key=lambda p: math.dist(p, corner))
-    rest, chain = list(out.edges()), []
+    rest, chain = [e for e in out.edges() if e.length > _COINCIDENT], []
     while rest:
         e = next((e for e in rest
                   if min(math.dist(cur, (e.start_point().X, e.start_point().Y)),
-                         math.dist(cur, (e.end_point().X, e.end_point().Y))) < 1e-7), None)
+                         math.dist(cur, (e.end_point().X, e.end_point().Y))) < _COINCIDENT), None)
         if e is None:
             return None
         rest.remove(e)
@@ -284,7 +293,7 @@ def _kernel_break(e_in, e_out, corner, kind, size):
         cur = (b.X, b.Y)
 
     def on(edge, p):
-        return edge.distance_to(Vector(p[0], p[1], 0)) < 1e-7
+        return edge.distance_to(Vector(p[0], p[1], 0)) < _COINCIDENT
 
     for k, (e, a, b) in enumerate(chain):
         mid = e.position_at(0.5)
@@ -297,7 +306,7 @@ def _kernel_break(e_in, e_out, corner, kind, size):
                 return None
             after = chain[k + 1] if k + 1 < len(chain) else None
             if after is not None and math.dist((after[0].position_at(0).X,
-                                                after[0].position_at(0).Y), b) > 1e-7:
+                                                after[0].position_at(0).Y), b) > _COINCIDENT:
                 after = (_reversed_edge(after[0]),) + after[1:]
             return a, b, e, (after[0] if after is not None else None)
     return None

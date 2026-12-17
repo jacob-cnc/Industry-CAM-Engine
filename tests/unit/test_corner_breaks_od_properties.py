@@ -18,7 +18,19 @@ from models.profile import (
     SegmentType,
 )
 
-ANG_TOL = 1e-7      # rad
+# Tangency and length tolerances for the kernel's corner breaks.
+#
+# build123d 0.10 solved these exactly - every measured tangency error was 0.0 and
+# arc centres matched to machine epsilon (~5e-16"). 0.11 carries rounding: the
+# worst tangency error measured across these tests is 6.1e-07 rad, and an arc
+# centre moved 4.9e-09". Both are physically meaningless here - 6.1e-07 rad over
+# a 0.050" fillet is 3e-08" of deviation, against a 5 micron (2e-04") encoder
+# count and an indicator that resolves about 3e-05". So ANG_TOL is set well
+# above that noise and still roughly 400x finer than the machine can position;
+# a genuine tangency break is orders of magnitude larger and still caught.
+#
+# LEN_TOL is NOT loosened: radii stayed exact to ~1e-15 on both versions.
+ANG_TOL = 1e-5      # rad (was 1e-7, which required exactly-zero arithmetic)
 LEN_TOL = 1e-9
 
 

@@ -10,6 +10,7 @@ Imports from: models/, tools/
 from dataclasses import dataclass
 from typing import List
 import logging
+import math
 
 from build123d import BuildSketch, BuildLine, Line, RadiusArc, ThreePointArc, make_face
 
@@ -305,6 +306,13 @@ def edge_from_coords(current: dict, target: dict):
     return Line((cx, cz), (tx, tz))
 
 
+# Two outline coords this close describe no element at all (see sample_outline).
+# Matches _COINCIDENT in geometry/corner_breaks_od.py, and is far below anything
+# the machine can resolve: 1e-07" against a 5 micron (2e-04") encoder count.
+# Seen at 5.9e-08 - the corner solver leaving 0.8999999414 where it meant 0.9.
+_ZERO_LENGTH = 1e-7
+
+
 def sample_outline(coords: List[dict], per_inch: float = 200.0, min_arc_points: int = 16) -> List[list]:
     """Points (r, z) along the outline the coords describe, ON the kernel's
     own edges (edge_from_coords), one list per entry: [coords[0]] for entry 0,
@@ -325,9 +333,17 @@ def sample_outline(coords: List[dict], per_inch: float = 200.0, min_arc_points: 
         except ValueError:
             out.append(None)
             continue
+        start = (a["x_radius"], a["z"])
         end = (b["x_radius"], b["z"])
-        if edge is None or edge.geom_type.name == "LINE":
-            out.append([(a["x_radius"], a["z"]), end])
+        # A zero-length element has no curve to ask about. build123d 0.11 raises
+        # Standard_NullObject ("BRepAdaptor_Curve::No geometry") from .geom_type
+        # on one, where 0.10 answered; the whole preview then fell back to
+        # straight lines through the rows. These occur for real: a corner break
+        # that exactly consumes its leg leaves the two coords coincident. It
+        # draws as a point either way, so answer that without the kernel.
+        if edge is None or math.dist(start, end) <= _ZERO_LENGTH \
+                or edge.geom_type.name == "LINE":
+            out.append([start, end])
             continue
         n = max(min_arc_points, int(edge.length * per_inch))
         pts = [edge.position_at(k / n) for k in range(n + 1)]
