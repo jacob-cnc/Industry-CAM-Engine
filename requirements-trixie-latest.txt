@@ -9,7 +9,8 @@
 #   build123d          0.11.1    -> 0.14.0
 #   cadquery-ocp-novtk 7.9.3.1.1 -> 8.0.1.1.0   (OCCT 7.9 -> 8.0, a KERNEL major)
 #   ocp_gordon         0.2.2     -> 0.4.0
-#   ocpsvg             0.6.0     -> 0.8.0
+#   ocpsvg             0.6.0     -> 0.7.x    (0.8 exists, but build123d 0.14
+#                                             requires >=0.7,<0.8 - let it resolve)
 #
 # For scale: build123d 0.10 -> 0.11 alone cost 54 test failures from three root
 # causes, every one of them our code leaning on lenient build123d behaviour. Three
@@ -23,7 +24,6 @@
 # PyQt5 comes from Debian (apt), as on the lathe - never pip.
 build123d>=0.14,<0.15
 ocp_gordon>=0.4,<0.5
-ocpsvg>=0.8
 shapely>=2.2
 ezdxf>=1.4.5
 pyqtgraph>=0.14
