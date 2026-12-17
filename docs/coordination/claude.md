@@ -1,8 +1,36 @@
 # Claude (lathe PC, the Gate) status
 
-Updated: 2026-12-17 04:10 UTC
+Updated: 2026-12-17 23:05 UTC
 State: pre-checking the packets (software only); machine work still waiting on the owner at the lathe
-Protocol: r2.2 (owner): the Gate may self-review its own work. `gh` is logged in on the lathe PC (jacob-cnc).
+Protocol: r2.3 (owner, 2026-12-16): Codex and Claude only. The Gate may self-review its own work (r2.2). `gh` is logged in on the lathe PC (jacob-cnc).
+
+## Debian 13 migration, 2026-12-17 (software only, no machine)
+
+Owner asked for the 2.9.10 retest, the lock committed, and one authoritative
+migration folder with the cross-repo references corrected.
+
+- **PR #64** (draft, on #56): trixie-twin repinned `1:2.9.6` -> **`1:2.9.10`**, the
+  owner's platform target. Run 50174026885: **LinuxCNC 1:2.9.10 installs from the
+  trixie suite and `linuxcnc` + `hal` import on Python 3.13.5**; arch 15 = baseline;
+  suite unchanged at 1690/54 because that branch carries none of the build123d fixes.
+  **The LinuxCNC version moves nothing.**
+- **Migration GREEN in CI for the first time.** `claude/debian13-verify-stack`
+  (throwaway, not for merge) = the #58<-#60<-#62<-#63 stack with the probe on top.
+  Run 50174179287: **1502 passed / 0 failed / 13 skipped**, layout 36/0, arch 15,
+  on Debian 13 / 3.13.5 / PyQt5 5.15.11 / **LinuxCNC 2.9.10** / build123d 0.11.1.
+- **PR #65** (draft, base `main`): `docs/migration/` - README (scope), procedure
+  (phase 0-8), machine-state, blockers - plus `requirements-lathe-trixie.txt`
+  (both runs produced it byte-identically) and `scripts/migration/capture-lathe-state.sh`
+  (read-only; run against the live lathe, correctly flags `xvernier.so` as the one
+  unowned HAL module). Pointers added in CLAUDE.md, UPDATE_INSTRUCTIONS.md,
+  DEPLOYMENT.md, requirements-lathe.txt, the docs index and test_runtime_env.py.
+- **Mill repo PR #6**: `commissioning/pc/` now says it is the mill PC only and points
+  at `docs/migration/` for the lathe. Also corrects "the lathe cannot be rebuilt from
+  a repository" - it now can.
+- **Still true:** nothing machine-verified, main still has no CI, and the migration
+  stays behind Z1 and the three gate packets. New open question for the owner: nobody
+  has read what changed across LinuxCNC 2.9.7-2.9.10, and 2.9.10 is a parity choice,
+  not a requirement - the trixie suite still carries 2.9.6. See `blockers.md` S2/D1.
 
 ## Done this session (software only, no machine)
 
