@@ -183,6 +183,19 @@ def test_groove_corner_comes_from_the_q_tip_direction(q, corner, point, shift):
             groove_corner(bad)
 
 
+# build123d 0.11 (OCCT 7.9) leaves 2D fillet arc ends up to ~1.7e-8" off the
+# lines they meet (0.10 met them exactly), so the drawn blade is that much
+# wider. Compare at the 1e-7" coincidence tolerance geometry/ uses for kernel
+# output (corner_breaks_od._COINCIDENT, zone_builder._ZERO_LENGTH): 1/2000 of a
+# 5 micron scale count. Observed on 0.11: the outline reaches up to 1.7e-8"
+# past the nominal blade (e.g. Q4 min Z -0.118000007059). The tolerance is
+# symmetric and would accept a deviation of either sign; it is a bound on
+# kernel noise, not a claim about which way the noise goes. Planner positions
+# do not read the outline and are checked at 1e-9 against the nominal Q
+# offsets separately (test_corner_plunges_match_the_nominal_q_offsets).
+KERNEL_COINCIDENT = 1e-7
+
+
 # Only grooves the check accepts (at least one blade wide); narrower ones are
 # refused before planning (test_groove_width_vs_blade_width_boundary).
 _PLANNED = [(w, zs, ze) for w in (0.031, 0.05, 0.125)
@@ -203,6 +216,32 @@ def test_corner_plunges_put_the_blade_exactly_on_the_groove(q, w, z_start, z_end
     lo, hi = min(p[1] for p in o.outline), max(p[1] for p in o.outline)
     spans = sorted((z + lo, z + hi) for z in
                    GroovingPlanner().corner_plunge_positions(z_start, z_end, w, q))
+    assert spans[0][0] == pytest.approx(z_end, abs=KERNEL_COINCIDENT)
+    assert spans[-1][1] == pytest.approx(z_start, abs=KERNEL_COINCIDENT)
+    assert all(a1 <= b0 + KERNEL_COINCIDENT for (_a0, b0), (a1, _b1) in zip(spans, spans[1:]))
+
+
+def _nominal_blade_z(q, w):
+    """The blade's Z extent about its controlled point for orientation q,
+    from the Q tip direction alone (no kernel): the same rule tool_outline's
+    _groove draws, at exact precision."""
+    from models.tool import Q_TIP_DIRECTION
+    dz = Q_TIP_DIRECTION[q][1]
+    return (0.0, w) if dz < 0 else (-w, 0.0) if dz > 0 else (-w / 2.0, w / 2.0)
+
+
+@pytest.mark.parametrize("q", [1, 2, 3, 4, 6, 8])
+@pytest.mark.parametrize("w,z_start,z_end", _PLANNED)
+def test_corner_plunges_match_the_nominal_q_offsets(q, w, z_start, z_end):
+    """Codex review of PR #73: the planner's own arithmetic, held at the
+    original 1e-9 with no kernel output in the comparison. The plunges, each
+    spanning the nominal blade for this Q, cover exactly z_end..z_start with no
+    gap and nothing outside."""
+    from planners.grooving_planner import GroovingPlanner
+    lo, hi = _nominal_blade_z(q, w)
+    spans = sorted((z + lo, z + hi) for z in
+                   GroovingPlanner().corner_plunge_positions(z_start, z_end, w, q))
     assert spans[0][0] == pytest.approx(z_end, abs=1e-9)
     assert spans[-1][1] == pytest.approx(z_start, abs=1e-9)
     assert all(a1 <= b0 + 1e-9 for (_a0, b0), (a1, _b1) in zip(spans, spans[1:]))
+    assert all(z_end - 1e-9 <= a and b <= z_start + 1e-9 for a, b in spans)

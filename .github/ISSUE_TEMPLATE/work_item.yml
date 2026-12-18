@@ -1,0 +1,51 @@
+name: Work item
+description: One piece of work for the team (team protocol r2). The owner labels it `ready`.
+title: "[F?] "
+body:
+  - type: input
+    id: plan
+    attributes:
+      label: Feature-plan row
+      description: The ID in docs/feature-plan/FEATURE_PLAN.md (for example F5), or "none".
+    validations:
+      required: true
+
+  - type: dropdown
+    id: classification
+    attributes:
+      label: Change classification
+      description: As defined in AGENTS.md. Motion-affecting and machine-control items go through the Gate.
+      options:
+        - Software-only
+        - Motion-affecting
+        - Machine-control
+    validations:
+      required: true
+
+  - type: textarea
+    id: goal
+    attributes:
+      label: Goal
+      description: What should be true when this is done, in the owner's words where possible.
+    validations:
+      required: true
+
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance
+      description: Checks that decide "done" before the Gate (tests, rs274, NX comparison, sim).
+    validations:
+      required: true
+
+  - type: textarea
+    id: gate
+    attributes:
+      label: Machine checks for the Gate
+      description: Only for motion-affecting or machine-control work. Air cuts first.
+
+  - type: textarea
+    id: overlap
+    attributes:
+      label: Known overlap
+      description: Other items or branches that rework the same files.

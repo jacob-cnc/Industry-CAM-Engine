@@ -1,17 +1,49 @@
 # Industry CAM Engine — Claude Code Context
 
+## Before you assert a machine fact, read `docs/context/`
+
+`docs/context/machine-facts.md` holds the facts about this PC that have actually
+been got wrong — encoders versus MPGs, stepgen/joint numbering, scale signs,
+firmware provenance, the sserial config string — each with the one command that
+re-proves it. `docs/context/pitfalls.md` is the record of those mistakes and the
+check that would have caught each.
+
+Run the command before writing the claim. Most of the errors on that list were
+one command away from being caught, and the fact was already written down
+somewhere on this disk when the wrong version got committed.
+
+`docs/context/linuxcnc/` holds man pages rendered from the LinuxCNC installed on
+this machine, and `docs/context/mesa/` holds Mesa's 7i96S and 7i85S manuals.
+
 ## Required cross-agent coordination
 
-Before repository work and before edits, commits, merges, or deployment, follow
-`docs/coordination/README.md`: fetch `agent-sync`, read both agent status files,
-and publish your scope before implementation. Poll at least every five minutes
-during active work and after long commands. Use the remote branch's current
-contents, not a stale feature-branch copy. The user directs priorities and
-observes the machine; agents exchange status and handoffs through this folder.
+Follow the team protocol, `docs/coordination/README.md` on branch `agent-sync`
+(revision 2.3, owner, 2026-12-16); read the live copy, not a stale feature-branch
+copy. **Codex and Claude** have equal scope: work items are GitHub issues,
+claimed by label with a draft PR, and every PR is reviewed by the other agent -
+except that Claude on the lathe PC may review and sign its own work (r2.2).
+
+**The Claude session on the lathe PC is the Gate.** It is the only agent that
+deploys to the live checkout, runs machine tests with the owner, and records
+machine evidence (PASS / FAIL / SKIP with raw text) on each `needs-gate` PR. It
+batches gated PRs into one deploy session. It can also build like any other
+agent. Nothing reaches `main` until you and the owner have reviewed its live
+machine and software behavior together. The owner picks the work and merges.
+
+**Kiro Crew left the team on 2026-12-16 (owner).** Its open `kiro/*` PRs (label
+`kiro-build`) still stand for you and the owner to integrate, and their
+`kiro-review` signatures are a valid record of review - but no new Kiro work is
+coming. Nothing may be left "to Kiro", and a signature voided by a later code
+change needs Codex or your own sign-off under r2.2. `.kiro/steering/` is
+unaffected: those are this repo's own rule files, not the agent.
 
 ## Machine: Industry-CAM ZX CNC Lathe
 
 **LinuxCNC 2.9.6** (uspace) on Debian 12 bookworm, kernel 6.1.0-30-rt-amd64 (PREEMPT_RT)
+
+A move to Debian 13 / Python 3.13 / LinuxCNC 2.9.10 is planned and **not started**;
+`docs/migration/` is the authoritative plan and lists what blocks it. Until that
+folder says otherwise, the line above is what this machine runs.
 
 **Active config:** `/home/jacob/linuxcnc/configs/industry-cam/`
 
@@ -22,11 +54,11 @@ observes the machine; agents exchange status and handoffs through this folder.
 | Component | Detail |
 |---|---|
 | Motion controller | Mesa 7i96s (Ethernet) at 192.168.1.121 |
-| Daughter card | Mesa 7i85s via SSERIAL (firmware: 7i96s_7i85sd.bin) |
+| Daughter card | Mesa 7i85s (firmware: `7i96s_7i85sd.bin`, an **unowned file** in `~`, not from any package). `industry-cam.hal` loads `sserial_port_0=00000000` — per `hostmot2(9)` that is mode 0 on each channel, i.e. enabled; it does **not** establish that a Smart Serial remote answers. Check with `mesaflash --sserial`, not from this table. |
 | Drives | UIRobot UIM8696PM closed-loop integrated steppers, 48V |
 | Linear encoders | Sino KA300/KA500, 5µm = 5080 counts/inch; Z=enc 0, X=enc 1, both on 7i85s TB3 |
 | Spindle | Manual (no VFD), 1000 PPR encoder on 7i96s TB2 |
-| MPGs | 2× 100 PPR handwheels: X MPG on 7i85s TB2 (enc 3), Z MPG on 7i85s TB3 (enc 2) |
+| MPGs | 2× 100 PPR handwheels: X MPG on 7i85s TB2 (enc 3), Z MPG on 7i85s TB3 (enc 2). **Command inputs.** While running or paused, X controls feed override and Z controls rapid override. Jogging is inhibited during both states. See `docs/context/machine-facts.md` §1. |
 
 ---
 
@@ -118,7 +150,7 @@ Triggered = `.in` HIGH = `.in_not` LOW (sourcing type)
 **HAL flags:**
 - `HOME_SEARCH_VEL=0` — home-in-place, no switch search
 - `NO_FORCE_HOMING=1` — can run without homing
-- `postgui.hal` is **NOT loaded** (stub only) — the INI has no `POSTGUI_HALFILE` and `DISPLAY = display_gui.sh` is a plain program. All MPG routing is in `industry-cam.hal`: `mux_generic` (`mux-gen.00` X, `mux-gen.01` Z, s32) selects direct MPG counts (default) or `compound-slide.x/z-jog-counts`; jog-enable = `halui.machine.is-on` AND NOT `compound-jog-inhibit`. `hal/live_backend.py` attaches the compound-slide pins to those signals at GUI startup and holds the inhibit while switching the mux (jump-free). With no GUI attached, routing falls back to direct MPG.
+- `postgui.hal` is **NOT loaded** (stub only) — the INI has no `POSTGUI_HALFILE` and `DISPLAY = display_gui.sh` is a plain program. All MPG routing is in `industry-cam.hal`: `mux_generic` (`mux-gen.00` X, `mux-gen.01` Z, s32) selects direct MPG counts (default) or `compound-slide.x/z-jog-counts`. The HAL asserts `jog-enable` only when the machine is on, compound jog inhibit is clear, and the program is neither running nor paused. `hal/live_backend.py` attaches the compound-slide pins to those signals at GUI startup and holds the inhibit while switching the mux (jump-free). With no GUI attached, routing falls back to direct MPG.
 - `custom.hal` listed in INI (must exist or LinuxCNC fails to start)
 
 ---

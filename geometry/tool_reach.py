@@ -57,9 +57,17 @@ def _contour_coords(profile):
 
 def _edges_of(coords):
     """The kernel edge of every contour piece coords[k] -> coords[k+1] (None for
-    zero length), built exactly like the finished part (zone_builder)."""
-    from geometry.zone_builder import edge_from_coords
-    return [edge_from_coords(a, b) for a, b in zip(coords, coords[1:])]
+    zero length), built exactly like the finished part (zone_builder).
+
+    "Zero length" is zone_builder's _ZERO_LENGTH (1e-7"), not only the exact
+    1e-10 edge_from_coords tests: a corner break that consumes its leg leaves
+    two coords ~6e-8 apart, and build123d 0.11 builds that as an edge with no
+    curve (Standard_NullObject "BRepAdaptor_Curve::No geometry" on any query)
+    where 0.10 answered. It has no direction to report; its end points are
+    its neighbours' ends, which report theirs (same rule as sample_outline)."""
+    from geometry.zone_builder import _ZERO_LENGTH, edge_from_coords
+    return [None if math.dist((a["x_radius"], a["z"]), (b["x_radius"], b["z"])) <= _ZERO_LENGTH
+            else edge_from_coords(a, b) for a, b in zip(coords, coords[1:])]
 
 
 def _unit(v):

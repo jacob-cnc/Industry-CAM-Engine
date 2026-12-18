@@ -5,11 +5,30 @@ machine safety, traceability, and verified behavior as primary requirements.
 
 ## Start Here
 
-Before any repository work and again before edits, commits, merges, or deployment,
-fetch and read the shared coordination branch as described in
-`docs/coordination/README.md`. Publish your scope there before implementation.
-Check it at least every five minutes during active work and after long commands.
-Do not rely on the copy in your feature branch being current.
+Follow the team protocol: `docs/coordination/README.md` on branch `agent-sync`
+(revision 2.3, owner, 2026-12-16). Read the live copy, not the one in your feature
+branch:
+
+```bash
+git fetch origin agent-sync && git show origin/agent-sync:docs/coordination/README.md
+```
+
+In short: **Codex and Claude** have equal scope. Work items are GitHub issues;
+claim one with your `claimed:<agent>` label and open a draft PR. Every PR is
+reviewed by the other agent, except that Claude on the lathe PC may review and
+sign its own work (r2.2). Claude on the lathe PC is the **Gate**: the only agent
+that deploys to the live checkout and records machine evidence, with the owner
+present. Nothing merges to `main` until the Gate and the owner have reviewed its
+live machine and software behavior; the owner merges. Check GitHub at the start
+of a session, before claiming, before pushing and before a deploy.
+
+**Kiro Crew left the team on 2026-12-16 (owner).** Its open `kiro/*` PRs still
+stand on their own branches for the Gate and the owner to integrate, and the
+`kiro-review` signatures on them are a valid record of review. But no new Kiro
+work is coming: nothing may be assigned or left "to Kiro", and a signature
+voided by a later code change has to be re-reviewed by Codex or self-signed by
+the Gate. `.kiro/steering/` is unaffected - those are this repo's own rule
+files, not the agent.
 
 Before substantial work, read:
 
@@ -47,12 +66,16 @@ decision policy.
 - `stepgen.00` drives Z / Joint 1.
 - `stepgen.01` drives X / Joint 0.
 - Linear encoder `encoder.00` is Z; `encoder.01` is X.
-- MPG encoder `encoder.02` is Z; `encoder.03` is X.
+- MPG inputs are commands. Z uses `encoder.02` and X uses `encoder.03`.
+  While running or paused, jogging is inhibited and the wheels control
+  rapid override (Z) and feed override (X). See [the routing checks](docs/context/machine-facts.md).
 - Spindle encoder is `encoder.04`.
 - X is diameter in the UI and G-code, but radius in geometry, validation, and
   raw machine coordinates.
-- The hardware E-stop input is connected, but the active HAL estop net does not
-  currently include `gpio.004`.
+- The active HAL routes `hm2_7i96s.0.gpio.004.in_not` to
+  `estop-latch.0.fault-in`. The latch output feeds `iocontrol.0.emc-enable-in`.
+  Verify the physical E-stop and reset behavior separately under the
+  [commissioning checks](docs/migration/procedure.md).
 - Home, limit, jog, and cycle switches are not yet commissioned.
 
 Never infer hardware mappings from numbering. Verify them against the current

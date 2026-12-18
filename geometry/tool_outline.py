@@ -142,13 +142,55 @@ def _ordered_edges(sk):
         else list(_faces_wire(sk).edges())
 
 
+# How far two sampled points may sit apart and still count as the same joint.
+# Sampled ends are the edges' own endpoints, so a sound chain joins to float
+# noise; anything above this is a broken chain, not rounding.
+_JOIN_TOL = 1e-6
+
+
+def _gap(a: Point, b: Point) -> float:
+    return abs(a[0] - b[0]) + abs(a[1] - b[1])
+
+
+def _reaches(p: Point, seg: List[Point]) -> float:
+    """How close p comes to either end of seg."""
+    return min(_gap(p, seg[0]), _gap(p, seg[-1]))
+
+
 def _polyline(edges) -> List[Point]:
-    pts: List[Point] = []
-    for e in edges:
-        seg = _sample_edge(e)
-        if pts and abs(pts[-1][0] - seg[0][0]) + abs(pts[-1][1] - seg[0][1]) > 1e-9:
+    """Points along a chain of edges, walked end to end.
+
+    Each edge is oriented by whichever of its own two ends continues the chain.
+    build123d does not promise that an edge is parameterised in the chain's
+    direction - for a closed outline the last arc can come back reversed, and
+    build123d 0.11 changed exactly that for arcs. Testing only the near end, or
+    trusting the stored direction for the first edge, splices that edge in
+    backwards: the ring then self-intersects at the closing corner and the drawn
+    insert is wrong (Shapely calls the polygon invalid).
+
+    Raises ValueError if the edges do not actually form a chain, rather than
+    drawing a tool outline with a jump across it.
+    """
+    segs = [_sample_edge(e) for e in edges]
+    if not segs:
+        return []
+
+    # Orient the first edge so the end that meets the second edge comes last.
+    if len(segs) > 1 and _reaches(segs[0][0], segs[1]) < _reaches(segs[0][-1], segs[1]):
+        segs[0] = segs[0][::-1]
+
+    pts: List[Point] = list(segs[0])
+    for seg in segs[1:]:
+        to_start, to_end = _gap(pts[-1], seg[0]), _gap(pts[-1], seg[-1])
+        if to_end < to_start:
             seg = seg[::-1]
-        pts.extend(seg if not pts else seg[1:])
+            to_start = to_end
+        if to_start > _JOIN_TOL:
+            raise ValueError(
+                "The insert outline came back as edges that do not join: the next edge "
+                f"starts {to_start:.6f} away from where the last one ended. The tool "
+                "cannot be drawn to scale.")
+        pts.extend(seg[1:])
     return pts
 
 

@@ -5,7 +5,9 @@
 
 These instructions are for when you have a new revision on the USB drive
 and want to update the Linux machine. This is NOT the first-time install —
-see README.md for that.
+see README.md for that. It is also **not** the operating-system migration:
+moving this PC to Debian 13 / Python 3.13 / LinuxCNC 2.9.10 is governed by
+`docs/migration/`, which replaces every step below for that one job.
 
 ---
 

@@ -10,6 +10,7 @@ Imports from: models/, tools/
 from dataclasses import dataclass
 from typing import List
 import logging
+import math
 
 from build123d import BuildSketch, BuildLine, Line, RadiusArc, ThreePointArc, make_face
 
@@ -271,6 +272,18 @@ def _compute_closure_coords(profile: ClosedProfile, stock: StockDef,
             # touch the arc there and pinch the face (kernel: not a face). The
             # strip is part material too (the part continues behind the dip).
             z_close = z_deep - _DIP_CLOSURE_MARGIN
+    # Nor may it stop short of the OPERATION depth (stock.z_end). build_zones
+    # protects the stock behind the operation from stock.z_end back; a closure
+    # above it leaves a band between the two that is neither part nor retained
+    # stock, and roughing cuts it. That happens when tool reach has bridged a
+    # dip (geometry/tool_reach.make_reachable: the dip is LEFT UNCUT) - the
+    # bridged contour ends at the end vertex, the operation depth is still the
+    # dip's - and roughing fed .013 into the uncut dip (test_arc_dip_closure).
+    # build123d 0.10 hid the band behind a doubled closure span that it built
+    # into a face anyway; the 0.11 fix that collapses that span exposed it.
+    # Closing at the operation depth makes part and retained stock meet.
+    if stock.z_end < z_close - 1e-10 and stock.z_end < profile_end_z - 1e-10:
+        z_close = stock.z_end
     if z_close < profile_end_z - 1e-10:
         # Segment 0: straight down from the end vertex to the deepest Z
         closure.append({
@@ -342,6 +355,13 @@ def edge_from_coords(current: dict, target: dict):
     return Line((cx, cz), (tx, tz))
 
 
+# Two outline coords this close describe no element at all (see sample_outline).
+# Matches _COINCIDENT in geometry/corner_breaks_od.py, and is far below anything
+# the machine can resolve: 1e-07" against a 5 micron (2e-04") encoder count.
+# Seen at 5.9e-08 - the corner solver leaving 0.8999999414 where it meant 0.9.
+_ZERO_LENGTH = 1e-7
+
+
 def sample_outline(coords: List[dict], per_inch: float = 200.0, min_arc_points: int = 16) -> List[list]:
     """Points (r, z) along the outline the coords describe, ON the kernel's
     own edges (edge_from_coords), one list per entry: [coords[0]] for entry 0,
@@ -362,14 +382,77 @@ def sample_outline(coords: List[dict], per_inch: float = 200.0, min_arc_points: 
         except ValueError:
             out.append(None)
             continue
+        start = (a["x_radius"], a["z"])
         end = (b["x_radius"], b["z"])
-        if edge is None or edge.geom_type.name == "LINE":
-            out.append([(a["x_radius"], a["z"]), end])
+        # A zero-length element has no curve to ask about. build123d 0.11 raises
+        # Standard_NullObject ("BRepAdaptor_Curve::No geometry") from .geom_type
+        # on one, where 0.10 answered; the whole preview then fell back to
+        # straight lines through the rows. These occur for real: a corner break
+        # that exactly consumes its leg leaves the two coords coincident. It
+        # draws as a point either way, so answer that without the kernel.
+        if edge is None or math.dist(start, end) <= _ZERO_LENGTH \
+                or edge.geom_type.name == "LINE":
+            out.append([start, end])
             continue
         n = max(min_arc_points, int(edge.length * per_inch))
         pts = [edge.position_at(k / n) for k in range(n + 1)]
         out.append([(p.X, p.Y) for p in pts[:-1]] + [end])
     return out
+
+
+# Collinearity is judged on the cross product relative to both span lengths, so
+# the test does not change meaning with part size.
+_COLLINEAR_REL = 1e-9
+
+
+def _collapse_retraced_spans(coords: List[dict]) -> List[dict]:
+    """The same ring with any span it travels twice travelled once.
+
+    `_compute_closure_coords` always closes profile_end -> (closure_x, z_end) ->
+    (closure_x, 0) -> profile_start. When the profile's own last segment is a
+    radial face that already reaches the closure line, that first closure leg
+    lies on top of it, running back the way the profile just came:
+
+        (0.40,0) -> (0.40,-0.50) -> (0.50,-0.50) -> (0.00,-0.50) -> (0.00,0)
+                                     x 0.40..0.50 at z=-0.50 travelled twice
+
+    The doubled span encloses no area, so the ring describes the same region
+    either way - but it is not a simple closed curve. build123d 0.10 built a
+    Face from it regardless; 0.11 rejects it ("Face can only be created with
+    closed wires"), because Wire.combine merges the doubled span and hands back
+    an open wire. That is not a kernel change: OCCT 7.8 and 7.9 return the same
+    open wire. The ring has always been malformed; only the check is new.
+
+    Dropping the shared vertex leaves (0.40,0) -> (0.40,-0.50) -> (0.00,-0.50)
+    -> (0.00,0): the same enclosed area as a simple curve.
+
+    Only straight spans are collapsed. An arc that doubled back would need its
+    own handling, and none is known to occur: the closure legs are all lines.
+    """
+    pts = list(coords)
+    collapsing = True
+    while collapsing and len(pts) > 3:
+        collapsing = False
+        for i in range(len(pts)):
+            n = len(pts)
+            a, b, c = pts[i], pts[(i + 1) % n], pts[(i + 2) % n]
+            # b and c carry the segments arriving AT them, so both must be lines.
+            if any(p.get("type") is not SegmentType.LINE for p in (b, c)):
+                continue
+            if any(abs(float(p.get("radius") or 0.0)) > 0.0 for p in (b, c)):
+                continue
+            into = (b["x_radius"] - a["x_radius"], b["z"] - a["z"])
+            back = (c["x_radius"] - b["x_radius"], c["z"] - b["z"])
+            len_into, len_back = math.hypot(*into), math.hypot(*back)
+            if len_into == 0.0 or len_back == 0.0:
+                continue
+            cross = into[0] * back[1] - into[1] * back[0]
+            dot = into[0] * back[0] + into[1] * back[1]
+            if abs(cross) <= _COLLINEAR_REL * len_into * len_back and dot < 0.0:
+                del pts[(i + 1) % n]       # b is travelled to and straight back
+                collapsing = True
+                break
+    return pts
 
 
 def _build_face_from_coords(coords: List[dict], profile: ClosedProfile, *, closed: bool = True) -> object:
@@ -387,6 +470,8 @@ def _build_face_from_coords(coords: List[dict], profile: ClosedProfile, *, close
     Quadrant arc segments (Q / -Q) are true circular quarters (ThreePointArc);
     see geometry/arc_entry.py.
     """
+    if closed:
+        coords = _collapse_retraced_spans(coords)
     with BuildSketch() as sketch:
         with BuildLine() as contour:
             if not coords:
