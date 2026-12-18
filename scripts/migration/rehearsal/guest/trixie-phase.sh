@@ -113,9 +113,9 @@ kit-interrupt)   # kit-interrupt ROOT : kill dpkg mid-install, then the document
     rc=$?
     tail -3 "$E/kit-interrupt-3.log" | tee -a "$E/kit-interrupt.txt"
     if [ "$rc" != 0 ]; then
-        gap "after an interrupted kit install, the documented recovery (dpkg --configure -a, re-run) is not enough: $(sudo dpkg --audit 2>&1 | grep -E '^ [a-z0-9]' | awk '{print $1}' | tr '\n' ' ')needs reinstalling and install-offline.sh refuses while dpkg --audit is not empty"
+        gap "after an interrupted kit install, the documented recovery (dpkg --configure -a, re-run) is not enough: $(sudo dpkg --audit 2>&1 | grep -B1 -A3 'reinstalled' | grep -E '^ [a-z0-9]' | awk '{print $1}' | sort -u | tr '\n' ' ')needs reinstalling and install-offline.sh refuses while dpkg --audit is not empty"
         echo "--- REHEARSAL REMEDY (not reviewed): dpkg -i the half-installed packages from the kit pool, then re-run" | tee -a "$E/kit-interrupt.txt"
-        for p in $(sudo dpkg --audit 2>&1 | grep -E '^ [a-z0-9]' | awk '{print $1}' | sed 's/:amd64$//'); do
+        for p in $(sudo dpkg --audit 2>&1 | grep -E '^ [a-z0-9]' | awk '{print $1}' | sed 's/:amd64$//' | sort -u); do
             deb=$(ls "$KIT"/apt/repo/pool/"${p}"_*.deb 2>/dev/null | head -1)
             echo "  $p -> ${deb:-NOT IN KIT}" | tee -a "$E/kit-interrupt.txt"
             [ -n "$deb" ] && sudo dpkg -i "$deb" >>"$E/kit-interrupt-remedy.log" 2>&1

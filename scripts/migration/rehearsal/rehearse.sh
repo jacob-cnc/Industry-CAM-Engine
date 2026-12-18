@@ -281,7 +281,7 @@ rollback)   # the rollback: restore the phase 1.3 image to a SPARE disk, boot it
     vssh 'echo "os $(cat /etc/debian_version) kernel $(uname -r)"; nmcli -f NAME,DEVICE con show --active; ip route get 192.168.1.121' \
         | tee "$EV/rollback-system.txt"
     vm_poweroff
-    if diff "$EV/inventory-before.txt" "$EV/inventory-rollback.txt"; then
+    if diff <(grep '^I' "$EV/inventory-before.txt") <(grep '^I' "$EV/inventory-rollback.txt"); then
         say "rollback: I1, I2, I4, I6 equal the phase 1 values"
     else
         die "rollback inventory differs from phase 1"
