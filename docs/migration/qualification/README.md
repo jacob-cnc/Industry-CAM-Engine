@@ -29,6 +29,15 @@ folder is corrected.
   realtime, HAL, Mesa or motion result.
 - D2 (the deployment commit) is still deferred. Nothing here assumes a D2 value.
 
+## To reconcile when this folder is integrated
+
+`procedure.md` 7.6 and `blockers.md` S1 describe acceptance as a comparison against
+`~/.latency` = 74097 ns, and put the whole latency step at 7.6. If the owner adopts
+[latency.md](latency.md), both need rewording: 74097 ns becomes a historical record,
+the comparison is against the Bookworm baseline measured under the same protocol,
+and the L5 controller soak moves after 7.8. Those files are left alone here because
+other work packages hold sections of them.
+
 ## Evidence labels
 
 Following `AGENTS.md`: **Observed** (seen directly), **Verified** (repeatable

@@ -46,8 +46,10 @@ pre-deploy branch and SHA, and backs up `tool.tbl` and `industry-cam.var`.
 | C5 | Phases 2–5 | `procedure.md` checks; I13, I15, I16 as expected |
 | C6 | Phase 6 | Restore, venv, provenance; I1–I5, I9, I10, I14 |
 | C7 | Phase 7.1–7.5 | As written |
-| C8 | Phase 7.6 latency | L1–L5 under the same protocol; verdict per §5 |
-| C9 | Phase 7.7–7.12 | Mapping, E-stop, scales, MPG inputs, spindle, cycle inputs, all with drives isolated |
+| C8 | Phase 7.6 latency | L1–L4 under the same protocol, LinuxCNC down; **preliminary** verdict per [latency.md](latency.md) §5 before continuing |
+| C9 | Phase 7.7–7.8 | Board, route and bitfile with LinuxCNC down; then owner reconfirms inhibition, first controller start, startup logs and HAL |
+| C9a | L5 soak | Only after C9 passes. Final latency verdict over L1–L5 before 7.9 |
+| C9b | Phase 7.9–7.12 | E-stop, scales, MPG inputs, spindle, cycle inputs, all with drives isolated |
 | C10 | Phase 7.13–7.16 | Suite, architecture by identity, 23-program R2, interpreter and HAL review |
 | C11 | Phase 8 | Migrated image taken; session note and doc updates in one PR |
 

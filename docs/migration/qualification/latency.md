@@ -66,28 +66,32 @@ copy either note.
 
 ## 4. Runs
 
-Every run: LinuxCNC **not** running, **no pytest** on the machine, owner present.
+**L1–L4:** LinuxCNC **not** running, **no pytest** on the machine, owner present.
+**L5** is the only run with LinuxCNC up, and it has its own preconditions below.
 The 2026-11-09 note records that a latency test running alongside the test suite
 froze this PC, and the coordination rules forbid background pollers. So each load
-below is a single bounded foreground job with a time limit, and a freeze is a
-result to record, not a reason to retry.
+is a single bounded foreground job, and a freeze is a result to record, not a
+reason to retry.
 
 | Run | Tool | Duration | Load |
 |---|---|---|---|
 | L1 | `latency-histogram --nobase --servo 2000000 --sbinsize 2500 --sbins 200 --text "L1 idle <OS>"` | 20 min | Logged-in desktop, nothing else open |
 | L2 | same, note "L2 GUI" | 20 min | Industry CAM GUI open via the offline launcher, preview visible, no generation |
-| L3 | same, note "L3 CAM" | until the job ends, at least 15 min | One foreground `timeout 30m` run of `scripts/regression/regen.py` over the 14 repository corpus programs, into a scratch directory, with the captured live table. This is the same Generate work the operator triggers, without the test suite |
-| L4 | `latency-test 2ms` (one 2 ms thread) | 10 min | Idle. Gives a `latency-test` figure at the machine's own period for the record. Move `~/.latency` aside first and restore it afterwards |
-| L5 | LinuxCNC up, **drives isolated, machine OFF or E-stopped**, no program | 30 min | Idle controller. Before and after, one-shot: `halcmd show pin hm2_7i96s.0.packet-error` (covers `-level` and `-exceeded`) and the board's io-error pin (`hm2_eth(9)` names it `io-error` in prose; take the exact name from the listing below). Afterwards: `grep -c 'error finishing read' /tmp/lcnc_gui.log ~/linuxcnc_print.txt 2>/dev/null` and `journalctl -k -b --no-pager \| grep -ci hm2` |
+| L3 | same, note "L3 CAM" | the job's length | A **fixed workload**: `K` consecutive passes of `scripts/regression/regen.py` over the 14 repository corpus programs, as one foreground command under `timeout 45m`, into a scratch directory, with the captured live table. `K` is set on Bookworm so the job lasts at least 15 min, recorded, and reused unchanged on Trixie |
+| L4 | `latency-test 2ms` (one 2 ms thread) | 10 min | Idle. A `latency-test` figure at the machine's own period, for the record. Move `~/.latency` aside first and restore it afterwards |
+| L5 | LinuxCNC up, no program | 30 min | See below |
+
+**L3 duration.** The workload, not the clock, is what must match. Record the job's
+wall time on both systems. On Bookworm, a job shorter than 15 min means `K` was too
+small: raise it and repeat before the baseline is accepted. On Trixie, the same `K`
+finishing sooner is expected on a faster stack and is valid; the histogram covers
+the whole job either way. A job ended by the `timeout` is **incomplete**, not a
+result.
 
 L1–L3 use `latency-histogram` because it reports the servo thread alone at the real
 period and keeps the distribution, not just one maximum. Save a screenshot of the
 histogram window at the end of each run and copy the max/min/sdev figures into the
-evidence record. L5 is the only run that exercises the hm2_eth packet path, which a
-plain latency test does not.
-
-Pin names in L5 are as `hm2_eth(9)` documents them; confirm with
-`halcmd show pin hm2_7i96s.0 | grep -i error` the first time and use what is there.
+evidence record.
 
 Bin settings: `histobins` compiles in at most 200 bins (`availablebins = 200` in
 `src/hal/components/histobins.comp`, v2.9.6). The default 100 ns bins span 20 µs in
@@ -95,19 +99,57 @@ total; 2.5 µs bins span 500 µs, so a 200 µs excursion lands in a bin instead 
 undisplayed overflow. The reported maximum is what goes in the verdict either way.
 If the tool refuses the setting, reduce `--sbins` and record what was used.
 
+### L5 · controller soak, and what it can and cannot show
+
+**Precondition on Trixie:** run L5 only after 7.7 (board, route and bitfile, LinuxCNC
+down) and the 7.8 prerequisites (owner reconfirms independent physical inhibition;
+startup logs and active HAL inspected) have passed. L5 must never be the first
+controller start on the new platform. On Bookworm (B6) the controller is already
+commissioned; the same inhibition applies. Drives isolated, machine OFF or E-stopped,
+no program loaded.
+
+Record the start and end times. At start and end, one-shot only:
+`halcmd show pin hm2_7i96s.0 | grep -i error` (packet-error, packet-error-level,
+packet-error-exceeded and the board's io-error pin; use the names listed). After the
+end: `journalctl -k --since "<start>" --until "<end>" --no-pager`, and the LinuxCNC
+print and GUI log files for this session, each confirmed readable and covering the
+interval.
+
+`hm2_eth(9)` describes these pins as **current values**: `packet-error` is true only
+in the cycle that saw an error, and `packet-error-level` decays in error-free
+cycles. So start and end samples **cannot** establish that no transient packet loss
+occurred in between, and L5 does not claim that. What L5 can establish:
+
+- no persistent error state at the end (`packet-error-exceeded` false, io-error
+  false, level read and recorded);
+- no hm2 error message (for example `error finishing read`) in logs that were
+  readable and covered the whole interval;
+- no watchdog bite or controller fault.
+
+A missing, unreadable or incomplete log makes L5 **incomplete**. It is never read as
+zero errors. Proving zero transient loss would need a HAL counter latched over the
+interval, which this protocol does not add (and which would be a HAL change); the
+no-polling rule stands.
+
 **Run the whole set on Bookworm first**, during the last Bookworm session (stage
 B6 in [operator-checklist.md](operator-checklist.md)), so the baseline exists under
-this protocol before anything is erased. Then the same set on Trixie at 7.6.
+this protocol before anything is erased. On Trixie, L1–L4 run at 7.6 and L5 after
+7.8's prerequisites, as above.
 
 ## 5. Proposed acceptance criteria · OWNER DECISION REQUIRED
 
 Per run, compare Trixie's servo max jitter `T` with Bookworm's `B` for the same run.
 
+**Two decision points.** At 7.6, a **preliminary verdict** from L1–L4: REJECT stops
+there; PASS or an owner-accepted REVIEW allows 7.7 and 7.8. After 7.8, L5 runs and
+the **final verdict** is taken over L1–L5 before 7.9.
+
 | Verdict | Condition | Action |
 |---|---|---|
-| **REJECT** | Any run `T ≥ 200 µs` (the DPLL margin, §2); or L5 shows any `error finishing read`, a non-zero `packet-error-level` at the end, `packet-error-exceeded`, an io error or a watchdog bite; or the machine freezes; or §3 shows the RT thread not on CPU 2–3 | Stop at 7.6. Rollback per [inventory-and-rollback.md](inventory-and-rollback.md) |
+| **REJECT** | Any of L1–L4 `T ≥ 200 µs` (the DPLL margin, §2); or in L5 any logged hm2 error in the interval, `packet-error-exceeded` or io-error at the end, a watchdog bite or controller fault; or the machine freezes; or §3 shows the RT thread not on CPU 2–3 | Stop (at 7.6 for L1–L4, before 7.9 for L5). Rollback per [inventory-and-rollback.md](inventory-and-rollback.md) |
 | **REVIEW** | No REJECT, and some run has `T > 1.25 × B` **and** `T − B > 15 µs` | Owner decides with the histograms. Default is rollback unless the owner accepts in writing |
-| **PASS** | No REJECT, no REVIEW | Continue to 7.7 |
+| **INCOMPLETE** | A run ended by its timeout, L5 logs missing or unreadable, or §3 conditions not matched | Not a PASS. Repeat that run once; still incomplete means stop |
+| **PASS** | No REJECT, REVIEW or INCOMPLETE | Continue (7.7 after the preliminary verdict; 7.9 after the final) |
 
 Reasoning, for the owner to accept or change:
 

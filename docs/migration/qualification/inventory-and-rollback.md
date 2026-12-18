@@ -55,7 +55,7 @@ it; none of them is waived by a later PASS.
 - Z1 and the three packets have not all recorded a verdict (B1).
 
 **After installing (restore the image):**
-- Latency verdict REJECT, or REVIEW not accepted in writing by the owner.
+- Latency verdict REJECT, REVIEW not accepted in writing by the owner, or INCOMPLETE after its one repeat.
 - Any I-row with rule **=** differs, and the difference cannot be corrected from the
   verified archive in the same session.
 - 7.7–7.12: any mapping, E-stop latch or feedback check FAIL. A SKIP on a required
