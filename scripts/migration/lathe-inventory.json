@@ -74,8 +74,6 @@
      "note": "Everything else on the Desktop, loose files and folders, including the installer copy with SHA256SUMS and .sign. The three named folders are their own items."},
     {"id": "home.convlathe", "root": "home", "path": ".convlathe", "kind": "tree", "class": "conditional", "restore": "copy", "max_bytes": 2147483648,
      "note": "Default Conversational-Lathe data home (recovery and settings). CONVLATHE_HOME can move it, and jobs and NGC can be saved anywhere: declare those with --extra. Its venv is rebuilt separately, never copied."},
-    {"id": "home.convlathe-install-record", "root": "home", "path": ".local/share/convlathe/install-record.json", "kind": "file", "class": "conditional", "restore": "evidence",
-     "note": "Conversational-Lathe installer record (prefix, source, venv). Checked by the convlathe section below."},
     {"id": "home.config-backup-0517", "root": "home", "path": "linuxcnc/configs/industry-cam-backup-2026-05-17", "kind": "tree", "class": "optional", "restore": "evidence", "max_bytes": 1073741824},
     {"id": "home.config-preintegration", "root": "home", "path": "linuxcnc/configs/industry-cam.pre-integration-2026-11-10", "kind": "tree", "class": "optional", "restore": "evidence", "max_bytes": 1073741824},
 
@@ -101,10 +99,12 @@
     "note": "Every absolute path in scripts/regression/corpus.txt is a regression input that exists nowhere else."
   },
   "convlathe": {
-    "record": ".local/share/convlathe/install-record.json",
-    "install_evidence": [".local/share/convlathe", ".convlathe", ".local/bin/convlathe"],
+    "default_prefix": ".local",
+    "record": "share/convlathe/install-record.json",
+    "prefix_evidence": ["share/convlathe", "bin/convlathe"],
+    "data_default": ".convlathe",
     "env": ["CONVLATHE_PREFIX", "CONVLATHE_HOME"],
-    "note": "Per Conversational-Lathe e17764d docs/install.md and packaging/linux/install.sh (Codex review, PR #72). There is no fixed checkout path: bundle, snapshot and editable installs differ. Every absolute path the record or the environment names must be covered, declared with --extra / --extra-checkout, or passed as --reviewed-path."
+    "note": "Per Conversational-Lathe e17764d packaging/linux/install.sh 19-23, 115-116 and convlathe/environment.py 69-85 (Codex review, PR #72): the record is PREFIX/share/convlathe/install-record.json with the venv beside it, default prefix ~/.local. Each prefix in use (default, $CONVLATHE_PREFIX, --convlathe-prefix) with an install gets its record captured as convlathe.record.NN, which must be valid JSON. Every absolute path in a record or the environment must be covered, declared with --extra / --extra-checkout (checkout ROOT), or passed as --reviewed-path. Venvs are never copied, anywhere."
   },
   "git": {
     "class": "mandatory",

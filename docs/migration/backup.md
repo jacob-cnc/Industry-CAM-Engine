@@ -33,7 +33,7 @@ checkout, `PYTHONPATH` and the user site out of it.
 | Regression inputs | every absolute path in `scripts/regression/corpus.txt` (nine Desktop files today) as its own item | mandatory |
 | Operator programs | `~/linuxcnc/nc_files`, `~/Desktop/CNC Program Files` | conditional |
 | Other Desktop material | `BACKUP linuxcnc`, `Kiro LinuxCNC`, and everything else on the Desktop (loose files and folders, including the installer copy) | conditional |
-| Conversational-Lathe | default data home `~/.convlathe`, the installer record `~/.local/share/convlathe/install-record.json`, and every path that record or `CONVLATHE_PREFIX` / `CONVLATHE_HOME` names (see below). Its venv is rebuilt, never copied. | conditional, reconciled |
+| Conversational-Lathe | default data home `~/.convlathe`, the install record under each prefix in use, and every path a record or `CONVLATHE_HOME` names (see below). Its venv is rebuilt, never copied. | conditional, reconciled |
 | Logs and history | `linuxcnc_debug.txt`, `linuxcnc_print.txt`, `gmoccapy.log`, `qtvcp.log`, `gladevcp.log`, `.machine_log_history`, `.axis_mdi_history`, `autosave.halscope` | optional |
 | Host settings | hostname, hosts, fstab, apt sources, udev rules, `sshd_config` and drop-ins, `~/.ssh/authorized_keys` | mandatory / conditional |
 | Older trees | `industry-cam-backup-2026-05-17`, `industry-cam.pre-integration-2026-11-10` | optional |
@@ -199,8 +199,8 @@ it to the script after the output directory:
 ~~~bash
 CONFIG_DIR=… bash capture-lathe-state.sh "$EXTERNAL_DIR" \
     --extra /home/jacob/jobs-elsewhere \
-    --extra-checkout /home/jacob/src/Conversational-Lathe \
-    --reviewed-path /home/jacob/.local/opt/convlathe
+    --convlathe-prefix /opt/convlathe \
+    --extra-checkout /home/jacob/src/Conversational-Lathe
 ~~~
 
 - `--extra PATH` copies a file or tree (no size cap) as a **mandatory**
@@ -213,29 +213,39 @@ CONFIG_DIR=… bash capture-lathe-state.sh "$EXTERNAL_DIR" \
   keep (an install prefix rebuilt by the installer, for instance). It is
   recorded in the manifest.
 
-**Conversational-Lathe** (per its installer at
-[e17764d](https://github.com/jacob-cnc/Conversational-Lathe/blob/e17764d/docs/install.md#L39-L62),
-reviewed by Codex on PR #72): there is no fixed checkout path, since bundle,
-snapshot and editable installs differ, and `CONVLATHE_PREFIX` and
-`CONVLATHE_HOME` move the install and its recovery and settings data. Jobs and
-NGC can be saved anywhere. The capture therefore:
+**Conversational-Lathe** (per its installer at e17764d,
+[`install.sh` 19–23, 115–116](https://github.com/jacob-cnc/Conversational-Lathe/blob/e17764d/packaging/linux/install.sh#L19-L23)
+and [`environment.py` 69–85](https://github.com/jacob-cnc/Conversational-Lathe/blob/e17764d/convlathe/environment.py#L69-L85),
+reviewed by Codex on PR #72): the installer writes
+`$CONVLATHE_PREFIX/share/convlathe/install-record.json` with the venv beside
+it (default prefix `~/.local`). The record is `doctor` JSON, with
+`package_dir`, `python_executable` and `data_dir` nested under `inventory`.
+There is no fixed checkout; for an editable install `package_dir` is a
+subdirectory of the checkout. `CONVLATHE_HOME` moves recovery and settings
+data, and jobs and NGC can be saved anywhere. The capture therefore:
 
-- treats Conversational-Lathe as installed if `~/.local/share/convlathe`,
-  `~/.convlathe` or `~/.local/bin/convlathe` exists, and then requires
-  `install-record.json` to be present, non-empty and valid JSON; anything else
-  is INCOMPLETE until reconciled (its installer tolerates a failed `doctor`,
-  so a missing record is possible);
-- collects every absolute path in that record and in `CONVLATHE_PREFIX` /
-  `CONVLATHE_HOME` if set, and makes the capture INCOMPLETE for each one that
-  exists and is not covered by the inventory, an `--extra`, an
-  `--extra-checkout` or a `--reviewed-path`. A git checkout is named as such.
-  Virtual environments are noted and skipped, never copied. System paths
-  (`/usr`, `/bin`, `/lib`) are ignored;
+- checks every prefix in use: the default, `$CONVLATHE_PREFIX` if set, and
+  each `--convlathe-prefix PATH`. A prefix with `share/convlathe` or
+  `bin/convlathe` is an install; its record is captured as its own
+  **mandatory** `convlathe.record.NN` item and must be present, non-empty
+  and valid JSON, even if the prefix is also an `--extra`. Both a default and
+  a custom install are kept when both exist. Its installer tolerates a failed
+  `doctor`, so a missing record is possible: reconcile it first;
+- makes the capture INCOMPLETE when `~/.convlathe` exists but no install is
+  found under any known prefix (pass `--convlathe-prefix`);
+- collects every absolute path in each record and in `CONVLATHE_HOME`, and
+  makes the capture INCOMPLETE for each existing one that is not covered by
+  the inventory, an `--extra`, an `--extra-checkout` or a `--reviewed-path`.
+  A path inside a git checkout must be covered by `--extra-checkout` **of the
+  checkout root**, so local work outside the package is kept. The prefix
+  itself needs no backup: the installer rebuilds it;
+- never copies a virtual environment, from any tree (a directory holding
+  `pyvenv.cfg` is skipped and noted). System paths (`/usr`, `/bin`, `/lib`)
+  are ignored;
 - cannot see job folders that nothing records. Ask the owner where jobs and
   NGC are saved and pass each folder outside the Desktop with `--extra`.
 
-For an editable install, the source checkout's local work exists nowhere
-else: pass it with `--extra-checkout`. A bundle install needs no checkout.
+A bundle or snapshot install needs no checkout.
 
 ## Size limits
 

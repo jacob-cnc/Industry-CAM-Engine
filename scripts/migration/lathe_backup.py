@@ -316,8 +316,19 @@ class Capturer:
 
         total = 0
         excluded = {src / e for e in exclude}
+        if (src / "pyvenv.cfg").exists():
+            res.status = "ok"
+            res.detail.append(f"{src} is a virtual environment: rebuilt, never copied")
+            self.warnings.append(f"{res.id}: {src} is a virtual environment; not copied")
+            return
         for dirpath, dirnames, filenames in os.walk(src, onerror=onerror, followlinks=False):
-            dirnames[:] = sorted(d for d in dirnames if Path(dirpath) / d not in excluded)
+            venvs = [d for d in dirnames if (Path(dirpath) / d / "pyvenv.cfg").is_file()
+                     and not (Path(dirpath) / d).is_symlink()]
+            for d in venvs:
+                res.detail.append(f"{Path(dirpath) / d}: virtual environment, not copied")
+                self.warnings.append(f"{res.id}: skipped virtual environment {Path(dirpath) / d}")
+            dirnames[:] = sorted(d for d in dirnames
+                                 if Path(dirpath) / d not in excluded and d not in venvs)
             for name in dirnames:
                 p = Path(dirpath) / name
                 if p.is_symlink():
@@ -566,41 +577,71 @@ class Capturer:
                              cls="mandatory")
 
     def check_convlathe(self, reviewed: list[str], extras: list[str], checkouts: list[str],
-                        environ: dict | None = None):
-        """Conversational-Lathe has no fixed checkout, and CONVLATHE_PREFIX /
-        CONVLATHE_HOME move its install and data. Every absolute path its
-        install record (or the capture's environment) names must be covered by
-        the inventory, declared with --extra / --extra-checkout, or explicitly
-        marked reviewed. Its venv is never copied."""
+                        prefixes: list[str] | None = None, environ: dict | None = None):
+        """Conversational-Lathe's installer writes its record at
+        $CONVLATHE_PREFIX/share/convlathe/install-record.json (default prefix
+        ~/.local), with the venv beside it. There is no fixed checkout, and
+        CONVLATHE_HOME moves recovery and settings data. For every prefix in
+        use (default, $CONVLATHE_PREFIX, --convlathe-prefix) that shows an
+        install, the record is captured as its own evidence item and must be
+        valid; every absolute path it or the environment names must then be
+        covered, declared or reviewed. A path inside a git checkout is
+        reconciled at the checkout root. Venvs are never copied."""
         spec = self.inv.get("convlathe")
         if not spec:
             return
         home = self.roots["home"]
         environ = os.environ if environ is None else environ
-        evidence = [home / e for e in spec.get("install_evidence", []) if (home / e).exists()]
-        record_path = home / spec["record"]
+        prefs: list[Path] = [home / spec["default_prefix"]]
+        if environ.get("CONVLATHE_PREFIX"):
+            prefs.append(Path(environ["CONVLATHE_PREFIX"]))
+        prefs += [Path(x) for x in prefixes or []]
+        seen, ordered = set(), []
+        for pr in prefs:
+            if pr not in seen:
+                seen.add(pr)
+                ordered.append(pr)
         candidates: dict[str, str] = {}
         for var in spec.get("env", []):
             if environ.get(var):
                 candidates[environ[var]] = f"${var}"
-        if evidence or record_path.exists():
-            try:
-                record = json.loads(record_path.read_text(encoding="utf-8"))
-                if not isinstance(record, dict) or not record:
-                    raise ValueError("empty or not an object")
-            except FileNotFoundError:
-                self.reasons.append(
-                    f"Conversational-Lathe is installed ({', '.join(str(e) for e in evidence)}) "
-                    f"but {record_path} is missing: reconcile its prefix, source and data paths "
-                    f"before capture")
-                record = None
-            except (OSError, ValueError) as e:
-                self.reasons.append(f"Conversational-Lathe install record {record_path} is "
-                                    f"unusable ({e}): reconcile before capture")
-                record = None
+        installs, records = [], []
+        for n, pr in enumerate(ordered):
+            rec = pr / spec["record"]
+            evidence = [pr / e for e in spec["prefix_evidence"] if (pr / e).exists()]
+            if not evidence and not os.path.lexists(rec):
+                continue
+            installs.append(str(pr))
+            item = {"id": f"convlathe.record.{n:02d}", "class": "mandatory", "kind": "file",
+                    "root": "extra", "path": str(rec), "restore": "evidence"}
+            res = self._new(item, rec)
+            self._capture_file(res, rec, f"files/convlathe/{n:02d}/{rec.name}")
+            record = None
+            if res.status == "ok":
+                try:
+                    record = json.loads((self.dest / f"files/convlathe/{n:02d}/{rec.name}")
+                                        .read_text(encoding="utf-8"))
+                    if not isinstance(record, dict) or not record:
+                        raise ValueError("empty or not a JSON object")
+                except ValueError as e:
+                    res.status = "invalid"
+                    res.detail.append(f"{rec}: {e}")
+                    record = None
+            if res.status != "ok":
+                res.detail.append("Conversational-Lathe is installed under this prefix but its "
+                                  "install record is unusable: reconcile its install, source and "
+                                  "data paths before capture (its installer tolerates a failed doctor)")
+            self._judge(res)
+            self.items.append(res)
+            records.append(str(rec))
             if record is not None:
                 for key, val in _abs_strings(record):
-                    candidates.setdefault(val, f"install-record {key}")
+                    candidates.setdefault(val, f"{rec.name} {key}")
+        data_home = home / spec["data_default"]
+        if data_home.exists() and not installs:
+            self.reasons.append(
+                f"Conversational-Lathe data exists at {data_home} but no install was found under "
+                f"{', '.join(str(p) for p in ordered)}: pass its prefix with --convlathe-prefix")
         covered = [home / i["path"] for i in self.inv["items"] if i["root"] == "home"]
         covered += [self.roots["config"]] + [Path(x) for x in extras + checkouts + reviewed]
         unresolved, notes = [], []
@@ -611,19 +652,29 @@ class Capturer:
             if _is_venv(p):
                 notes.append(f"{val} ({why}): virtual environment, rebuilt not copied")
                 continue
-            if any(p == c or c in p.parents for c in covered):
+            if val in records or val in installs:
+                # A prefix with a captured record is reconciled through that
+                # record; the prefix itself is rebuilt by the installer.
                 continue
             if not p.exists():
                 notes.append(f"{val} ({why}): does not exist on this system")
                 continue
-            hint = " (a git checkout: use --extra-checkout)" if (p / ".git").exists() else ""
-            unresolved.append(f"{val} ({why}){hint}")
+            root = _git_root(p)
+            if root is not None:
+                if root in [Path(c) for c in checkouts]:
+                    continue
+                unresolved.append(f"{val} ({why}) is inside the git checkout {root}: "
+                                  f"use --extra-checkout {root}")
+                continue
+            if any(p == c or c in p.parents for c in covered):
+                continue
+            unresolved.append(f"{val} ({why})")
         for u in unresolved:
             self.reasons.append(f"Conversational-Lathe path not covered: {u}. Declare it with "
                                 f"--extra/--extra-checkout, or --reviewed-path if it holds nothing to keep")
-        self.convlathe = {"install_evidence": [str(e) for e in evidence],
-                          "record": str(record_path), "paths": candidates,
-                          "notes": notes, "reviewed": reviewed}
+        self.convlathe = {"prefixes_checked": [str(p) for p in ordered], "installs": installs,
+                          "records": records, "paths": candidates, "notes": notes,
+                          "reviewed": reviewed}
 
     # -- finish ----------------------------------------------------------------
     def finalize(self, failed: list[str]) -> dict:
@@ -699,8 +750,18 @@ def _abs_strings(obj, key=""):
         yield key, obj
 
 
+def _git_root(p: Path) -> Path | None:
+    """The working-tree root containing p, if any (a .git dir or file)."""
+    for q in (p, *p.parents):
+        if (q / ".git").exists():
+            return q
+        if q == q.parent:
+            break
+    return None
+
+
 def _is_venv(p: Path) -> bool:
-    return any((q / "pyvenv.cfg").exists() for q in (p, *list(p.parents)[:3]))
+    return any((q / "pyvenv.cfg").is_file() for q in (p, *p.parents))
 
 
 def _utf8(s: str) -> bool:
@@ -733,7 +794,8 @@ def cmd_capture(a) -> int:
         cap.capture_corpus()
         cap.capture_git()
         cap.capture_extras(a.extra or [], a.extra_checkout or [])
-        cap.check_convlathe(a.reviewed_path or [], a.extra or [], a.extra_checkout or [])
+        cap.check_convlathe(a.reviewed_path or [], a.extra or [], a.extra_checkout or [],
+                            a.convlathe_prefix or [])
         m = cap.finalize(a.failed or [])
     finally:
         os.umask(old)
@@ -1015,7 +1077,7 @@ def verify(path: Path, inventory: dict, inventory_sha: str, require_sidecar=Fals
 
     require("git.state", inventory["git"]["class"], "git state")
     for iid, it in items.items():
-        if iid.startswith(("extra.", "extra-git.")):
+        if iid.startswith(("extra.", "extra-git.", "convlathe.record.")):
             require(iid, "mandatory", f"declared extra {it.get('path')}")
     for f in ("git/head.json", "git/status-porcelain-v2.txt", "git/staged.diff",
               "git/unstaged.diff", "git/all-refs.bundle", "git/stash.txt", "git/unpushed.txt"):
@@ -1326,6 +1388,8 @@ def build_parser() -> argparse.ArgumentParser:
                    help="reconciled extra file or tree to capture (mandatory once named)")
     c.add_argument("--extra-checkout", action="append", metavar="PATH",
                    help="extra git checkout: capture its full git state")
+    c.add_argument("--convlathe-prefix", action="append", metavar="PATH",
+                   help="a nondefault Conversational-Lathe install prefix (CONVLATHE_PREFIX)")
     c.add_argument("--reviewed-path", action="append", metavar="PATH",
                    help="path named by the Conversational-Lathe record, reviewed as holding nothing to keep")
     c.set_defaults(func=cmd_capture)

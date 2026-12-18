@@ -91,8 +91,14 @@ def make_machine(base: Path) -> dict:
     _w(home / "Desktop/CNC Program Files/other.json", "{}")
     _w(home / "linuxcnc/nc_files/part.ngc", "G0 X1\nM2\n")
     _w(home / ".convlathe/jobs/job1.json", "{}")
-    _w(home / ".local/share/convlathe/install-record.json",
-       json.dumps({"mode": "bundle", "home": str(home / ".convlathe")}))
+    # Default-prefix bundle install, shaped like the installer's doctor JSON.
+    cl = home / ".local/share/convlathe"
+    _w(cl / "venv/pyvenv.cfg", "home = /usr/bin\n")
+    _w(cl / "venv/lib/python3.11/site-packages/convlathe/__init__.py", "")
+    _w(cl / "install-record.json", json.dumps({"inventory": {
+        "package_dir": str(cl / "venv/lib/python3.11/site-packages/convlathe"),
+        "python_executable": str(cl / "venv/bin/python"),
+        "data_dir": str(home / ".convlathe")}}))
     _w(home / ".config/IndustryCAM/run.conf", "[General]\nsingle_block=false\n")
 
     _w(cfg / ".gitignore", "*.var\n*.var.bak\n.tool_tab_settings.json\n")
@@ -511,89 +517,124 @@ class TestSizeCaps:
         assert lb.main(["verify", str(dest), "--inventory", str(inv)]) == 1
 
 
-def make_convlathe(m: dict, base: Path, record: dict | str | None) -> dict:
-    """An editable Conversational-Lathe install with a custom prefix and home."""
+def custom_install(m: dict, base: Path, record="valid", remove_default=True) -> dict:
+    """An editable install under a nondefault CONVLATHE_PREFIX, laid out as the
+    installer does: PREFIX/share/convlathe/{install-record.json,venv}, the
+    record shaped like `convlathe doctor --json` (nested under "inventory"),
+    package_dir a SUBDIRECTORY of the source checkout. No default-install files."""
     home = m["home"]
-    paths = {
-        "prefix": base / "opt/convlathe",
-        "src": home / "src/Conversational-Lathe",
-        "venv": base / "opt/convlathe/venv",
-        "data": base / "cl-home",
-        "jobs": home / "Jobs",
-    }
+    if remove_default:
+        shutil.rmtree(home / ".local/share/convlathe")
+        shutil.rmtree(home / ".convlathe")
+    prefix = base / "opt/cl"
+    share = prefix / "share/convlathe"
+    src = home / "src/Conversational-Lathe"
+    paths = {"prefix": prefix, "record": share / "install-record.json", "venv": share / "venv",
+             "src": src, "pkg": src / "convlathe", "data": base / "cl-data",
+             "jobs": home / "Jobs"}
     _w(paths["venv"] / "pyvenv.cfg", "home = /usr/bin\n")
-    _w(paths["prefix"] / "bin/convlathe", "#!/bin/sh\n", 0o755)
-    _w(paths["src"] / "convlathe/__init__.py", "")
-    _git(paths["src"], "init", "-q")
-    _git(paths["src"], "add", "-A")
-    _git(paths["src"], "commit", "-q", "-m", "cl")
-    _w(paths["src"] / "convlathe/local_only.py", "# not pushed\n")
+    _w(paths["venv"] / "bin/python", "#!/bin/sh\n", 0o755)
+    _w(prefix / "bin/convlathe", "#!/bin/sh\n", 0o755)
+    _w(paths["pkg"] / "__init__.py", "")
+    _git(src, "init", "-q")
+    _git(src, "add", "-A")
+    _git(src, "commit", "-q", "-m", "cl")
+    _w(src / "tools/local_only.py", "# outside the package, in no branch\n")
     _w(paths["data"] / "recovery/state.json", "{}")
     _w(paths["jobs"] / "bushing.json", "{}")
-    _w(home / ".local/bin/convlathe", "#!/bin/sh\n", 0o755)
-    rec = home / ".local/share/convlathe/install-record.json"
-    if record == "default":
-        record = {"prefix": str(paths["prefix"]), "source": str(paths["src"]),
-                  "venv": str(paths["venv"]), "python": "/usr/bin/python3", "mode": "editable"}
-    if isinstance(record, dict):
-        _w(rec, json.dumps(record))
-    elif isinstance(record, str):
-        _w(rec, record)
+    if record == "valid":
+        _w(paths["record"], json.dumps({"ok": True, "inventory": {
+            "package_dir": str(paths["pkg"]),
+            "python_executable": str(paths["venv"] / "bin/python"),
+            "data_dir": str(paths["data"])}}))
+    elif record is not None:
+        _w(paths["record"], record)
     return paths
 
 
 class TestConvLathe:
+    def test_default_install_with_its_venv_is_complete(self, tmp_path, machine):
+        rc, dest = capture(tmp_path, machine)
+        assert rc == 0, manifest(dest)["incomplete_reasons"]
+        assert items(dest)["convlathe.record.00"]["status"] == "ok"
+        assert not any("pyvenv.cfg" in f["path"] or "/venv/" in f["path"]
+                       for f in manifest(dest)["files"])
+
     def test_not_installed_needs_nothing(self, tmp_path, machine):
         shutil.rmtree(machine["home"] / ".convlathe")
         shutil.rmtree(machine["home"] / ".local/share/convlathe")
         rc, dest = capture(tmp_path, machine)
-        assert rc == 0 and manifest(dest)["convlathe"]["install_evidence"] == []
+        assert rc == 0 and manifest(dest)["convlathe"]["installs"] == []
+
+    def test_data_without_any_known_install_is_incomplete(self, tmp_path, machine):
+        shutil.rmtree(machine["home"] / ".local/share/convlathe")
+        rc, dest = capture(tmp_path, machine)
+        assert rc == lb.EXIT_INCOMPLETE
+        assert any("--convlathe-prefix" in r for r in manifest(dest)["incomplete_reasons"])
 
     @pytest.mark.parametrize("record", [None, "", "not json", "[]", "{}"])
-    def test_installed_without_a_usable_record_is_incomplete(self, tmp_path, machine, record):
-        make_convlathe(machine, tmp_path, None)
-        (machine["home"] / ".local/share/convlathe/install-record.json").unlink()
+    def test_default_install_with_unusable_record_is_incomplete(self, tmp_path, machine, record):
+        rec = machine["home"] / ".local/share/convlathe/install-record.json"
+        rec.unlink()
         if record is not None:
-            _w(machine["home"] / ".local/share/convlathe/install-record.json", record)
+            _w(rec, record)
         rc, dest = capture(tmp_path, machine)
         assert rc == lb.EXIT_INCOMPLETE
-        assert any("install record" in r or "install-record.json" in r
-                   for r in manifest(dest)["incomplete_reasons"])
+        assert items(dest)["convlathe.record.00"]["status"] in ("absent", "invalid")
 
-    def test_uncovered_record_paths_are_incomplete(self, tmp_path, machine):
-        paths = make_convlathe(machine, tmp_path, "default")
+    def test_custom_prefix_reads_the_prefix_record_not_the_default(self, tmp_path, machine, monkeypatch):
+        paths = custom_install(machine, tmp_path)
+        monkeypatch.setenv("CONVLATHE_PREFIX", str(paths["prefix"]))
         rc, dest = capture(tmp_path, machine)
-        assert rc == lb.EXIT_INCOMPLETE
         reasons = " ".join(manifest(dest)["incomplete_reasons"])
-        assert str(paths["src"]) in reasons and "--extra-checkout" in reasons
-        assert str(paths["prefix"]) in reasons
-        assert str(paths["venv"]) not in reasons and "/usr/bin/python3" not in reasons
-
-    def test_custom_home_via_environment_is_incomplete(self, tmp_path, machine, monkeypatch):
-        paths = make_convlathe(machine, tmp_path, "default")
-        monkeypatch.setenv("CONVLATHE_HOME", str(paths["data"]))
-        rc, dest = capture(tmp_path, machine, "--extra-checkout", str(paths["src"]),
-                           "--reviewed-path", str(paths["prefix"]))
         assert rc == lb.EXIT_INCOMPLETE
-        assert any(str(paths["data"]) in r for r in manifest(dest)["incomplete_reasons"])
+        assert ".local/share/convlathe" not in reasons         # no demand for the default record
+        assert f"use --extra-checkout {paths['src']}" in reasons  # checkout ROOT, not package_dir
+        assert str(paths["data"]) in reasons
+        assert str(paths["venv"]) not in reasons
+        it = items(dest)
+        assert it["convlathe.record.01"]["status"] == "ok"
+        assert it["convlathe.record.01"]["path"] == str(paths["record"])
 
-    def test_reconciled_install_is_complete_and_verifies(self, tmp_path, machine, monkeypatch):
-        paths = make_convlathe(machine, tmp_path, "default")
-        monkeypatch.setenv("CONVLATHE_HOME", str(paths["data"]))
+    def test_custom_prefix_reconciled_is_complete_and_verifies(self, tmp_path, machine, monkeypatch):
+        paths = custom_install(machine, tmp_path)
+        monkeypatch.setenv("CONVLATHE_PREFIX", str(paths["prefix"]))
         rc, dest = capture(tmp_path, machine,
                            "--extra", str(paths["data"]), "--extra", str(paths["jobs"]),
-                           "--extra-checkout", str(paths["src"]),
-                           "--reviewed-path", str(paths["prefix"]))
+                           "--extra-checkout", str(paths["src"]))
         assert rc == 0, manifest(dest)["incomplete_reasons"]
         assert failures(dest) == []
-        it = items(dest)
-        assert it["extra.00"]["status"] == "ok" and it["extra.01"]["status"] == "ok"
-        assert (dest / "files/extra/01/Jobs/bushing.json").exists()        # job outside Desktop
-        assert (dest / "extra-git/00/untracked/convlathe/local_only.py").exists()
-        assert json.loads((dest / "extra-git/00/head.json").read_text())["head"]
-        assert (dest / "files/home/.local/share/convlathe/install-record.json").exists()
+        assert (dest / "files/convlathe/01/install-record.json").exists()
+        assert (dest / "files/extra/01/Jobs/bushing.json").exists()           # job outside Desktop
+        assert (dest / "extra-git/00/untracked/tools/local_only.py").exists()  # outside the package
         assert not any("pyvenv.cfg" in f["path"] for f in manifest(dest)["files"])
-        assert any("virtual environment" in n for n in manifest(dest)["convlathe"]["notes"])
+
+    def test_prefix_given_explicitly(self, tmp_path, machine):
+        paths = custom_install(machine, tmp_path)
+        rc, dest = capture(tmp_path, machine, "--convlathe-prefix", str(paths["prefix"]),
+                           "--extra", str(paths["data"]), "--extra-checkout", str(paths["src"]))
+        assert rc == 0, manifest(dest)["incomplete_reasons"]
+
+    @pytest.mark.parametrize("record", [None, "{not json", "{}"])
+    def test_bad_custom_record_fails_even_when_prefix_is_an_extra(self, tmp_path, machine, record):
+        paths = custom_install(machine, tmp_path, record=record)
+        rc, dest = capture(tmp_path, machine, "--convlathe-prefix", str(paths["prefix"]),
+                           "--extra", str(paths["prefix"]))
+        assert rc == lb.EXIT_INCOMPLETE
+        assert items(dest)["convlathe.record.01"]["status"] in ("absent", "invalid")
+        assert items(dest)["extra.00"]["status"] == "ok"
+        names = [f["path"] for f in manifest(dest)["files"]]
+        assert not any("/venv/" in n or n.endswith("pyvenv.cfg") for n in names)
+        assert any(n.endswith("bin/convlathe") for n in names)
+
+    def test_venv_never_copied_from_any_tree(self, tmp_path, machine):
+        _w(machine["home"] / "Desktop/tools/venv/pyvenv.cfg", "x")
+        _w(machine["home"] / "Desktop/tools/venv/lib/big.so", "x" * 100)
+        _w(machine["home"] / "Desktop/tools/keep.txt", "k")
+        rc, dest = capture(tmp_path, machine)
+        assert rc == 0
+        assert (dest / "files/home/Desktop/tools/keep.txt").exists()
+        assert not (dest / "files/home/Desktop/tools/venv").exists()
 
     def test_declared_extra_missing_is_incomplete(self, tmp_path, machine):
         rc, dest = capture(tmp_path, machine, "--extra", str(tmp_path / "nowhere"))
