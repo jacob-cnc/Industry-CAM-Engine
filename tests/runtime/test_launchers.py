@@ -165,7 +165,7 @@ class Rig:
             "INDUSTRY_CAM_TEST_LOG": str(self.log),
             "ICAM_TEST_REPORT": str(self.report),
             # Inherited junk the selector must scrub.
-            "PYTHONPATH": "/home/someone/evil:/usr/lib/linuxcnc/python",
+            "PYTHONPATH": "/home/someone/evil:/usr/lib/python:/usr/lib/other",
             "PYTHONHOME": "/nonexistent",
             "VIRTUAL_ENV": "/somewhere/else",
             "CONDA_PREFIX": str(self.tmp / "miniforge3"),
@@ -223,8 +223,9 @@ def test_display_starts_on_the_venv_with_a_clean_environment(tmp_path):
     assert got["unbuffered"]
     env = got["env"]
     assert env["PYTHONNOUSERSITE"] == "1"
-    # Only the checkout, plus LinuxCNC's own /usr/lib entry, survive.
-    assert env["PYTHONPATH"] == f"{rig.root}:/usr/lib/linuxcnc/python"
+    # Only the checkout, plus the one entry LinuxCNC's script prepends, survive.
+    assert env["PYTHONPATH"] == f"{rig.root}:/usr/lib/python"
+    assert "dropped inherited PYTHONPATH entry /usr/lib/other" in rig.text(r)
     assert "miniforge" not in env["PATH"]
     for k in ("VIRTUAL_ENV", "CONDA_PREFIX", "LD_LIBRARY_PATH", "PYTHONHOME"):
         assert env[k] is None, k
@@ -399,6 +400,7 @@ def test_bookworm_lock_drift_warns_but_does_not_block(tmp_path):
     r = rig.display()
     assert r.returncode == 0, rig.text(r)
     assert "WARN lock.version.icam-stub-beta" in rig.text(r)
+    assert "NOTE drift from the approved baseline" in rig.text(r)
     assert rig.started() is not None
 
 
@@ -496,3 +498,100 @@ def test_build_venv_hash_file_must_match_the_lock(tmp_path, problem):
     assert r.returncode == 5, r.stderr
     assert "does not match" in r.stderr
     assert not target.exists()               # refused before anything was built
+
+
+# ------------------------------------------- build, activate, roll back (offline)
+
+def _wheel(wh: Path, name: str, version: str, files: dict):
+    import base64
+    import zipfile
+    dist = f"{name.replace('-', '_')}-{version}"
+    info = f"{dist}.dist-info"
+    files = dict(files)
+    files[f"{info}/METADATA"] = f"Metadata-Version: 2.1\nName: {name}\nVersion: {version}\n"
+    files[f"{info}/WHEEL"] = "Wheel-Version: 1.0\nGenerator: test\nRoot-Is-Purelib: true\nTag: py3-none-any\n"
+    record = []
+    for path, text in files.items():
+        digest = base64.urlsafe_b64encode(hashlib.sha256(text.encode()).digest()).rstrip(b"=").decode()
+        record.append(f"{path},sha256={digest},{len(text.encode())}")
+    record.append(f"{info}/RECORD,,")
+    files[f"{info}/RECORD"] = "\n".join(record) + "\n"
+    with zipfile.ZipFile(wh / f"{dist}-py3-none-any.whl", "w") as z:
+        for path, text in files.items():
+            z.writestr(path, text)
+
+
+def _stub_wheelhouse(wh: Path):
+    """The stub lock as real wheels: alpha carries the CAM stubs, beta a fake
+    Debian directory reached through a relative .pth (relative to site-packages)."""
+    wh.mkdir()
+    _wheel(wh, "icam-stub-alpha", PINS["icam-stub-alpha"],
+           {f"{m}/__init__.py": "" for m in CAM})
+    _wheel(wh, "icam-stub-beta", PINS["icam-stub-beta"], {
+        "_fake_debian/linuxcnc.py": "STUB = True\n",
+        "_fake_debian/_hal.py": "STUB = True\n",
+        "_fake_debian/hal.py": "from _hal import *\n",
+        "_fake_debian/PyQt5/__init__.py": "",
+        "_fake_debian/PyQt5/QtCore.py": "PYQT_VERSION_STR = '5.15.11'\n",
+        "zz_fake_debian.pth": "_fake_debian\n",
+    })
+
+
+def test_build_activate_relative_target_and_rollback(tmp_path):
+    """Codex review on PR #71: a relative --target must activate to the
+    directory actually built, from any working directory; a failed build
+    leaves the prior link; a rollback by link is accepted when lock and source
+    match."""
+    rig = Rig(tmp_path)
+    if subprocess.run([str(BASE_PYTHON), "-I", "-c", "import ensurepip"]).returncode:
+        pytest.skip("python3-venv (ensurepip) is not installed here")
+    wh = tmp_path / "wh"
+    _stub_wheelhouse(wh)
+    work = tmp_path / "work"
+    work.mkdir()
+    link = rig.venv                            # ~/.venvs/industry-cam
+    site_rel = f"lib/python{PYVER}/site-packages/_fake_debian"
+
+    def build(rel, wheelhouse=wh):
+        # Every build's Debian stand-in lives inside that build.
+        rig.write_record(DEBIAN_DIST=str(work / rel / site_rel))
+        return subprocess.run(
+            ["bash", str(rig.root / "scripts" / "runtime" / "build-venv.sh"),
+             "--target", rel, "--wheelhouse", str(wheelhouse), "--activate"],
+            cwd=work, env=rig.env(), capture_output=True, text=True, timeout=300)
+
+    r = build("builds/v1")
+    assert r.returncode == 0, r.stderr
+    v1 = work / "builds" / "v1"
+    assert os.readlink(link) == str(v1)        # absolute, not relative to ~/.venvs
+    assert link.resolve() == v1.resolve()
+    assert (v1 / "previous-activation.txt").read_text().strip() == "none"
+
+    r = build("builds/v2")
+    assert r.returncode == 0, r.stderr
+    v2 = work / "builds" / "v2"
+    assert os.readlink(link) == str(v2)
+    assert (v2 / "previous-activation.txt").read_text().strip() == str(v1)
+
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    r = build("builds/v3", wheelhouse=empty)
+    assert r.returncode == 5
+    assert os.readlink(link) == str(v2)        # the failed build did not take the link
+    assert (work / "builds" / "v3" / "BUILD-FAILED").exists()
+
+    # Roll back to v1 by the link; same lock and source, so it is accepted.
+    tmp = link.with_name("rollback.tmp")
+    tmp.symlink_to(v1)
+    os.replace(tmp, link)
+    rig.write_record(DEBIAN_DIST=str(v1 / site_rel))
+    r = rig.display()
+    assert r.returncode == 0, rig.text(r)
+    assert Path(rig.started()["prefix"]).resolve() == v1.resolve()
+
+    # ... and refused once the checkout's lock no longer matches that venv.
+    rig.write_lock({**PINS, "icam-stub-alpha": "1.1"})
+    rig.report.unlink()
+    r = rig.display()
+    assert r.returncode == 5 and rig.started() is None
+    assert fails(r, rig, "venv.lock-digest")

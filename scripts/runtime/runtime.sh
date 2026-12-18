@@ -225,14 +225,15 @@ icam_prepare() {
     icam_clean_env
     icam_select_python || return
     # Reviewed application paths only: the checkout root, plus - under
-    # LinuxCNC only - the entry the linuxcnc script itself prepends
-    # ($LINUXCNC_HOME/lib/python, system-managed under /usr/lib). Anything
-    # else inherited is dropped, and said so.
+    # LinuxCNC only - the one entry the linuxcnc script itself prepends,
+    # $LINUXCNC_HOME/lib/python = /usr/lib/python (2.9.10 deb, lines 47 and
+    # 86-91, Codex review on PR #71). Anything else inherited is dropped, and
+    # said so. verify.sh prints the installed script's lines for the record.
     if [[ "$mode" == display ]]; then
         IFS=: read -r -a _icam_parts <<< "$inherited"
         for p in "${_icam_parts[@]}"; do
             [[ -z "$p" ]] && continue
-            if [[ "$p" == /usr/lib/* && "$p" != *..* ]]; then
+            if [[ "$p" == /usr/lib/python ]]; then
                 keep="$keep:$p"
             else
                 _icam_say "dropped inherited PYTHONPATH entry $p"

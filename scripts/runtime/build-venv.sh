@@ -60,9 +60,18 @@ got="$("$base" -I -c 'import sys; print("%d.%d" % sys.version_info[:2])' 2>/dev/
 "$base" -I -c 'import ensurepip, venv' 2>/dev/null \
     || { icam_fail 5 "$base cannot create a venv" "sudo apt install python3-venv"; exit; }
 
+[[ "$runtime_path" == /* ]] || { icam_fail 5 "INDUSTRY_CAM_VENV must be an absolute path, got '$runtime_path'"; exit; }
 if [[ -z "$target" ]]; then
     target="${runtime_path}-${lock_sha:0:12}-$(date -u +%Y%m%dT%H%M%SZ)"
 fi
+# A relative --target would be built under the working directory but stored in
+# the link relative to ~/.venvs/ (Codex review, PR #71). Make it absolute
+# lexically: the parent is canonicalised, the final component is not followed,
+# so a live link is never dereferenced here.
+if [[ "$target" != /* ]]; then
+    target="$PWD/$target"
+fi
+target="$(realpath -m -- "$(dirname -- "$target")")/$(basename -- "$target")"
 if [[ -e "$target" || -L "$target" ]]; then
     icam_fail 5 "$target already exists; refusing to build over it" \
         "review it, then remove it or choose another --target"
@@ -162,9 +171,18 @@ ICAM_VENV="$target" PYTHONPATH="$ICAM_ROOT" "$py" -s "$here/preflight.py" \
     --json "$target/preflight-full.json" || fail_build "preflight (see $target/preflight-full.json)"
 
 if (( activate )); then
+    # Record the link it replaces, switch atomically, then prove the result.
+    previous="$(readlink -- "$runtime_path" 2>/dev/null || true)"
+    printf '%s\n' "${previous:-none}" > "$target/previous-activation.txt"
     tmp="$runtime_path.new.$$"
+    mkdir -p -- "$(dirname -- "$runtime_path")" &&
     ln -s "$target" "$tmp" && mv -T "$tmp" "$runtime_path" \
-        || { rm -f "$tmp"; icam_fail 5 "built $target but could not point $runtime_path at it"; exit; }
-    _icam_say "$runtime_path -> $target"
+        || { rm -f "$tmp"; icam_fail 5 "built $target but could not point $runtime_path at it (unchanged: ${previous:-no link})"; exit; }
+    if [[ "$(readlink -- "$runtime_path")" != "$target" || \
+          "$(realpath -- "$runtime_path")" != "$(realpath -- "$target")" ]]; then
+        icam_fail 5 "$runtime_path does not resolve to $target after activation; previous target was ${previous:-none}"
+        exit
+    fi
+    _icam_say "$runtime_path -> $target (previous: ${previous:-none})"
 fi
 _icam_say "built $target"

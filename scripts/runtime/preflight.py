@@ -311,6 +311,12 @@ def main(argv=None) -> int:
               f"{len(r.findings) - warnings} failed, {warnings} warnings)", flush=True)
         return 5
     print(f"{PREFIX} OK {platform} {args.mode} ({r.checks} checks, {warnings} warnings)", flush=True)
+    if warnings:
+        # Codex review, PR #71: a launch that succeeds with drift is not
+        # qualification evidence until the drift is reviewed against the
+        # approved baseline.
+        print(f"{PREFIX} NOTE drift from the approved baseline: review the WARN lines before "
+              f"using this run as qualification evidence", flush=True)
     return 0
 
 
