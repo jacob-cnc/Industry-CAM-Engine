@@ -85,11 +85,7 @@ campaign brings `lathe-twin.yml` when it merges.
 The Debian 13.8.0 netinst USB is written and verified, but **a netinst image
 cannot image a disk**, and the running system cannot image its own mounted root.
 Phase 1's rollback needs a live environment (Clonezilla or a Debian live image)
-and separate storage sized for the chosen method. **~30 GB is the figure for
-Clonezilla**, which uses partclone and copies used blocks only — so the 27 GB in
-use predicts the image, and the 476.9 GiB disk does not. A raw `dd` of the whole
-disk is the fallback and sizes differently; see phase 1.3. Neither resource is
-confirmed.
+and separate storage sized for the chosen method. About 30 GB is a preliminary used-block estimate only. Check headroom and allow full-size storage for sector copies. See phase 1.3. Neither resource is confirmed.
 
 ---
 
@@ -111,7 +107,7 @@ The [tag review](upstream.md) covers 2.9.6 through 2.9.10. Record results in pha
 ### S3 · HAL, Mesa and motion are entirely untested on the new platform
 
 CI has no hardware. Nothing is known about the Mesa 7i96s Ethernet link, the
-7i85s SSERIAL enumeration and channel mapping, the watchdog, the E-stop latch, the MPGs, the
+7i85s channel mapping and any documented Smart Serial remotes, the watchdog, the E-stop latch, the MPGs, the
 encoders or the stepgens under 6.12 / 2.9.10. Phase 7 is written for exactly
 this and keeps motion inhibited throughout.
 

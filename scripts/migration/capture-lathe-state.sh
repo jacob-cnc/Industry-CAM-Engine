@@ -129,7 +129,9 @@ if ! capture_network; then
         echo "NETWORK CAPTURE FAILED at $(date -Is)."
         echo "This archive is INCOMPLETE. Do not reinstall on the strength of it."
         echo "See docs/migration/network.md for what was required and why."
-    } > "$DEST/evidence/NETWORK-CAPTURE-FAILED.txt"
+    } > "$DEST/evidence/NETWORK-CAPTURE-FAILED.txt" || {
+        say "WARNING: could not write network failure marker. Capture remains incomplete." >&2
+    }
     say "FAILED network capture. Continuing so the rest is still saved." >&2
 fi
 
@@ -271,7 +273,11 @@ cp "$0" "$DEST/" 2>/dev/null
     find "$DEST" -type f -printf '%10s  %P\n' | sort -k2
 } > "$DEST/MANIFEST.txt"
 
-TARBALL="$OUT_DIR/lathe-state-$STAMP.tar.gz"
+suffix=""
+if (( NET_FAILED )); then
+    suffix="-INCOMPLETE"
+fi
+TARBALL="$OUT_DIR/lathe-state-$STAMP$suffix.tar.gz"
 # Do not overwrite an earlier archive or follow an existing output symlink.
 if (set -C; tar -czf - -C "$WORK" "lathe-state-$STAMP" > "$TARBALL"); then
     say

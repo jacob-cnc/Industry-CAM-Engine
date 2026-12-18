@@ -4,9 +4,9 @@ Read [README.md](README.md) and [blockers.md](blockers.md) first. **Nothing here
 has been run.** These steps require review and execution by the owner
 at the machine, with the Gate present for the verification phases.
 
-Two standing rules for the whole procedure:
+Standing rules for the whole procedure:
 
-- **Keep physical motion inhibited throughout.** No enabling drives, homing, live program execution or motion during this procedure. Controller software startup in phase 7 requires owner-confirmed independent isolation.
+- **Keep powered motion inhibited throughout.** No drive enable, commanded motion, homing or live program execution. The owner and Gate must confirm independent isolation of axis and spindle drives before controller startup or physical checks. Only the approved isolated manual checks in phase 7 may involve physical displacement.
 - The owner reviews privileged commands locally. Set `MILL_REPO` to the verified
   local mill source path before phase 4.
 - **`sudo` on this PC needs a password, and an agent's `!` prefix has no tty.**
@@ -52,9 +52,13 @@ After a normal LinuxCNC shutdown, verify the config path and the external mount.
 CONFIG_DIR="$HOME/linuxcnc/configs/industry-cam" bash "${CAPTURE_SCRIPT:?}" "${EXTERNAL_DIR:?}"
 ~~~
 
+Require exit 0. An archive ending in `-INCOMPLETE.tar.gz` or containing `evidence/NETWORK-CAPTURE-FAILED.txt` is recovery evidence only. Stop, correct the failure and repeat capture. An archive alone never authorizes erasure.
+
 Extract into an empty directory on separate storage. Check the [backup inventory](readiness.md) against the live files. Stop on omissions, unreadable files, unexplained differences or an incomplete baseline.
 
 Run the [network verification](network.md) on the extracted copy. Require both profile UUIDs, matching keyfile hashes, and two identified Ethernet ports. Investigate warnings before imaging.
+
+Keep the original `~/7i96s_7i85sd.bin` digest outside the archive and compare the extracted file to it. Save the pre-image board report described in 7.7 under the same isolation conditions. Record any actual Smart Serial remotes separately. Stop if required baseline evidence is missing.
 
 ### 1.2 Commit or carry the tool table deliberately
 
@@ -74,29 +78,40 @@ Use separate live imaging media and external storage. Follow the [Clonezilla who
 
 Save the whole disk including EFI and partition metadata. Check the imaging log and run image verification from external storage. Record checksums, device IDs, recovery media and restore procedure. Confirm the recovery environment can open the image and identify the intended restore target. Prefer a restore rehearsal on a spare disk. Stop before partitioning if recovery is uncertain. Disconnect backup storage during installation.
 
-Clonezilla is the method to prefer: it uses partclone, so it copies **used
-blocks only**. That is why ~30 GB of external space is a usable estimate for the
-27 GB in use, even though the disk is 476.9 GiB — the figure follows from the
-method, not from the partition size.
+[Clonezilla](https://clonezilla.org/) normally copies used blocks for supported filesystems. Treat 30 GB as a rough estimate for the surveyed 27 GB of used data. Check actual usage, method per partition, capacity and headroom. Sector copies can require the entire partition size.
 
-If Clonezilla will not boot or will not see the disk, `dd` from a Debian live
-image is the fallback, and then the whole disk is read end to end:
+**Raw fallback only.** From a separate Debian live environment, use a stable whole-disk path for SOURCE and a separate, mounted, private external filesystem for EXTERNAL_DIR. Confirm model, size, serial, source partitions unmounted, swap inactive and destination on another physical device. Device letters can change at every boot. Allow for the entire raw disk plus compression overhead, check filesystem file-size limits and retain all earlier images. Stop if identification or capacity is uncertain.
 
-~~~sh
-# From the live environment, NOT from the installed system.
-lsblk -o NAME,SIZE,MODEL,SERIAL        # confirm which disk is the 476.9G KingFast
-sudo dd if=/dev/sda bs=64M status=progress conv=fsync | gzip -1 \
-    > /media/<external>/lathe-sda-$(date +%F).img.gz
-sha256sum /media/<external>/lathe-sda-*.img.gz | tee /media/<external>/lathe-sda-*.sha256
+~~~bash
+lsblk -o NAME,TYPE,SIZE,MODEL,SERIAL,MOUNTPOINTS
+swapon --show
+findmnt --mountpoint "${EXTERNAL_DIR:?}"
+df -h "$EXTERNAL_DIR"
 ~~~
 
-> **Direction matters.** For *writing the installer USB*, `/dev/sda` is the
-> internal disk and must never be the target. For *this* step `sda` is the
-> source. In phase 2 the installer's target **is** the internal disk. Confirm
-> `lsblk` output at each step rather than trusting a remembered letter.
+After the owner confirms the above, run from a local terminal in Bash. Keep the source offline and unchanged through the second read.
 
-Verify the image reads back before going on. Note its date and this folder's
-commit in the session note.
+~~~bash
+(
+    set -euo pipefail
+    umask 077
+    : "${SOURCE:?verified whole disk}" "${EXTERNAL_DIR:?external mount}"
+    [[ -b "$SOURCE" && "$(lsblk -dnro TYPE "$SOURCE")" == disk ]] || exit 1
+    mountpoint -q "$EXTERNAL_DIR"
+    dest=$(mktemp -d -- "$EXTERNAL_DIR/lathe-image.XXXXXXXX")
+    cd "$dest"
+    sudo dd if="$SOURCE" bs=64M status=progress | gzip -1 > disk.img.gz.partial
+    sync -f disk.img.gz.partial
+    gzip -dc disk.img.gz.partial | sudo cmp - "$SOURCE"
+    mv -- disk.img.gz.partial disk.img.gz
+    sha256sum disk.img.gz > SHA256SUMS
+    sync -f SHA256SUMS
+    sha256sum -c SHA256SUMS
+    printf 'Verified raw image in %s\n' "$dest"
+)
+~~~
+
+Require exit 0, the verification message and a subsequent checksum check after safely remounting the external media. A partial image, missing manifest or failed comparison blocks installation. Record the disk IDs, evidence location and commit. Disconnect the backup medium before installing Debian. Use the matching recovery method for the image format.
 
 On failure, keep motion inhibited and preserve logs separately. With owner
 authorization, boot recovery media, recheck identities and restore the verified
@@ -166,19 +181,26 @@ Follow the [profile restoration and route checks](network.md) with LinuxCNC stop
 
 Match the physical ports and MAC addresses to the pre-image inventory. The [survey](https://github.com/jacob-cnc/Mach3-to-LinuxCNC/blob/42d9847/commissioning/pc/lathe-pc-survey.md) recorded shop DHCP on enp2s0 and a dedicated Mesa interface on enp1s0 with 192.168.1.1/24, no gateway, IPv6 ignored and autoconnect. Restore those roles in NetworkManager. Check `ip route get 192.168.1.121` for the Mesa interface and source, and confirm only the shop interface supplies the default route.
 
-The tuning script hardcodes `enp1s0`. Stop for review if the name or role
-changed. The service invokes a script **from the checkout** as root, so read it
-and check ownership — including writable parent directories — before enabling
-it. If that execution path is not safe, fix the unit before installing it, not
-after.
+The tuning script hardcodes `enp1s0`. Stop if the name or role changed. The source unit runs a script from the operator's checkout as root. Install a reviewed, root-owned copy and point the installed unit at that exact copy. Leave the source checkout unchanged. Check ownership and write permissions along both target paths and review any existing unit or drop-ins before proceeding. Stop on unexpected overrides, symlinks or writable parent directories.
 
-Both files are in the repository root. Read them, then:
+From the approved checkout root, after reviewing both source files:
 
-~~~sh
-sudo install -m 0755 set-cpu-performance.sh /usr/local/bin/set-cpu-performance.sh
-sudo install -m 0644 cpu-performance.service /etc/systemd/system/
-sudo systemctl daemon-reload && sudo systemctl enable --now cpu-performance.service
+~~~bash
+(
+    set -euo pipefail
+    stage=$(mktemp -d)
+    unit="$stage/cpu-performance.service"
+    sed 's|^ExecStart=/bin/bash /home/jacob/linuxcnc/configs/industry-cam/set-cpu-performance\.sh$|ExecStart=/bin/bash /usr/local/bin/set-cpu-performance.sh|' cpu-performance.service > "$unit"
+    test "$(grep '^ExecStart=' "$unit")" = 'ExecStart=/bin/bash /usr/local/bin/set-cpu-performance.sh'
+    sudo install -o root -g root -m 0755 set-cpu-performance.sh /usr/local/bin/set-cpu-performance.sh
+    sudo install -o root -g root -m 0644 "$unit" /etc/systemd/system/cpu-performance.service
+    sudo systemctl daemon-reload
+    systemctl cat cpu-performance.service
+    systemctl show -p ExecStart cpu-performance.service
+)
 ~~~
+
+Require exit 0. Verify the effective command uses the installed script and compare it with the reviewed source. Only then run `sudo systemctl enable --now cpu-performance.service`. Reinstall and review the copy after future approved tuning changes.
 
 After the reboot, inspect the unit log, the CPU governors, the NIC queue
 discipline and the receive-thread priorities. **A clean unit exit is not
@@ -283,17 +305,14 @@ the INI, so the module is loaded only when the owner enables them.
 ## Phase 5 — Mesa tools, fonts, desktop
 
 ~~~sh
-sudo apt install mesaflash hostmot2-firmware-all    # NOT mesact - dropped, D4
+sudo apt install mesaflash    # NOT mesact - dropped, D4
 sudo apt install python3-pip python3-pyqt5 python3-venv
 sudo apt install fonts-jetbrains-mono fonts-inter fonts-dejavu-core
 sudo apt install fontconfig libgl1 libegl1 libglu1-mesa libxkbcommon0 libxrender1 libxext6 libsm6 libice6 libx11-6
 sudo apt install openssh-server git
 ~~~
 
-**`hostmot2-firmware-all` is not optional.** It is installed today at
-`0.8.21.g5be856c` and it is where `7i96s_7i85sd.bin` comes from — the file whose
-digest 7.7 compares against the pre-image record. Leaving it out means phase 7
-has nothing to compare.
+The [Bookworm index](https://www.linuxcnc.org/dists/bookworm/base/binary-amd64/Packages.gz) describes `hostmot2-firmware-all` 0.8.21.g5be856c as an empty metapackage. Its dependencies do not include 7i96S firmware. The checked Trixie [base](https://www.linuxcnc.org/dists/trixie/base/binary-amd64/Packages.gz) and [2.9-uspace](https://www.linuxcnc.org/dists/trixie/2.9-uspace/binary-amd64/Packages.gz) indexes had no such package. Preserve the captured file independently. Do not add Bookworm sources or flash a board to resolve a package discrepancy.
 
 `mesaflash` is **not** `mesact`. mesaflash comes from Debian and stays; mesact is
 the dropped config generator (D4). One letter apart, and this is the line where
@@ -358,24 +377,11 @@ Require zero test failures and account for every skip. Compare individual archit
 
 ## Phase 7 — Verify, with motion still inhibited
 
-Nothing in this phase moves an axis, and nothing in it enables a drive. That is
-not the same as touching nothing: rows 7.9 to 7.12 are proved **by hand**, with
-the drives inhibited, because that is the only way to prove them at all.
+Keep the owner and Gate present. Verify independent drive isolation before any physical interaction. Inspect each mapping and then require functional evidence for 7.9–7.12. If the approved machine procedure cannot demonstrate a check safely with drives inhibited, record it as blocked. Do not enable motion to finish a row. Record PASS / FAIL / SKIP with raw evidence.
 
-**Why these are verified here and not deferred to a motion session.** Turning a
-handwheel by hand commands no motion — the machine is a measuring instrument for
-that minute, and a reversed or mis-scaled encoder shows up in the DRO before
-anything can act on it. Pressing an E-stop and watching it latch is the check
-that earns the right to allow motion later; reading `estop-latch.0.fault-in` in
-a HAL file proves the net is wired in software and says nothing about whether a
-physical button opens a circuit. Deferring either until motion is authorised
-means discovering a reversed axis or a dead E-stop at the first move, which is
-the one ordering this phase exists to prevent.
+The [7I85S manual](https://www.mesanet.com/pdf/parallel/7i85sman.pdf) describes multiplexed encoder signals and a separate serial interface. In [HostMot2](https://linuxcnc.org/docs/2.9/html/man/man9/hostmot2.9.html), zero selects mode 0 for an available channel and x disables one. Extra characters are ignored. The eight zeros in the HAL configuration establish neither eight physical channels nor a 7I85S Smart Serial identity. [Mesaflash](https://manpages.debian.org/trixie/mesaflash/mesaflash.1.en.html) distinguishes the FPGA report, Smart Serial discovery and flash verification.
 
-So each of 7.9–7.12 is in two parts: inspect the configuration against the
-capture, **then** confirm it physically with the drives still inhibited. A row
-is not PASS on the inspection alone. The Gate records PASS / FAIL / SKIP with
-raw output for each line.
+The recorded [HAL](https://github.com/jacob-cnc/Industry-CAM-Engine/blob/cca4831/industry-cam.hal#L357-L362) routes MPG counts to [jog inputs](https://linuxcnc.org/docs/2.9/html/man/man9/motion.9.html). Treat MPGs and cycle buttons as command sources. Use a reviewed input-only test arrangement that prevents jog, override, start or resume requests from taking effect. Never use an MPG as evidence of linear travel.
 
 | # | Check | Expected |
 |---|---|---|
@@ -385,12 +391,13 @@ raw output for each line.
 | 7.4 | `ls /sys/class/drm/` | connectors present; hotplug works |
 | 7.5 | Offline GUI launches at 1920×1080, 96 logical DPI | layout correct, fonts resolve to JetBrains Mono and Inter |
 | 7.6 | `latency-histogram` / `latency-test` at idle **and** under heavy CAM load | compare against `~/.latency` = **74097 ns**. A materially worse number stops the migration here. |
-| 7.7 | Check the route, then `mesaflash --device 7i96s --addr 192.168.1.121 --readhmid` (read-only) against the pre-image record | Board answers; **the 7i85s enumerates over SSERIAL**; firmware matches `7i96s_7i85sd.bin` by digest; the five encoders and two stepgens map as `CLAUDE.md` records them. `industry-cam.hal` loads `sserial_port_0=00000000` — per `man 9 hostmot2` that is all eight channels in **mode 0**, i.e. enabled; only an `x` disables a channel. So enumeration is a real check, not a formality. A board report alone still cannot verify daughtercard wiring. |
-| 7.8 | With independent physical inhibition confirmed by the owner, inspect LinuxCNC startup logs and HAL | Correct channel mapping, no load errors or watchdog faults. Stop if isolation is uncertain. |
-| 7.9 | **E-stop.** Review the nets against the capture (`gpio.004.in_not` → `estop-latch.0.fault-in`), **then press and release the physical button** | Latches on press; Reset is required to clear. The latch's watchdog output and the Mesa timeout are distinct — do not infer one from the other. No drive is enabled to test this. |
-| 7.10 | **Axis encoders.** Check scale and MPG assignment against the capture, **then move each axis by hand / at the MPG** and read the DRO | X and Z count in the right direction and scale (5080 counts/inch). X's raw radius and displayed diameter differ by two — confirm which is on screen. Hand motion only; drives stay inhibited. |
-| 7.11 | **Spindle encoder.** Check the assignment (channel 04, scale 4000), **then turn the spindle by hand** | Counts, in the expected direction. |
-| 7.12 | **Cycle buttons.** Trace the input routing, **then press green and red** | Start and pause reach the GUI. No program is loaded and none is started; this proves the input path, not the cycle. |
+| 7.7 | With LinuxCNC stopped and the board isolated from powered motion, compare the dedicated route and `mesaflash --device 7i96s --addr 192.168.1.121 --readhmid` with the phase 1 report. Compare the restored bitfile SHA-256 with the captured file digest. | FPGA pin functions match the baseline. Check any documented Smart Serial remotes separately. File equality proves preservation only. A board flash comparison needs separate approved evidence. No firmware writes. |
+| 7.8 | Reconfirm independent physical inhibition with the owner. Inspect startup logs and active HAL against the capture. | Five active encoders and two stepgens with the recorded assignments. No load errors or watchdog faults. Stop on any uncertainty. |
+| 7.9 | **E-stop.** Review the nets against the capture (`gpio.004.in_not` → `estop-latch.0.fault-in`), **then press and release the physical button** | Record the input transition and latch state before, during and after the press. Release alone must not clear the latch. An already-latched display alone cannot prove the transition. The latch's watchdog output and the Mesa timeout are distinct — do not infer one from the other. No drive is enabled to test this. |
+| 7.10 | **Linear scales.** Confirm actual feedback channels, then require independent evidence of direction and scale from an approved, isolated manual displacement of known distance. | Z encoder.00 (+5080 counts/in) and X encoder.01 (−5080 counts/in) agree with the captured INI. Compare actual feedback to physical displacement, accounting for X radius versus diameter display. A commanded DRO alone is insufficient. |
+| 7.10a | **MPG inputs.** Check raw wheel counts separately with command paths inhibited. | Z encoder.02 and X encoder.03 respond on the intended channels. No axis motion or override change. |
+| 7.11 | **Spindle feedback.** Confirm channel 04 and scale 4000. Require an owner-approved manual check under verified isolation with no stored-energy hazard. | Recorded counts agree with direction and known rotation. |
+| 7.12 | **Cycle inputs.** Trace both routes and observe green and red transitions only in the isolated input test. | Correct input changes independently recorded. No program loaded, running, paused or queued. No cycle command accepted. The live GUI can invoke cycle start on a green edge. |
 | 7.13 | Stop LinuxCNC and run the full suite including environment checks | No failures. Account for skips and compare architecture findings individually. |
 | 7.14 | Compare all 23 cases with identical inputs and tool table | Record raw hashes and review every difference, including timing comments. Keep the byte-equality requirement open on any mismatch. Compare interpreter results and refusal reasons. Account for all 23 cases. See the [D3 probe](venv.md). |
 | 7.15 | Run the [offline interpreter comparisons](upstream.md) in isolation | Record offset, tool parsing and applicable cycle results. |

@@ -16,7 +16,7 @@ Use the updated capture script from this revision. Run it as the operator from a
 | ports/DEVICE.txt | Device status, current MAC, driver, permanent address where available, offload settings, queue discipline and threaded NAPI flag. |
 | addresses.txt, routes.txt, receive-threads.txt | Active addresses and routes, plus IRQ and NAPI scheduling evidence at capture time. An idle interface may have no route or thread. |
 
-A failed required network check ends capture with a nonzero status before packaging. Investigate denied reads, unsupported file paths, UUID discrepancies, missing DHCP or Mesa profiles and incomplete port records. If the saved address has changed from the survey, reconcile the change before updating expectations. Do not change a working connection to satisfy the script. Optional diagnostic failures appear as warnings. Resolve missing evidence separately.
+A failed required network check preserves the other evidence when packaging succeeds. The script adds `-INCOMPLETE.tar.gz` to the archive name, attempts to include `evidence/NETWORK-CAPTURE-FAILED.txt`, prints an error and exits 1. Any such signal blocks reinstall. Fix the cause and run capture again. Require exit 0 and independent verification of the new archive. Investigate denied reads, unsupported file paths, UUID discrepancies, missing DHCP or Mesa profiles and incomplete port records. If the saved address has changed from the survey, reconcile the change before updating expectations. Do not change a working connection to satisfy the script. Optional diagnostic failures appear as warnings. Resolve missing evidence separately.
 
 ## Verify the off-machine copy before wiping
 
@@ -25,6 +25,7 @@ Compare the external archive's SHA-256 with the digest printed at capture. Extra
 ~~~bash
 (
     set -e
+    test ! -e ../evidence/NETWORK-CAPTURE-FAILED.txt
     sha256sum -c SHA256SUMS
     for saved in keyfiles/*; do
         sudo cmp -- "$saved" "/etc/NetworkManager/system-connections/${saved##*/}"

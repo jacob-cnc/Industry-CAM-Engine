@@ -69,7 +69,7 @@ are not in any branch and are lost unless copied.
 |---|---|---|
 | `xvernier.so` | `/usr/lib/linuxcnc/modules/xvernier.so`, **not owned by any package** (`dpkg -S` finds nothing) | Rebuild: `sudo halcompile --install rtcomp/xvernier.comp`. It is compiled against LinuxCNC and the kernel, so 2.9.6/6.1 binaries do not carry over. |
 | `estop_latch.so` | Same directory, but **owned by `linuxcnc-uspace`** | Nothing. It is stock and arrives with the package. |
-| `cpu-performance.service` | `/etc/systemd/system/`, enabled | Reinstall from the repo (`cpu-performance.service` + `set-cpu-performance.sh`). |
+| `cpu-performance.service` | `/etc/systemd/system/`, enabled | Follow phase 3.3 to install a root-owned script and bind the installed unit to that copy. |
 | Boot arguments | `/etc/default/grub` line 9 | Reapply — see below. |
 | Kernel pinning | `apt-mark showhold` returns `linux-image-6.1.0-30-rt-amd64` and `linux-headers-6.1.0-30-rt-amd64`; `linux-image-rt-amd64` is `not-installed` | **Both halves of the frozen kernel.** The metapackage was never installed *and* the versioned image is held. Install the metapackage and leave it unheld. |
 | `99-logibolt-reset.rules` | `/etc/udev/rules.d/` | **Cannot fire as written** (relative `RUN` path, and it names `/usr/bin/usb_modeswitch` where the binary is `/usr/sbin/`). Fix it or drop it; do not copy the fault forward. |
@@ -130,7 +130,7 @@ procedure.
 
 ## Ethernet configuration
 
-The archive's network/ directory holds NetworkManager Ethernet keyfiles, profile details by UUID, device and MAC records, addresses, routes and tuning diagnostics. See [network.md](network.md) for required checks, confidentiality and restore instructions. The script stops if required network evidence is missing. Its other file copies still need manual verification.
+The archive's network/ directory holds NetworkManager Ethernet keyfiles, profile details by UUID, device and MAC records, addresses, routes and tuning diagnostics. See [network.md](network.md) for required checks, confidentiality and restore instructions. A network failure produces a marked partial archive when packaging succeeds and exits 1. Never proceed on a partial capture. Its other file copies still need manual verification.
 
 ## Capturing it
 
