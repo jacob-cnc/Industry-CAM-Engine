@@ -52,7 +52,8 @@ def read_junit(path: Path) -> dict:
     return {"cases": cases, "declared_errors": declared_errors, "declared_tests": declared_tests}
 
 
-def evaluate(report: dict, allow: dict[str, str]) -> tuple[list[str], dict]:
+def evaluate(report: dict, allow: dict[str, str], subset: bool = False,
+             expect_tests: int | None = None) -> tuple[list[str], dict]:
     problems: list[str] = []
     cases = report["cases"]
     counts = {k: sum(1 for c in cases if c["outcome"] == k) for k in ("passed", "failed", "skipped", "xfailed")}
@@ -70,7 +71,11 @@ def evaluate(report: dict, allow: dict[str, str]) -> tuple[list[str], dict]:
         if key not in allow:
             problems.append(f"UNEXPECTED {c['outcome'].upper()} {key}: {c['message'][:200]}")
     ran = {c["key"] for c in cases}
+    if expect_tests is not None and len(cases) != expect_tests:
+        problems.append(f"{len(cases)} tests in the report, the record requires exactly {expect_tests}")
     for key in sorted(allow):
+        if subset and key not in ran:
+            continue          # a subset run does not collect the rest of the allowlist
         if key not in seen_skips:
             state = "passed" if key in ran else "was not collected"
             problems.append(f"STALE allowlist entry {key}: it {state}; remove it from expected_skips")
@@ -82,6 +87,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("platform")
     ap.add_argument("junit")
     ap.add_argument("--summary")
+    ap.add_argument("--subset", help="name of a required_subsets entry in the record")
     a = ap.parse_args(argv)
     platform = json.loads(Path(a.platform).read_text())
     allow = platform.get("expected_skips", {})
@@ -91,12 +97,17 @@ def main(argv: list[str] | None = None) -> int:
         problems, counts = [f"no test report at {junit}"], {}
     else:
         try:
-            problems, counts = evaluate(read_junit(junit), allow)
+            sub = platform.get("required_subsets", {}).get(a.subset, {}) if a.subset else {}
+            if a.subset and not sub:
+                raise ValueError(f"no required_subsets entry {a.subset!r} in the record")
+            problems, counts = evaluate(read_junit(junit), allow, subset=bool(a.subset),
+                                        expect_tests=sub.get("tests"))
         except (ET.ParseError, ValueError) as e:
             problems, counts = [f"unreadable report: {e}"], {}
     for p in problems:
         print(p)
-    line = (f"**Suite ({platform['name']}):** {counts.get('passed', 0)} passed, {counts.get('failed', 0)} failed, "
+    label = f"subset {a.subset}" if a.subset else "Suite"
+    line = (f"**{label} ({platform['name']}):** {counts.get('passed', 0)} passed, {counts.get('failed', 0)} failed, "
             f"{counts.get('skipped', 0)} skipped, {counts.get('xfailed', 0)} xfailed; "
             f"{len(allow)} skips allowlisted")
     print(line)

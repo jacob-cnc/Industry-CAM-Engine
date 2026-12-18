@@ -248,9 +248,17 @@ def test_regen_crash_on_a_case_fails(fake_repo):
     assert any("no result" in p for p in regr.compare(fake_repo / "out", fake_repo))
 
 
+def test_refusal_named_in_the_status_line_counts(fake_repo):
+    exp = fake_repo / "ci" / "regression" / "expected" / "B.meta.json"
+    rec = {**json.loads(exp.read_text()), "dialogs": [], "status": "Error (block_1): T1 is a boring bar"}
+    exp.write_text(json.dumps(rec))
+    (fake_repo / "out" / "B.result.json").write_text(json.dumps(rec))
+    assert regr.compare(fake_repo / "out", fake_repo) == []
+
+
 def test_refusal_with_empty_dialogs_fails(fake_repo):
     p = fake_repo / "out" / "B.result.json"
-    p.write_text(json.dumps({"generated": False, "dialogs": []}))
+    p.write_text(json.dumps({"generated": False, "dialogs": [], "status": ""}))
     assert any("does not name" in x for x in regr.compare(fake_repo / "out", fake_repo))
 
 
@@ -277,8 +285,10 @@ def test_real_manifest_covers_the_real_corpus():
 def test_bless_refuses_to_record_an_empty_program(fake_repo):
     out = fake_repo / "out"
     (out / "A.result.json").write_text(json.dumps({"generated": False}))
+    before = sorted(p.name for p in (fake_repo / "ci" / "regression" / "expected").iterdir())
     with pytest.raises(SystemExit):
         regr.bless(out, fake_repo)
+    assert sorted(p.name for p in (fake_repo / "ci" / "regression" / "expected").iterdir()) == before
     shutil.rmtree(out)
 
 
@@ -287,3 +297,10 @@ def test_tracebacks_are_stripped_but_the_refusal_message_is_not():
     b = "X | T1 is a boring bar | Traceback (most recent call last):   File \"/b/x.py\", line 9 ValueError: T1 (rejected, headless)"
     assert regr.strip_tracebacks(a) == regr.strip_tracebacks(b)
     assert regr.strip_tracebacks(a.replace("T1 is", "T2 is")) != regr.strip_tracebacks(b)
+
+
+def test_subset_run_ignores_allowlist_entries_it_never_collected_but_checks_its_count(tmp_path):
+    rep = _junit(tmp_path, [PASS])
+    assert junit.evaluate(rep, {"tests.other::x": "elsewhere"}, subset=True) == ([], junit.evaluate(rep, {})[1])
+    problems, _ = junit.evaluate(rep, {}, subset=True, expect_tests=2)
+    assert any("requires exactly 2" in p for p in problems)

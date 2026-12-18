@@ -155,9 +155,9 @@ def compare_case(name: str, case: dict, out: Path, expected_dir: Path) -> list[s
         if result.get("generated") or got:
             problems.append(f"{name}: expected a refusal but it GENERATED")
         reason = case["reason_contains"]
-        dialogs = result.get("dialogs") or []
-        if not reason or not any(reason in d for d in dialogs):
-            problems.append(f"{name}: refusal does not name {reason!r}; dialogs: {dialogs}")
+        texts = list(result.get("dialogs") or []) + [result.get("status") or ""]
+        if not reason or not any(reason in t for t in texts):
+            problems.append(f"{name}: refusal does not name {reason!r}; dialogs/status: {texts}")
     elif not result.get("generated") or not got:
         return [f"{name}: expected G-code but it REFUSED: {result.get('dialogs')} {result.get('status')!r}"]
     else:
@@ -193,19 +193,30 @@ def compare(out: Path, repo: Path = REPO) -> list[str]:
 
 def bless(out: Path, repo: Path = REPO) -> None:
     """Record OUT as the expected results, and the fixture and tool-table hashes in
-    the manifest. Run on Bookworm output only; review the diff before committing."""
+    the manifest. Run on Bookworm output only; review the diff before committing.
+    Every case is validated before anything is written, so a refused bless
+    leaves the recorded set untouched."""
     mpath = repo / "ci" / "regression" / "manifest.json"
     m = json.loads(mpath.read_text())
     dest = repo / "ci" / "regression" / "expected"
     dest.mkdir(parents=True, exist_ok=True)
     for name, case in sorted(m["cases"].items()):
         result = json.loads((out / f"{name}.result.json").read_text())
+        texts = list(result.get("dialogs") or []) + [result.get("status") or ""]
+        if case["expect"] == "generated" and not result.get("generated"):
+            raise SystemExit(f"{name} did not generate; refusing to record an empty program")
+        if case["expect"] == "refused" and (result.get("generated")
+                                            or not any(case["reason_contains"] in t for t in texts)):
+            raise SystemExit(f"{name} is an expected refusal but did not refuse naming {case['reason_contains']!r}")
+    for name, case in sorted(m["cases"].items()):
+        result = json.loads((out / f"{name}.result.json").read_text())
         if case["expect"] == "generated":
             if not result.get("generated"):
                 raise SystemExit(f"{name} did not generate; refusing to record an empty program")
             shutil.copyfile(out / f"{name}.ngc", dest / f"{name}.ngc")
-        elif result.get("generated") or not result.get("dialogs"):
-            raise SystemExit(f"{name} is an expected refusal but did not refuse with a dialog")
+        elif result.get("generated") or not any(case["reason_contains"] in t for t in
+                                                 list(result.get("dialogs") or []) + [result.get("status") or ""]):
+            raise SystemExit(f"{name} is an expected refusal but did not refuse naming {case['reason_contains']!r}")
         (dest / f"{name}.meta.json").write_text(
             json.dumps({k: strip_tracebacks(result.get(k)) for k in RESULT_FIELDS}, indent=1, ensure_ascii=False) + "\n")
         case["sha256"] = sha256(repo / case["path"])
