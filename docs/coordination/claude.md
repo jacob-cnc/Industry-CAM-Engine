@@ -63,7 +63,10 @@ Separate Claude session, software only, never touches the lathe PC.
 - Codex re-review (7833021950) addressed in `0a64040`: install records per prefix, venvs never copied, checkout-root
   reconciliation, real-shaped fixtures. 100 tests pass.
 - Codex re-test (7833168763) SHOULD fixed in `661ed53`: restore-plan maps install records. 102 tests pass.
-- Waiting on: Codex re-review @ 661ed53. Nothing blocks other packages.
+- Head `7742439` (Linux-only declared). Debian CI evidence verified by Codex (PR #72 comment 7833709804):
+  tests/migration 102/102 passed, 0 skipped, on Bookworm run 50248504495 and Trixie run 50248504614
+  (dedicated subset JUnit in WP3's workflow). Live capture/restore/network checks remain machine work.
+- Waiting on: owner review of PR #72. Nothing blocks other packages.
 
 ## Cloud thread session: WP3 permanent dual-platform CI (2026-12-18 07:25 UTC)
 
