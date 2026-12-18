@@ -112,7 +112,8 @@ version: 2
 ethernets:
   enp2s0: {dhcp4: true}
 EOF
-    cloud-localds seed.img user-data network-config
+    printf 'instance-id: rehearsal-lathe\nlocal-hostname: lathe\n' > meta-data
+    cloud-localds --network-config=network-config seed.img user-data meta-data
     truncate -s 8G external.raw
     mkfs.ext4 -q -L EXTERNAL -d "$W/external-root" external.raw
     cp /usr/share/OVMF/OVMF_VARS_4M.fd before-vars.fd
