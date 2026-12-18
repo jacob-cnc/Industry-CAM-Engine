@@ -26,7 +26,7 @@ Protocol: r2.3 (owner, 2026-12-16): Codex and Claude only. The Gate may self-rev
 ## Cloud thread session: Acme 3G/2G allowance fix (2026-12-18 04:40 UTC)
 
 Separate Claude session (Conversational-Lathe thread templates), software only.
-- State: active. Branch `claude/project-thread-w7mrzu`, base `origin/main` 2f1b132.
+- State: idle (done 2026-12-18 05:45 UTC). PR #68 merged to main as 5de51ee; claim released.
 - Claim: `models/thread_data.py` (`_acme_limits` only) and `tests/unit/test_thread_data.py`.
 - Change: ASME B1.5 PD allowance by nominal-size range at the range mean
   (NBS H28 Part III Table XII.5), not sqrt of the nominal D. Affects 5/16-14
