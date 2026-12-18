@@ -157,12 +157,33 @@ Overlap (Verified with `git log origin/main..origin/gate/2026-12-16 -- <file>`):
 | #58 `fb77df6` | `geometry/tool_outline.py` | 5 after `main`: Q-aware tool body (#40), F6 pilot / groove blade (#29, #36), hand-math flags (#43), Tools-tab drill support (#20) | 40.1–40.6 (tier and envelope, no motion); 39.10–39.11 (pilot depth, no motion); 48.4–48.6 (dome cleanup, air cut); 20.1–20.8 (drill tool entry, one drilling air cut) with 20.13–20.14 (record, rollback) |
 | #60 `df01007` | `geometry/corner_breaks_od.py`, `zone_builder.py` | 0 on `corner_breaks_od.py`; 3 on `zone_builder.py` | No packet step exercises corner breaks. Requires the four NX corner-break Desktop programs and `Corner Break Test (T4)` in the corpus, plus one air cut of `Corner Break Test (T4)` |
 | #62 `a6f4898` | `geometry/zone_builder.py` | 3: material model (#41), facing clearances, deepest-Z closure | 33.1–33.11 and 33.13 (setup, facing in profile blocks, record); 33.12 (a real part) only if Jacob chooses it; 48.1–48.3 (material model, no motion); 55.1–55.5 (face inside unfaced centre, no motion) |
-| #63 `956cd8a` | `planners/comp_contour.py` | **12** after `main`, including one-pass (#21), the chamfer-entry work of #30/#32 and #49/#55 | 30.1–30.16 and 32.1–32.24 in full, with the live T4 corrections; 21.1–21.14 (one-pass post and air cut) with 21.18 (record, rollback); 55.1–55.5. This is the substantive conflict WP1 is resolving: its machine test is these steps, not a new one |
+| #63 `956cd8a` | `planners/comp_contour.py` | **12** after `main`, including one-pass (#21), the chamfer-entry work of #30/#32 and #49/#55 | 30.1–30.8, 30.14–30.16 and 32.1–32.19, 32.23–32.24 (post, read and air cut), with the live T4 corrections; 21.1–21.14 (one-pass post and air cut) with 21.18 (record, rollback); 55.1–55.5. This is the substantive conflict WP1 is resolving: its machine test is these steps, not a new one |
 
 Packet 12-09 is in the table because two of its PRs touch these files (#20
 `tool_outline.py`, #21 `comp_contour.py`; checked per PR with `git diff --name-only
 $(git merge-base <head> origin/kiro/lathe-twin) <head> -- <files>`). #18, #19 and #27
 touch none of them.
+
+Every range in the table is **no-motion or air cut only**. The material cuts inside
+the same sections are deliberately left out of it and listed below.
+
+**Material cuts: each a separate OWNER DECISION.** None is part of the air-only B5.
+If Jacob selects one, it runs with its section's setup, prerequisites, aborts and
+recording exactly as the signed packet states them (setup steps such as 30.10, 33.1
+and the abort steps 30.12, 32.22 included).
+
+| Group | Steps (12-14 packet) | What stays unverified on the candidate if it is not cut |
+|---|---|---|
+| M1 · OD face chamfer, cut and measure | 30.9–30.13 | 30.11: the measured chamfer, wall Ø1.200 and the face/chamfer sliver against the Generate `; NOTE:` prediction (0.0020 on the live T4); 30.13: cleanup and finish entries with a .010 allowance on material |
+| M2 · .194 bore at allowance 0 | 32.20–32.22 | 32.21: one-pass chip and the bore size Ø.194 with the roughing tool and feed |
+| M3 · Real part, Finish with Facing on | 33.12 | Facing-in-profile behaviour on material; only air paths are seen in 33.3–33.11 |
+
+Also excluded from the ranges above, for the same reason: 20.12 (drilling soft
+material) and 21.15–21.17 (cutting the .194 bore with the .001 allowance). They are
+not proposed for B5; the signed 12-09 session covers them on the gate branch.
+
+In an air-only B5, 30.16 and 32.24 record what was seen in air and state which
+measurements were not taken, so no record implies a cut that did not happen.
 
 **These ranges are a minimum coverage list, not the candidate's packet.** The
 separate candidate packet must carry, for every section it draws on, that section's

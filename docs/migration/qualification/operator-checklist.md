@@ -28,7 +28,7 @@ line stops the sequence there.
 | B2 | `gate/2026-12-09` @ `1412915` | `kiro-gate-packet-2026-12-09.md` | Verdict on each of #18–21, #27 |
 | B3 | `gate/2026-12-14` @ `bfb6b23` | `kiro-gate-packet-2026-12-14.md`, **as corrected** | Live T4 values; verdict on all 18 PRs, folded ones included |
 | B4 | `gate/2026-12-16` @ `6a22c79` | `kiro-gate-packet-2026-12-16.md`, **as corrected** | 50.8 settled first (A7) |
-| B5 | Combined candidate (A1) | Steps listed in [gate-queue.md](gate-queue.md) §5, as a minimum | New packet for the candidate, carrying each drawn-on section's setup, aborts, recording and rollback. Requires owner approval. **OWNER DECISION REQUIRED:** whether B5 includes 33.12's real part or stays air cuts and no-motion checks |
+| B5 | Combined candidate (A1) | Steps listed in [gate-queue.md](gate-queue.md) §5, as a minimum | New packet for the candidate, carrying each drawn-on section's setup, aborts, recording and rollback. Requires owner approval. Default is air cuts and no-motion checks only. **OWNER DECISION REQUIRED**, per group: material cuts M1 (30.9–30.13), M2 (32.20–32.22), M3 (33.12), listed with what each leaves unverified in [gate-queue.md](gate-queue.md) §5 |
 | B6 | Baselines, no motion | Latency L1–L5 ([latency.md](latency.md)); R1 and the Bookworm half of R2 ([regression-evidence.md](regression-evidence.md)) | LinuxCNC down except L5; drives isolated for L5 |
 | B7 | D2 recorded | Owner | Full SHA; tool table decision (`procedure.md` 1.2) written down |
 
