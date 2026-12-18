@@ -183,6 +183,15 @@ def test_groove_corner_comes_from_the_q_tip_direction(q, corner, point, shift):
             groove_corner(bad)
 
 
+# build123d 0.11 (OCCT 7.9) leaves 2D fillet arc ends up to ~1.7e-8" off the
+# lines they meet (0.10 met them exactly), so the drawn blade is that much
+# wider. Compare at the 1e-7" coincidence tolerance geometry/ uses for kernel
+# output (corner_breaks_od._COINCIDENT, zone_builder._ZERO_LENGTH): 1/2000 of a
+# 5 micron scale count. Planner positions are not affected (they do not read
+# the outline); the body checks see a blade wider by at most that, i.e. safer.
+KERNEL_COINCIDENT = 1e-7
+
+
 # Only grooves the check accepts (at least one blade wide); narrower ones are
 # refused before planning (test_groove_width_vs_blade_width_boundary).
 _PLANNED = [(w, zs, ze) for w in (0.031, 0.05, 0.125)
@@ -203,6 +212,6 @@ def test_corner_plunges_put_the_blade_exactly_on_the_groove(q, w, z_start, z_end
     lo, hi = min(p[1] for p in o.outline), max(p[1] for p in o.outline)
     spans = sorted((z + lo, z + hi) for z in
                    GroovingPlanner().corner_plunge_positions(z_start, z_end, w, q))
-    assert spans[0][0] == pytest.approx(z_end, abs=1e-9)
-    assert spans[-1][1] == pytest.approx(z_start, abs=1e-9)
-    assert all(a1 <= b0 + 1e-9 for (_a0, b0), (a1, _b1) in zip(spans, spans[1:]))
+    assert spans[0][0] == pytest.approx(z_end, abs=KERNEL_COINCIDENT)
+    assert spans[-1][1] == pytest.approx(z_start, abs=KERNEL_COINCIDENT)
+    assert all(a1 <= b0 + KERNEL_COINCIDENT for (_a0, b0), (a1, _b1) in zip(spans, spans[1:]))

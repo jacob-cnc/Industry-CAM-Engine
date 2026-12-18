@@ -94,12 +94,21 @@ def test_round_insert_q9_is_centred_on_the_controlled_point():
     assert all(math.hypot(*p) == pytest.approx(0.1875, abs=1e-9) for p in o.outline)
 
 
+# build123d 0.11 (OCCT 7.9) leaves 2D fillet arc ends up to ~1.7e-8" off the
+# lines they meet (0.10 met them exactly), so the drawn blade is that much
+# wider. Compare at the 1e-7" coincidence tolerance geometry/ uses for kernel
+# output (corner_breaks_od._COINCIDENT, zone_builder._ZERO_LENGTH): 1/2000 of a
+# 5 micron scale count. Planner positions are not affected (they do not read
+# the outline); the body checks see a blade wider by at most that, i.e. safer.
+KERNEL_COINCIDENT = 1e-7
+
+
 def test_groove_blade_width_and_corner():
     o = tool_outline(InsertSpec(2, 0.008, 0.0, 0.0, "groove", 0.4, blade_width=0.118))
     zs = [p[1] for p in o.outline]
     rs = [p[0] for p in o.outline]
-    assert (min(zs), max(zs)) == pytest.approx((0.0, 0.118), abs=1e-9)   # Q2: width toward +Z
-    assert (min(rs), max(rs)) == pytest.approx((0.0, 0.4), abs=1e-9)     # away from the work
+    assert (min(zs), max(zs)) == pytest.approx((0.0, 0.118), abs=KERNEL_COINCIDENT)   # Q2: width toward +Z
+    assert (min(rs), max(rs)) == pytest.approx((0.0, 0.4), abs=KERNEL_COINCIDENT)     # away from the work
 
 
 @pytest.mark.parametrize("q,z_span", [(4, (-0.118, 0.0)), (3, (0.0, 0.118)),
@@ -110,8 +119,8 @@ def test_internal_groove_blade_points_at_the_bore_wall(q, z_span):
     o = tool_outline(InsertSpec(q, 0.008, 0.0, 0.0, "groove", 0.4, blade_width=0.118))
     zs = [p[1] for p in o.outline]
     rs = [p[0] for p in o.outline]
-    assert (min(zs), max(zs)) == pytest.approx(z_span, abs=1e-9)
-    assert (min(rs), max(rs)) == pytest.approx((-0.4, 0.0), abs=1e-9)
+    assert (min(zs), max(zs)) == pytest.approx(z_span, abs=KERNEL_COINCIDENT)
+    assert (min(rs), max(rs)) == pytest.approx((-0.4, 0.0), abs=KERNEL_COINCIDENT)
 
 
 def test_unknown_size_is_drawn_nominal_and_says_so():
