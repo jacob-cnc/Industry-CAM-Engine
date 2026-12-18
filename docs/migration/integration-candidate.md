@@ -1,0 +1,141 @@
+# Combined Trixie integration candidate (WP1)
+
+**Branch:** `claude/project-thread-7dvkmj`. **Code commit:** `32751af` (this note is
+the commit after it). Built 2026-12-18, software only. Nothing here was run on
+the lathe.
+
+**What it is:** the codebase the lathe would most likely run after the
+migration - the whole commissioning queue plus the build123d 0.11 geometry
+fixes - built so it can be tested on Debian 13 before anyone is at the machine.
+
+**What it is not:** not D2 (the deployment commit, still deferred until the
+queue clears), not a replacement for the signed gate packets, not authorization
+to deploy, and not for merge. No source branch was modified, rebased or pushed.
+
+Rebuild and verify from pinned commits:
+`scripts/migration/build-integration-candidate.sh` (prints `OK` only when the
+rebuilt tree equals `32751af`).
+
+## 1. Ancestry (verified 2026-12-18 06:25 UTC)
+
+| Ref | Head | Relation |
+|---|---|---|
+| `main` | `b8b5381` | unchanged since the last sync. 15 commits after `ff97050`: #65 migration plan, #69 context pack, #68 Acme. |
+| `claude/debug-campaign` (Z1) | `d229465` | base `ff97050` (+49). |
+| `gate/2026-12-09` | `1412915` | forks Z1 at `d5a39cf`; **lacks Z1's last 20 commits** (#10-#12 tooling, r2.3 docs). |
+| `gate/2026-12-14` | `bfb6b23` | strict descendant of 12-09. |
+| `gate/2026-12-16` | `6a22c79` | strict descendant of 12-14. Contains **all 29 open `needs-gate` PR heads** (#18-#21, #27 in 12-09; #28-#48 in 12-14; #50-#55 in 12-16). |
+| `cca4831` red button | - | already in Z1 and all three gate branches. |
+| #58 <- #60 <- #62 <- #63 | `fb77df6` <- `df01007` <- `a6f4898` <- `956cd8a` | one commit each, linear, based on `ff97050`. |
+| `claude/debian13-codex-venv` | `2049d5e` | #63 + 4 CI/venv commits (WP2/WP3 material, not in this candidate). |
+
+So the dependency order is: `gate/2026-12-16` (contains 12-09, 12-14, the red
+button) + the 20 Z1-only commits + main + the geometry stack.
+
+Left out on purpose: `claude/trixie-twin`, `debian13-*` probe/verify/venv
+branches (CI and venv infrastructure: WP2/WP3), `claude/ocp8-rename` (OCCT 8,
+deferred), `docs/debug-campaign` and `docs/feature-plan` (unmerged docs-only).
+
+## 2. Conflict inventory
+
+| Merge | Result |
+|---|---|
+| gate/2026-12-16 + Z1 `d229465` | clean |
+| + main `b8b5381` | `docs/DEPLOYMENT.md` - doc only. Kept main's scope paragraph, then the gate stack's "Packager retired". |
+| + geometry stack `956cd8a` | `planners/comp_contour.py` - substantive, section 3. |
+
+Textually clean but **semantically broken** after the merge (found by the
+suite, not by git):
+
+| Finding | Kernel | Class | Commit |
+|---|---|---|---|
+| Roughing feeds .013 into a tool-reach-bridged dip, status SUCCESS_WITH_WARNINGS | 0.10 **and** 0.11 | motion-affecting, safety | `e1e5c74` |
+| `tool_reach` asks a 6e-8 corner-break sliver for its tangent: `Standard_NullObject` | 0.11 | migration compat | `141321d` |
+| #62's tests call `build_from_fields(finish_doc_dia=)`, removed by the gate stack | both | test API drift | `50e5792` |
+| Groove blade outline 1.7e-8 wider (OCCT 7.9 2D fillet ends) vs 1e-9 test tolerance | 0.11 | test tolerance | `32751af` - **Codex question** |
+
+## 3. The comp_contour.py conflict
+
+Both sides change `plan_comp_contour` at the line that builds the contour.
+
+* **Commissioning (#24/#31, owner 2026-12-10):** an OD face chamfer is entered
+  straight down onto its start; if that would leave a face-edge sliver >=
+  `EDGE_SLIVER_LIMIT` (.002) the collinear entry is used with a note; steeper
+  than 75 deg with neither, it is refused. A chamfer arriving in two collinear
+  pieces is cut as one line (`_collinear_on`), because the short first piece
+  is shorter than LinuxCNC's R*tan(turn/2) clip and would run backwards.
+* **Migration (#63):** `drop_zero_length_straight_moves` removes FEED/RAPID
+  moves that go nowhere (build123d 0.11 duplicates tangent points ~3e-10 long),
+  before arc merging and the comp rules. Arcs are never dropped.
+
+**Resolution:** head skip -> entry decision -> drop -> arc merge -> chamfer
+one-line merge -> sharpen -> concave check.
+
+* The entry decision never sees a zero-length move: the head-of-pass skip
+  already drops them, so straight-down / fallback / refusal are unaffected.
+* The drop must precede the chamfer merge: `_collinear_on` returns False for a
+  zero-length piece, so a duplicate between the chamfer's pieces would stop the
+  merge and bring back the backwards-run case. Measured: drop after the merge
+  fails 67 of the interaction cases; no drop fails 288.
+* With no zero-length move present both changes are the identity on each
+  other, so every existing decision stands.
+
+**Regressions added:** `tests/unit/test_comp_chamfer_entry_zero_length.py`
+(487 cases, invariant "a move that goes nowhere changes no decision", plus
+byte-identical pipeline G-code with duplicates injected into every contour
+pass) and `tests/integration/test_live_t4_chamfer_zero_length.py` (packet 30.1
+and 30.13 on the live T4 VNMG R.032, collinear fallback, with duplicates;
+rs274 + cut-section runs in CI). A regression there would show at the lathe in
+packet steps 30.3, 30.5/30.7 and 30.11.
+
+## 4. The bridged-dip gouge (motion-affecting)
+
+`test_arc_dip_closure::test_roughing_never_feeds_into_the_dip` passes on
+`gate/2026-12-16` with build123d 0.10 and fails on the merge with either
+kernel. The tool cannot reach the A3 dip, so `tool_reach.make_reachable`
+bridges it (owner 2026-11-11: left uncut). The bridged contour ends at Z-1.0,
+but the operation depth stays the dip's (-1.0292), and the stock behind the
+operation is protected only from there back. The band between was unprotected.
+On the gate stack it was covered by accident: the bridged ring doubled back on
+itself and build123d 0.10 built a face anyway; #62 correctly removes that
+doubled span (0.11 refuses it) and exposed the gap.
+
+Fix: the part closure never stops above `stock.z_end`. Restores the gate
+branch's roughing (to Z-0.995) on both kernels. `test_reach_bridge_closure`
+fails without it on both. Only a profile whose operation depth is below its
+end vertex and below the A3 dip closure is affected.
+
+## 5. Verification (this container, not CI, not the machine)
+
+Full suite at `32751af`, offscreen Qt, no rs274 here (686 skips, mostly `needs_rs274`):
+
+| Environment | Result |
+|---|---|
+| Python 3.13, `requirements-lathe-trixie.txt` (build123d 0.11.1, OCP 7.9.3.1.1, NumPy 2.5.5), PyQt5 from pip | 4226 passed, **30 failed - all `tests/test_runtime_env.py`**, which pins the Bookworm interpreter/packages/fonts (WP2's file) |
+| Python 3.11, `requirements-lathe.txt` (build123d 0.10.0, OCP 7.8.1.1.post1) | 4254 passed, **2 failed - both `tests/test_runtime_env.py`** (PyQt5 from pip instead of Debian; this container's fonts) |
+| `gate/2026-12-16` alone on the Trixie lock, for contrast | 146 failed (115 outside runtime-env) |
+
+Regression corpus (`scripts/regression/regen.py`, the 14 repository programs;
+repository `tool.tbl`; programs taken pre-check because rs274 is absent here):
+against `gate/2026-12-16` on build123d 0.10, the candidate on **both** kernels
+generates the same executable G-code for all 10 programs that generate
+(only the engine-version and timing comments differ) and the same 4 T1
+boring-bar refusals word for word. `gate/2026-12-16` on 0.11 without the
+geometry stack differs on Corner Break Test, as expected.
+
+Not established here: rs274 / cut-section evidence (needs LinuxCNC: the
+draft PR's `lathe-twin` run supplies Bookworm 2.9.6; a Trixie 2.9.10 run needs
+WP3's workflow), the 9 Desktop corpus programs, the live tool table, anything
+about realtime, HAL or motion.
+
+## 6. Open questions
+
+* **CODEX REVIEW REQUEST** - the comp_contour resolution order (section 3) and
+  the closure fix (section 4, motion-affecting).
+* **CODEX ARCHITECTURE QUESTION** - `32751af`: compare kernel fillet output at
+  1e-7 (the existing coincidence tolerance) or rebuild the groove blade without
+  `bd.fillet`. Recommendation: 1e-7; no product code changes.
+* **OWNER DECISION REQUIRED** - none yet. Section 4 changes roughing on
+  bridged-dip profiles relative to the merged stack but restores exactly what
+  `gate/2026-12-16` does on the lathe today; it should ride with the geometry
+  stack into whatever packet carries the migration.
