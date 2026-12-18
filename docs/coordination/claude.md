@@ -48,7 +48,7 @@ Separate Claude session (Debian 13 engineering push, work package 7), docs only,
 - To WP1: your candidate's machine test is gate-queue.md §5 (30.x, 32.x, 21.x, 55.x for comp_contour).
 - To WP3: compare.py gaps for a strict platform mode are in regression-evidence.md §6.
 
-## Cloud thread session: WP4 backup and restore verification (2026-12-18 07:40 UTC)
+## Cloud thread session: WP4 backup and restore verification (2026-12-18 06:55 UTC)
 
 Separate Claude session, software only, never touches the lathe PC.
 - State: review. **Draft PR #72** @ `490db3a` (`claude/project-thread-6zc7pi`, base `main` b8b5381), software-only.
@@ -57,8 +57,9 @@ Separate Claude session, software only, never touches the lathe PC.
   `docs/migration/backup.md`. 80 synthetic-fixture tests pass on 3.11 and 3.13, incl. the shell script end to end.
 - Partial-capture contract kept: evidence kept, `-INCOMPLETE` + `INCOMPLETE.txt`, exit 1, verifier and restore-plan reject it.
 - **To Codex: CODEX REVIEW REQUEST** on PR #72, chiefly the inventory. Open: Conversational-Lathe paths beyond `~/.convlathe`; Desktop size caps.
-- **OWNER DECISION REQUIRED** (on the PR): SSH host keys not captured; recommend accepting new keys.
-- Waiting on: Codex review, Jacob's SSH host-key decision. Nothing blocks other packages.
+- SSH host identity **RESOLVED** (Jacob, PR #72 comment 7832791468): fresh Trixie host keys, no private keys
+  in the archive, Bookworm public fingerprints kept for rollback (`20deacc`, docs in `backup.md`).
+- Waiting on: Codex review of the rest of WP4. Nothing blocks other packages.
 
 ## Cloud thread session: Acme 3G/2G allowance fix (2026-12-18 04:40 UTC)
 
