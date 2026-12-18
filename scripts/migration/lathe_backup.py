@@ -1166,6 +1166,13 @@ def _target_for(item: dict, f: dict, roots: dict[str, Path], operator_home: str,
                 captured_home: str | None = None) -> Path | None:
     if item["id"].startswith("corpus."):
         return rebase(item["path"], operator_home, roots["home"])
+    if item["id"].startswith("convlathe.record."):
+        n = item["id"].rsplit(".", 1)[1]
+        src = Path(item["path"])
+        if f["path"] != f"files/convlathe/{n}/{src.name}":
+            return None
+        return rebase(str(src), captured_home or operator_home, roots["home"]) or \
+            roots["system"] / str(src).lstrip("/")
     if item["id"].startswith("extra."):
         n = item["id"].split(".", 1)[1]
         src = Path(item["path"])

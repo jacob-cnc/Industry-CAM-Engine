@@ -627,6 +627,36 @@ class TestConvLathe:
         assert not any("/venv/" in n or n.endswith("pyvenv.cfg") for n in names)
         assert any(n.endswith("bin/convlathe") for n in names)
 
+    def test_install_record_is_evidence_in_restore_plan(self, tmp_path, machine):
+        paths = custom_install(machine, tmp_path)
+        rc, dest = capture(tmp_path, machine, "--convlathe-prefix", str(paths["prefix"]),
+                           "--extra", str(paths["data"]), "--extra-checkout", str(paths["src"]))
+        assert rc == 0, manifest(dest)["incomplete_reasons"]
+
+        def rec_entry(p):
+            return [e for e in p["entries"] if e["item"] == "convlathe.record.01"]
+        assert rec_entry(plan(dest, machine)) == []                  # evidence: hidden by default
+        # Outside the home, an absolute path is placed under the target's system
+        # root (here a fixture root, "/" on the controller).
+        sysroot = tmp_path / "sysroot"
+        target = sysroot / str(paths["record"]).lstrip("/")
+        roots = {**machine, "system": sysroot}
+        e = rec_entry(plan(dest, roots, "include_evidence"))
+        assert len(e) == 1 and e[0]["restore"] == "evidence"
+        assert e[0]["target"] == str(target) and e[0]["action"] == "create"
+        _w(target, paths["record"].read_bytes())
+        assert rec_entry(plan(dest, roots, "include_evidence"))[0]["action"] == "identical"
+        target.write_text('{"inventory": {}}')
+        assert rec_entry(plan(dest, roots, "include_evidence"))[0]["action"] == "differs"
+
+    def test_default_record_rebases_onto_target_home(self, tmp_path, machine):
+        rc, dest = capture(tmp_path, machine)
+        assert rc == 0
+        new_home = tmp_path / "newhome"
+        e = [e for e in plan(dest, {**machine, "home": new_home}, "include_evidence")["entries"]
+             if e["item"] == "convlathe.record.00"]
+        assert e[0]["target"] == str(new_home / ".local/share/convlathe/install-record.json")
+
     def test_venv_never_copied_from_any_tree(self, tmp_path, machine):
         _w(machine["home"] / "Desktop/tools/venv/pyvenv.cfg", "x")
         _w(machine["home"] / "Desktop/tools/venv/lib/big.so", "x" * 100)
