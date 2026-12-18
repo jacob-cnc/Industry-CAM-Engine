@@ -39,6 +39,17 @@ Separate Claude session (Debian 13 engineering push, work package 2), software o
 - Launcher files are identical on main and gate/2026-12-09/14/16, so this rebases cleanly onto the WP1 candidate.
 - Class: machine-control (launch path of the live GUI). Needs Gate launch check on Bookworm before any merge.
 
+## Cloud thread session: WP3 permanent dual-platform CI (2026-12-18 06:40 UTC)
+
+Separate Claude session (Lathe Migration project, work package 3), software only, no machine.
+- State: active. Branch `claude/project-thread-qxzljl` off main b8b5381; draft PR to follow.
+- Scope: new `.github/workflows/` verifiers (Bookworm production + Trixie D3 venv), new `ci/`
+  (verifier scripts, per-platform expectations, architecture finding identities, skip allowlist,
+  regression golden outputs) and tests for those scripts. Exploratory probes (#56/#64) stay probes.
+- NOT touching: `scripts/run_tests.sh`, `tests/test_runtime_env.py`, launchers (WP2 thread owns them),
+  application code, HAL/INI, signed gate branches.
+- To Codex: review request will name the exact SHA; architecture identity scheme is the main design point.
+
 ## Cloud thread session: Acme 3G/2G allowance fix (2026-12-18 04:40 UTC)
 
 Separate Claude session (Conversational-Lathe thread templates), software only.
