@@ -40,7 +40,7 @@ source)   # the rehearsal source tree (D2 stand-in), reproducible merge of pinne
     rm -rf "$W/src"
     git clone -q "$GITHUB_WORKSPACE" "$W/src"
     cd "$W/src"
-    for k in CANDIDATE WP2 WP4 WP5 LIVE; do
+    for k in CANDIDATE WP2 WP4 WP5 WP7 LIVE; do
         sha=$(src_get "$k")
         git cat-file -e "$sha^{commit}" 2>/dev/null || git fetch -q origin "$sha" \
             || git fetch -q https://github.com/jacob-cnc/Industry-CAM-Engine.git "$sha"
@@ -49,7 +49,7 @@ source)   # the rehearsal source tree (D2 stand-in), reproducible merge of pinne
     git checkout -q --detach "$(src_get CANDIDATE)"
     export GIT_AUTHOR_NAME=rehearsal GIT_AUTHOR_EMAIL=rehearsal@invalid GIT_COMMITTER_NAME=rehearsal \
         GIT_COMMITTER_EMAIL=rehearsal@invalid GIT_AUTHOR_DATE='2026-12-18T00:00:00Z' GIT_COMMITTER_DATE='2026-12-18T00:00:00Z'
-    for k in WP2 WP4 WP5; do
+    for k in WP2 WP4 WP5 WP7; do
         git merge -q --no-ff --no-edit -m "rehearsal: merge $k $(src_get "$k")" "$(src_get "$k")"
     done
     git rev-parse HEAD > "$D2_FILE"
@@ -57,12 +57,28 @@ source)   # the rehearsal source tree (D2 stand-in), reproducible merge of pinne
     git branch -f rehearsal/live "$(src_get LIVE)"
     mkdir -p "$W/external-root/source" "$W/external-root/capture"
     git bundle create -q "$W/external-root/source/industry-cam.bundle" rehearsal/d2 rehearsal/live
-    rm -rf "$W/co" && git clone -q --no-checkout "$W/external-root/source/industry-cam.bundle" "$W/co/industry-cam"
-    git -C "$W/co/industry-cam" checkout -q --detach "$(cat "$D2_FILE")"
-    tar -C "$W/co" -cf "$W/external-root/source/industry-cam-checkout.tar" industry-cam
+    # The procedure's own blocks, extracted once from the stand-in's procedure.md.
+    # Kept on the external medium under rehearsal-blocks/ (a rehearsal convenience).
+    B="$W/external-root/rehearsal-blocks"; mkdir -p "$B"
+    X() { python3 -I "$HERE/extract_block.py" "$W/src/docs/migration/procedure.md" "$1" > "$B/$2"; }
+    X "After the owner confirms the above" 1.3-raw-image.sh
+    X "After the owner confirms the target" 1.4-raw-restore.sh
+    X "**Before migration day, on a trusted networked machine**" 3.3-phase0-tarball.sh
+    X "**On the new install, as jacob, LinuxCNC not installed yet:**" 3.3-unpack-tarball.sh
+    X "**Immediately after the kit apply passes**" 3.3-verify-after-kit.sh
+    cp -r "$B" "$EV/"
+    # Phase 0 tarball, the procedure's block with ONE substitution: the D2 stand-in
+    # exists only in the bundle, so it is cloned from there instead of GitHub.
+    sed 's#https://github.com/jacob-cnc/Industry-CAM-Engine#'"$W/external-root/source/industry-cam.bundle"'#' \
+        "$B/3.3-phase0-tarball.sh" > "$W/phase0-tarball.sh"
+    grep -q industry-cam.bundle "$W/phase0-tarball.sh" || die "phase 0 tarball block: clone URL not found"
+    D2="$(cat "$D2_FILE")" OUT="$W/external-root/source" bash "$W/phase0-tarball.sh" 2>&1 | tail -3 | tee "$EV/phase0-tarball.txt"
+    test "${PIPESTATUS[0]}" = 0 || die "phase 0 tarball block"
+    awk '{print $1}' "$EV/phase0-tarball.txt" | tail -1 > "$W/tarball.sha256"
+    grep -qE '^[0-9a-f]{64}$' "$W/tarball.sha256" || die "phase 0 tarball digest not printed"
     {
         echo "D2 stand-in (rehearsal merge, NOT D2): $(cat "$D2_FILE")"
-        for k in CANDIDATE WP2 WP4 WP5 LIVE MILL; do echo "$k $(src_get "$k")"; done
+        for k in CANDIDATE WP2 WP4 WP5 WP7 LIVE MILL; do echo "$k $(src_get "$k")"; done
         git log --oneline -5
     } | tee "$EV/source.txt"
     ;;
@@ -158,13 +174,7 @@ image)   # phase 1.3 raw fallback, the procedure's own block, on the powered-off
     sudo qemu-nbd --connect=/dev/nbd0 -f qcow2 "$W/vm/lathe.qcow2"
     sleep 2
     mkdir -p "$W/imgstore" && sudo mount --bind "$W/imgstore" "$W/imgstore" && sudo chown "$USER" "$W/imgstore"
-    python3 -I - "$W/src/docs/migration/procedure.md" > "$W/image-block.sh" <<'PY'
-import re, sys
-t = open(sys.argv[1]).read()
-i = t.index("After the owner confirms the above")
-print(re.search(r"~~~bash\n(.*?)\n~~~", t[i:], re.S).group(1))
-PY
-    cp "$W/image-block.sh" "$EV/"
+    cp "$W/external-root/rehearsal-blocks/1.3-raw-image.sh" "$W/image-block.sh"
     export SOURCE=/dev/nbd0 EXTERNAL_DIR="$W/imgstore"
     { lsblk -o NAME,TYPE,SIZE,MODEL,SERIAL,MOUNTPOINTS /dev/nbd0; swapon --show; findmnt --mountpoint "$EXTERNAL_DIR"; df -h "$EXTERNAL_DIR"; } \
         | tee "$EV/image-preflight.txt"
@@ -212,7 +222,7 @@ failures)   # recovery rehearsals on a throwaway overlay of the fresh install
     vm_wait_ssh 600
     vscp -q -r "$HERE" jacob@127.0.0.1:/home/jacob/rehearsal
     P="bash $G/trixie-phase.sh"
-    vssh "$P mount-media && $P stage-checkout $(cat "$D2_FILE")"
+    vssh "$P mount-media && $P stage-checkout $(cat "$D2_FILE") $(cat "$W/tarball.sha256")"
     timed failure-kit-interrupt-recover vssh "$P kit-interrupt $root" || say "kit interruption rehearsal FAILED (see evidence)"
     timed failure-venv-interrupt vssh "$P venv-interrupt" || say "venv interruption rehearsal FAILED (see evidence)"
     mkdir -p "$EV/failures" && vscp -q -r jacob@127.0.0.1:/home/jacob/evidence/. "$EV/failures/" || true
@@ -235,7 +245,7 @@ migrate)   # phases 3-7 on the real reinstalled disk, offline
     run() { timed "$1" timeout -k 30 "${LIMIT:-1200}" ssh "${ssh_opts[@]}" jacob@127.0.0.1 "$P ${*:2}" || { rc=1; say "phase $1 FAILED"; }; sync_ev; }
     run media mount-media
     run prereq prereq
-    run phase3.3-stage-checkout stage-checkout "$d2"
+    run phase3.3-stage-checkout stage-checkout "$d2" "$(cat "$W/tarball.sha256")"
     run phase3-5-kit-simulate kit-simulate "$root"
     run phase3-5-kit-apply kit-apply "$root"
     run phase3.3-verify-checkout verify-checkout "$d2"
@@ -265,13 +275,18 @@ migrate)   # phases 3-7 on the real reinstalled disk, offline
 rollback)   # the rollback: restore the phase 1.3 image to a SPARE disk, boot it, check
     cd "$W/vm"
     d=$(ls -d "$W"/imgstore/lathe-image.*/ | head -1)
-    qemu-img create -q -f qcow2 spare.qcow2 32G
+    # The spare is LARGER than the source (34 vs 32 GiB), as a real spare usually is.
+    qemu-img create -q -f qcow2 spare.qcow2 34G
     # Zero runs are not stored in the qcow2 (the image is mostly zeros); every
     # byte is still written and compared through the block device.
     sudo qemu-nbd --connect=/dev/nbd1 -f qcow2 --discard=unmap --detect-zeroes=unmap spare.qcow2; sleep 2
-    timed rollback-write-image bash -c "set -o pipefail; gzip -dc '$d/disk.img.gz' | sudo dd of=/dev/nbd1 bs=16M iflag=fullblock conv=fsync status=none"
-    timed rollback-verify-image bash -c "set -o pipefail; gzip -dc '$d/disk.img.gz' | sudo cmp - /dev/nbd1"
+    export TARGET=/dev/nbd1 IMAGE_DIR="${d%/}"
+    { lsblk -o NAME,TYPE,SIZE,MODEL,SERIAL,MOUNTPOINTS /dev/nbd1; swapon --show; findmnt --target "$IMAGE_DIR"; } \
+        | tee "$EV/restore-preflight.txt" || true
+    cp "$W/external-root/rehearsal-blocks/1.4-raw-restore.sh" "$W/restore-block.sh"
+    timed phase1.4-raw-restore bash "$W/restore-block.sh" 2>&1 | grep -v '^[0-9]* bytes' | tail -5 | tee "$EV/restore.txt"
     sudo qemu-nbd --disconnect /dev/nbd1
+    grep -q 'Restored and compared' "$EV/restore.txt" || die "procedure 1.4 restore block did not complete"
     cp /usr/share/OVMF/OVMF_VARS_4M.fd spare-vars.fd   # a new disk's firmware has no boot entry yet
     rb_boot() { vm_start rollback spare-vars.fd offline spare.qcow2 && vm_wait_ssh 600; }
     timed rollback-boot rb_boot

@@ -50,29 +50,23 @@ prereq)
     } 2>&1 | tee "$E/fresh-netinst.txt"
     command -v python3 >/dev/null || gap "fresh netinst has no python3: install-offline.sh refuses before the kit can add it"
     command -v sqv >/dev/null || gap "fresh netinst has no sqv"
-    command -v git >/dev/null || gap "fresh netinst has no git: procedure 3.3 clones/verifies the checkout BEFORE the kit installs git"
+    command -v git >/dev/null || log "fresh netinst has no git (R2): procedure 3.3 stages a verified tarball, git checks after the kit"
     ;;
 
-stage-checkout)   # stage-checkout D2_SHA : procedure 3.3, from the offline source copy
-    d2=${1:?}
-    mkdir -p "$H/linuxcnc/configs"
-    if command -v git >/dev/null; then
-        git clone -q --no-checkout "$EXT/source/industry-cam.bundle" "$CFG"
-        git -C "$CFG" checkout -q --detach "$d2"
-    else
-        # No git yet: unpack the checkout copy WITH its .git (made by the host from
-        # the same bundle); git verification follows once the kit has installed git.
-        tar -xf "$EXT/source/industry-cam-checkout.tar" -C "$H/linuxcnc/configs"
-        log "stage-checkout: no git on the fresh system; unpacked the checkout tarball, verification deferred to after the kit"
-    fi
+stage-checkout)   # stage-checkout D2_SHA TARBALL_SHA256 : procedure 3.3, the tarball block as written
+    d2=${1:?}; sum=${2:?}
+    command -v git >/dev/null && log "stage-checkout: git is present on the fresh system"
+    cp "$EXT/rehearsal-blocks/3.3-unpack-tarball.sh" "$E/"
+    D2="$d2" TARBALL="$EXT/source/industry-cam-$d2.tar.gz" TARBALL_SHA256="$sum" \
+        bash "$EXT/rehearsal-blocks/3.3-unpack-tarball.sh" 2>&1 | tee "$E/stage-checkout.txt"
+    test "${PIPESTATUS[0]}" = 0
     ls -la "$CFG" | head -5
     ;;
 
-verify-checkout)  # verify-checkout D2_SHA
+verify-checkout)  # verify-checkout D2_SHA : procedure 3.3, immediately after the kit apply
     d2=${1:?}
-    head=$(git -C "$CFG" rev-parse HEAD); st=$(git -C "$CFG" status --porcelain)
-    echo "HEAD $head; porcelain: '${st}'" | tee "$E/checkout-verify.txt"
-    [ "$head" = "$d2" ] && [ -z "$st" ]
+    D2="$d2" bash "$EXT/rehearsal-blocks/3.3-verify-after-kit.sh" 2>&1 | tee "$E/checkout-verify.txt"
+    test "${PIPESTATUS[0]}" = 0
     ;;
 
 kit-simulate|kit-apply)  # kit-* ROOT_DIGEST
