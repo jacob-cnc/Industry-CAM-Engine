@@ -67,7 +67,7 @@ lathe — different hardware, different Mesa cards, different machine config.
 | LinuxCNC | `linuxcnc-uspace` 1:2.9.6 (bookworm suite) | 1:2.9.10 (trixie suite) — the **newest that exists for trixie**, and the mill's pin |
 | PyQt5 | 5.15.9+dfsg-1 (apt) | 5.15.11 / Qt 5.15.15 (apt) |
 | Geometry | build123d 0.10.0, cadquery-ocp 7.8.1.1.post1, vtk 9.3.1 | build123d 0.11.1, cadquery-ocp-novtk 7.9.3.1.1, **no vtk** |
-| Python set | `requirements-lathe.txt`, 47 packages in `~/.local/lib/python3.11` | `requirements-lathe-trixie.txt` in `~/.venvs/industry-cam` with 61 pinned packages ([versions.md](versions.md)) |
+| Python set | `requirements-lathe.txt`, 47 packages in `~/.local/lib/python3.11` | `requirements-lathe-trixie.txt` in `~/.venvs/industry-cam` with 62 pinned packages (61 before 18 December) ([versions.md](versions.md)) |
 | GPU | Intel `8086:46d4`, unsupported by 6.1's i915 — no DRM connectors, monitor must be on at POST | Supported from 6.12. The migration is the fix. |
 
 ## What is proven, and where

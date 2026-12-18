@@ -95,7 +95,7 @@ assumed. `SERVO_PERIOD` 2000000 (2 ms, 500 Hz) is forgiving. Acceptance is
 
 ## The Python tree does not carry over at all
 
-Keep the Bookworm user-site inventory with the rollback image. Rebuild the [D3 venv](venv.md) from Debian Python 3.13 and the 61 pinned packages. Never copy the Python 3.11 tree or reuse a venv from another application. On a future capture record the active venv path, interpreter version, local freeze and module origins separately. The original capture script inventories the Bookworm user site.
+Keep the Bookworm user-site inventory with the rollback image. Rebuild the [D3 venv](venv.md) from Debian Python 3.13 and the 62 pinned packages. Never copy the Python 3.11 tree or reuse a venv from another application. On a future capture record the active venv path, interpreter version, local freeze and module origins separately. The original capture script inventories the Bookworm user site.
 
 One package changes hands in a way the lock alone would not show: **numpy**.
 Debian 12 ships numpy 1.x, so pip had to install 2.x into `~/.local` and the lock
