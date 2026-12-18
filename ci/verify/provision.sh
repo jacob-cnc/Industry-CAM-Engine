@@ -71,8 +71,7 @@ case "$(field install_mode)" in
         V=$(field venv); V="${V/#\~/$HOME}"
         export PYTHONNOUSERSITE=1
         [[ -e "$V" ]] && { echo "FAIL: $V already exists in a fresh container" >&2; exit 1; }
-        /usr/bin/python3 -m venv --system-site-packages "$V"
-        "$V/bin/python" -s -m pip install --retries 5 --no-warn-script-location -r "$LOCK"
+        INDUSTRY_CAM_PLATFORM="$NAME" scripts/runtime/build-venv.sh --target "$V"
         ;;
     *) echo "FAIL: unknown install_mode" >&2; exit 1 ;;
 esac

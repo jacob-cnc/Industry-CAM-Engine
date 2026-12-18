@@ -60,9 +60,7 @@
   "pytest",
   "hypothesis"
  ],
- "pytest_ignore": [
-  "tests/test_runtime_env.py"
- ],
+ "pytest_ignore": [],
  "expected_skips": {
   "tests.unit.test_generate_checks::test_generate_refuses_to_hand_on_a_program_with_a_deep_rapid_hit": "needs the lathe's LIVE tool table (~/linuxcnc/configs/industry-cam/tool.tbl); CI must not substitute the repository table for it. Runs on the lathe only."
  },

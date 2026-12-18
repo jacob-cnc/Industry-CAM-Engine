@@ -21,19 +21,5 @@ while IFS= read -r p; do
     echo "NOTE: --ignore=$p (platform record pytest_ignore)"
     args+=("--ignore=$p")
 done < <(field pytest_ignore)
-case "$(field install_mode)" in
-    user)
-        exec scripts/run_tests.sh "${args[@]}"
-        ;;
-    venv)
-        V=$(field venv); V="${V/#\~/$HOME}"
-        [[ -x "$V/bin/python" ]] || { echo "FAIL: no interpreter at $V/bin/python" >&2; exit 1; }
-        for p in milltask rtapi_app linuxcncsvr; do
-            pgrep -x "$p" >/dev/null && { echo "LinuxCNC is running ($p)" >&2; exit 3; }
-        done
-        exec env -u LD_LIBRARY_PATH -u PYTHONHOME -u PYTHONPATH PYTHONNOUSERSITE=1 \
-            QT_QPA_PLATFORM=offscreen QT_FONT_DPI=96 \
-            timeout 1800 nice -n 10 "$V/bin/python" -s -m pytest -q -p no:cacheprovider -rf "${args[@]}"
-        ;;
-esac
-echo "FAIL: unknown install_mode" >&2; exit 1
+export INDUSTRY_CAM_PLATFORM="$(field name)"
+exec scripts/run_tests.sh "${args[@]}"
