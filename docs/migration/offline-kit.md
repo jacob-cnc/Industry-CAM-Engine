@@ -60,23 +60,13 @@ From the approved checkout. The scripts inside the kit are reading copies.
 
 **The checkout comes before git.** A fresh netinst has `python3` and `sqv` but
 **not `git`** (WP6 VM rehearsal, run 50398634520). Git is in the kit's `core`
-group, so phase 3.3's `git rev-parse HEAD` check cannot run before the kit has
-installed it. Bring the checkout on the kit medium as a tarball that includes
-`.git`, and record its SHA-256 out of band next to the kit's root digest:
-
-~~~sh
-# before migration day, on a trusted machine
-tar -C ~/linuxcnc/configs -czf industry-cam-checkout.tar.gz industry-cam
-sha256sum industry-cam-checkout.tar.gz      # record this with the root digest
-# on the new install: check the tarball, unpack, run the kit from it
-echo "<recorded sha256>  industry-cam-checkout.tar.gz" | sha256sum -c -
-mkdir -p ~/linuxcnc/configs && tar -C ~/linuxcnc/configs -xzf industry-cam-checkout.tar.gz
-~~~
-
-Until git is installed, the tarball digest is what authenticates the checkout,
-and so the verifier inside it. Run phase 3.3's `git rev-parse HEAD` and
-`git status --porcelain` checks right after `install-offline.sh --apply`
-passes, before anything else uses the checkout.
+group. Stage the checkout exactly as procedure.md §3.3 says (PR #70): a tarball
+built from a **clean clone at D2** on a trusted machine, never from the lathe's
+live checkout, with its SHA-256 recorded out of band next to the kit's root
+digest. Until git is installed, that digest is what authenticates the
+checkout, and so the verifier inside it. Run §3.3's git checks (including
+`git fsck`) right after `install-offline.sh --apply` passes, before anything
+else uses the checkout.
 
 ~~~sh
 KIT=/media/jacob/KIT/kit
@@ -84,7 +74,7 @@ ROOT=0000000000000000000000000000000000000000000000000000000000000000   # replac
 EVIDENCE="$HOME/migration-evidence"; mkdir -p "$EVIDENCE"
 sudo scripts/migration/offline-kit/install-offline.sh --kit "$KIT" --expect-root "$ROOT"           # verify + simulate
 sudo scripts/migration/offline-kit/install-offline.sh --kit "$KIT" --expect-root "$ROOT" --apply   # install
-git rev-parse HEAD; git status --porcelain                                                         # phase 3.3 checks, now git exists
+# now git exists: procedure.md 3.3's checks (rev-parse = D2, clean status, git fsck)
 # phase 6.2, as jacob: work package 2's reviewed builder, from the kit (PR #71)
 scripts/runtime/build-venv.sh --target "$HOME/.venvs/industry-cam" \
     --wheelhouse "$KIT/python/wheels" --hashes "$KIT/python/requirements-lathe-trixie.hashes.txt"
