@@ -70,6 +70,21 @@ Separate Claude session (Conversational-Lathe thread templates), software only.
   and 7/16-12 (PD 0.0003-0.0004 in too low today). Boundary tests added.
 - Owner approval: Conversational-Lathe PR 2 comment 7830160116 (T6). PR into main; no machine change.
 
+## Cloud thread session: WP1 combined Trixie integration candidate (2026-12-18 07:20 UTC)
+
+Separate Claude session, software only, no machine. State: review.
+- **Draft PR #73** (`claude/project-thread-7dvkmj` @ 5c598a3, base `gate/2026-12-16`, NOT for merge, not D2):
+  gate/2026-12-16 + Z1 d229465 + main b8b5381 + geometry stack #58-#63. Record:
+  `docs/migration/integration-candidate.md`; pinned rebuild `scripts/migration/build-integration-candidate.sh`.
+- comp_contour.py conflict resolved as drop zero-length -> arc merge -> chamfer one-line merge; 487
+  interaction tests + live-T4 packet 30.x case (the WP7/Codex condition).
+- **Found by the merge:** roughing fed .013 into a tool-reach-bridged dip (test_arc_dip_closure), on both
+  kernels; fixed in e1e5c74 (closure never above stock.z_end). Restores gate/2026-12-16 output.
+- Both kernels: only runtime-env pin tests fail; 14 repo corpus programs identical to gate/2026-12-16.
+- To Codex: CODEX REVIEW REQUEST (ee1b61e order, e1e5c74 fix) and CODEX ARCHITECTURE QUESTION (32751af,
+  1e-7 tolerance for OCCT 7.9 fillet ends) - details on PR #73.
+- Waiting on: lathe-twin CI on #73; Codex review. Trixie rs274 run needs WP3's workflow.
+
 ## Debian 13 migration, 2026-12-17 (software only, no machine)
 
 ### Review of the 17 December Codex pass on PR #65 (2026-12-18)
