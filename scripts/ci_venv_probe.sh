@@ -49,14 +49,44 @@ set -euo pipefail
 mapfile -t files < <(grep -v '^/' scripts/regression/corpus.txt)
 test "${#files[@]}" -eq 14
 args=(scripts/regression/regen.py --tool-table tool.tbl)
-rc=0
-env -u PYTHONNOUSERSITE /usr/bin/python3 "${args[@]}" --out /tmp/control "${files[@]}" || rc=1
-"$V/bin/python" -s "${args[@]}" --out /tmp/venv "${files[@]}" || rc=1
-"$V/bin/python" -s scripts/regression/compare.py /tmp/control /tmp/venv || rc=1
-for f in "${files[@]}"; do
-  n=$(basename "$f" .json)
-  test -s "/tmp/venv/$n.ngc" && cmp "/tmp/control/$n.ngc" "/tmp/venv/$n.ngc" || rc=1
+# regen.py returns 1 for a refusal. Check every result and the exact reason below.
+for kind in control venv; do
+  if [[ "$kind" == control ]]; then
+    cmd=(env -u PYTHONNOUSERSITE /usr/bin/python3)
+  else
+    cmd=("$V/bin/python" -s)
+  fi
+  "${cmd[@]}" "${args[@]}" --out "/tmp/$kind" "${files[@]}" || test "$?" -eq 1
 done
-test $rc -eq 0
-
-echo 'VENV CORPUS PASSED'
+"$V/bin/python" -s scripts/regression/compare.py /tmp/control /tmp/venv
+"$V/bin/python" -I - "${files[@]}" <<'PY'
+import json, re, sys
+from pathlib import Path
+refusals = {"Hemisphere Test", "Quarter-20 Cap Screw Op1", "Test Cut", "Test Program Tab"}
+timing = re.compile(rb"^(?:N[0-9]+[ \t]+)?; Generation time: [0-9]+\.[0-9] ms$")
+def load(root, name):
+    d = Path("/tmp")/root
+    return (d/(name+".ngc")).read_bytes(), json.loads((d/(name+".result.json")).read_text())
+names = {Path(f).stem for f in sys.argv[1:]}
+assert len(names) == 14 and refusals <= names
+for n in sorted(names):
+    a, x = load("control", n)
+    b, y = load("venv", n)
+    if n in refusals:
+        assert not a and not b and not x["generated"] and not y["generated"], n
+        for result in (x, y):
+            assert "T1 (roughing) is an inside/boring tool (Q3)" in result["dialogs"][0], n
+        print("Expected refusal:", n)
+        continue
+    assert a and b and x["generated"] and y["generated"], n
+    changes = []
+    for i,(left,right) in enumerate(zip(a.split(b"\n"), b.split(b"\n"), strict=True), 1):
+        if left == right:
+            continue
+        print("Raw delta", n, i, left, right, flush=True)
+        assert timing.fullmatch(left) and timing.fullmatch(right), n
+        assert left.split(b":")[0] == right.split(b":")[0], n
+        changes.append(i)
+    print("Compared", n, "timing lines changed", len(changes))
+print("VENV CORPUS PASSED: 10 generated, 4 expected refusals")
+PY
