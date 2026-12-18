@@ -72,8 +72,12 @@ NOT_HANDED_ON: dict = {
     "Quarter-20 Cap Screw Op1": _Q3_ON_OD,
     "Test Cut": _Q3_ON_OD,
     "Test Program Tab": _Q3_ON_OD,
+    # The depth prints 0.0119 on GEOS 3.13 (Bookworm) and 0.0120 on GEOS 3.14
+    # (Trixie): the same hit, the inscribed-circle search's last digit. The
+    # refusal is what is checked (owner 2026-12-18: the 1e-5 difference is
+    # inconsequential; PR #76 closed).
     "thread_then_profile": ("A rapid (threading_od, other) from X1.0500 Z0.0500 to "
-                            "X0.9200 Z0.0500 runs 0.0119 into"),
+                            "X0.9200 Z0.0500 runs 0.01"),
 }
 # A check that did not run or crashed is not a result: the test fails on it.
 UNCHECKED = ("could not run", "internal error")
