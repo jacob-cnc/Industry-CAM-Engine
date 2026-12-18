@@ -7,7 +7,13 @@ at the machine, with the Gate present for the verification phases.
 Two standing rules for the whole procedure:
 
 - **Keep physical motion inhibited throughout.** No enabling drives, homing, live program execution or motion during this procedure. Controller software startup in phase 7 requires owner-confirmed independent isolation.
-- The owner reviews privileged commands locally. Set MILL_REPO to the verified local mill source path before phase 4.
+- The owner reviews privileged commands locally. Set `MILL_REPO` to the verified
+  local mill source path before phase 4.
+- **`sudo` on this PC needs a password, and an agent's `!` prefix has no tty.**
+  Root commands an *agent* issues go through `pkexec` with `DISPLAY=:0.0`, which
+  puts the polkit dialog on the shop monitor. Commands the *owner* types are
+  plain `sudo`, and everything below is written as `sudo`. This is a fact about
+  how the two of us reach root on this machine, not a review policy.
 
 ---
 
@@ -68,7 +74,34 @@ Use separate live imaging media and external storage. Follow the [Clonezilla who
 
 Save the whole disk including EFI and partition metadata. Check the imaging log and run image verification from external storage. Record checksums, device IDs, recovery media and restore procedure. Confirm the recovery environment can open the image and identify the intended restore target. Prefer a restore rehearsal on a spare disk. Stop before partitioning if recovery is uncertain. Disconnect backup storage during installation.
 
-On failure, keep motion inhibited and preserve logs separately. With owner authorization, boot recovery media, recheck identities and restore the verified original whole-disk image to the confirmed internal disk. Recheck boot, network, live state and safety controls before any separate return-to-service decision.
+Clonezilla is the method to prefer: it uses partclone, so it copies **used
+blocks only**. That is why ~30 GB of external space is a usable estimate for the
+27 GB in use, even though the disk is 476.9 GiB — the figure follows from the
+method, not from the partition size.
+
+If Clonezilla will not boot or will not see the disk, `dd` from a Debian live
+image is the fallback, and then the whole disk is read end to end:
+
+~~~sh
+# From the live environment, NOT from the installed system.
+lsblk -o NAME,SIZE,MODEL,SERIAL        # confirm which disk is the 476.9G KingFast
+sudo dd if=/dev/sda bs=64M status=progress conv=fsync | gzip -1 \
+    > /media/<external>/lathe-sda-$(date +%F).img.gz
+sha256sum /media/<external>/lathe-sda-*.img.gz | tee /media/<external>/lathe-sda-*.sha256
+~~~
+
+> **Direction matters.** For *writing the installer USB*, `/dev/sda` is the
+> internal disk and must never be the target. For *this* step `sda` is the
+> source. In phase 2 the installer's target **is** the internal disk. Confirm
+> `lsblk` output at each step rather than trusting a remembered letter.
+
+Verify the image reads back before going on. Note its date and this folder's
+commit in the session note.
+
+On failure, keep motion inhibited and preserve logs separately. With owner
+authorization, boot recovery media, recheck identities and restore the verified
+original whole-disk image to the confirmed internal disk. Recheck boot, network,
+live state and safety controls before any separate return-to-service decision.
 
 ---
 
@@ -133,7 +166,23 @@ Follow the [profile restoration and route checks](network.md) with LinuxCNC stop
 
 Match the physical ports and MAC addresses to the pre-image inventory. The [survey](https://github.com/jacob-cnc/Mach3-to-LinuxCNC/blob/42d9847/commissioning/pc/lathe-pc-survey.md) recorded shop DHCP on enp2s0 and a dedicated Mesa interface on enp1s0 with 192.168.1.1/24, no gateway, IPv6 ignored and autoconnect. Restore those roles in NetworkManager. Check `ip route get 192.168.1.121` for the Mesa interface and source, and confirm only the shop interface supplies the default route.
 
-The tuning script hardcodes enp1s0. Stop for review if the name or role changed. The service invokes the checkout script as root. Review its contents and ownership, including writable parent directories, before enabling any privileged service. Resolve an unsafe execution path through a reviewed service change first. After approval install the reviewed unit, reload systemd and enable it. After reboot inspect the unit log, CPU governors, NIC queue discipline and receive thread priorities. A successful unit exit alone is insufficient.
+The tuning script hardcodes `enp1s0`. Stop for review if the name or role
+changed. The service invokes a script **from the checkout** as root, so read it
+and check ownership — including writable parent directories — before enabling
+it. If that execution path is not safe, fix the unit before installing it, not
+after.
+
+Both files are in the repository root. Read them, then:
+
+~~~sh
+sudo install -m 0755 set-cpu-performance.sh /usr/local/bin/set-cpu-performance.sh
+sudo install -m 0644 cpu-performance.service /etc/systemd/system/
+sudo systemctl daemon-reload && sudo systemctl enable --now cpu-performance.service
+~~~
+
+After the reboot, inspect the unit log, the CPU governors, the NIC queue
+discipline and the receive-thread priorities. **A clean unit exit is not
+evidence**; 7.3 checks the governors themselves.
 
 ### 3.4 Reboot, then check the display
 
@@ -234,10 +283,25 @@ the INI, so the module is loaded only when the owner enables them.
 ## Phase 5 — Mesa tools, fonts, desktop
 
 ~~~sh
-sudo apt install mesaflash python3-pip python3-pyqt5 python3-venv
+sudo apt install mesaflash hostmot2-firmware-all    # NOT mesact - dropped, D4
+sudo apt install python3-pip python3-pyqt5 python3-venv
 sudo apt install fonts-jetbrains-mono fonts-inter fonts-dejavu-core
 sudo apt install fontconfig libgl1 libegl1 libglu1-mesa libxkbcommon0 libxrender1 libxext6 libsm6 libice6 libx11-6
+sudo apt install openssh-server git
 ~~~
+
+**`hostmot2-firmware-all` is not optional.** It is installed today at
+`0.8.21.g5be856c` and it is where `7i96s_7i85sd.bin` comes from — the file whose
+digest 7.7 compares against the pre-image record. Leaving it out means phase 7
+has nothing to compare.
+
+`mesaflash` is **not** `mesact`. mesaflash comes from Debian and stays; mesact is
+the dropped config generator (D4). One letter apart, and this is the line where
+they get confused.
+
+`openssh-server` is installed today. Keep it unless the owner decides a
+controller should not accept remote logins; that is a decision to take
+deliberately, not by omission.
 
 Chrome and `gh` come from their own sources (phase 4). VS Code does not come
 back.
@@ -294,7 +358,23 @@ Require zero test failures and account for every skip. Compare individual archit
 
 ## Phase 7 — Verify, with motion still inhibited
 
-Nothing in this phase moves an axis. The Gate records PASS / FAIL / SKIP with
+Nothing in this phase moves an axis, and nothing in it enables a drive. That is
+not the same as touching nothing: rows 7.9 to 7.12 are proved **by hand**, with
+the drives inhibited, because that is the only way to prove them at all.
+
+**Why these are verified here and not deferred to a motion session.** Turning a
+handwheel by hand commands no motion — the machine is a measuring instrument for
+that minute, and a reversed or mis-scaled encoder shows up in the DRO before
+anything can act on it. Pressing an E-stop and watching it latch is the check
+that earns the right to allow motion later; reading `estop-latch.0.fault-in` in
+a HAL file proves the net is wired in software and says nothing about whether a
+physical button opens a circuit. Deferring either until motion is authorised
+means discovering a reversed axis or a dead E-stop at the first move, which is
+the one ordering this phase exists to prevent.
+
+So each of 7.9–7.12 is in two parts: inspect the configuration against the
+capture, **then** confirm it physically with the drives still inhibited. A row
+is not PASS on the inspection alone. The Gate records PASS / FAIL / SKIP with
 raw output for each line.
 
 | # | Check | Expected |
@@ -305,18 +385,27 @@ raw output for each line.
 | 7.4 | `ls /sys/class/drm/` | connectors present; hotplug works |
 | 7.5 | Offline GUI launches at 1920×1080, 96 logical DPI | layout correct, fonts resolve to JetBrains Mono and Inter |
 | 7.6 | `latency-histogram` / `latency-test` at idle **and** under heavy CAM load | compare against `~/.latency` = **74097 ns**. A materially worse number stops the migration here. |
-| 7.7 | Check route and read-only Mesa identification against the pre-image record | 7i96s at 192.168.1.121, pin map consistent. A board report alone cannot verify daughtercard wiring or firmware file identity. |
+| 7.7 | Check the route, then `mesaflash --device 7i96s --addr 192.168.1.121 --readhmid` (read-only) against the pre-image record | Board answers; **the 7i85s enumerates over SSERIAL**; firmware matches `7i96s_7i85sd.bin` by digest; the five encoders and two stepgens map as `CLAUDE.md` records them. `industry-cam.hal` loads `sserial_port_0=00000000` — per `man 9 hostmot2` that is all eight channels in **mode 0**, i.e. enabled; only an `x` disables a channel. So enumeration is a real check, not a formality. A board report alone still cannot verify daughtercard wiring. |
 | 7.8 | With independent physical inhibition confirmed by the owner, inspect LinuxCNC startup logs and HAL | Correct channel mapping, no load errors or watchdog faults. Stop if isolation is uncertain. |
-| 7.9 | Review E-stop nets and existing approved interlock evidence | Phase 7 grants no reset, enable or fault injection. Defer functional proof to the owner-controlled Gate. |
-| 7.10 | Inspect scale and MPG configuration with no actuation | Match the signed capture including X radius versus displayed diameter. |
-| 7.11 | Inspect spindle encoder assignment | Channel 04, compare scale with the reconciled INI. |
-| 7.12 | Trace cycle input routing statically | No button presses, queued commands or program starts. |
+| 7.9 | **E-stop.** Review the nets against the capture (`gpio.004.in_not` → `estop-latch.0.fault-in`), **then press and release the physical button** | Latches on press; Reset is required to clear. The latch's watchdog output and the Mesa timeout are distinct — do not infer one from the other. No drive is enabled to test this. |
+| 7.10 | **Axis encoders.** Check scale and MPG assignment against the capture, **then move each axis by hand / at the MPG** and read the DRO | X and Z count in the right direction and scale (5080 counts/inch). X's raw radius and displayed diameter differ by two — confirm which is on screen. Hand motion only; drives stay inhibited. |
+| 7.11 | **Spindle encoder.** Check the assignment (channel 04, scale 4000), **then turn the spindle by hand** | Counts, in the expected direction. |
+| 7.12 | **Cycle buttons.** Trace the input routing, **then press green and red** | Start and pause reach the GUI. No program is loaded and none is started; this proves the input path, not the cycle. |
 | 7.13 | Stop LinuxCNC and run the full suite including environment checks | No failures. Account for skips and compare architecture findings individually. |
 | 7.14 | Compare all 23 cases with identical inputs and tool table | Record raw hashes and review every difference, including timing comments. Keep the byte-equality requirement open on any mismatch. Compare interpreter results and refusal reasons. Account for all 23 cases. See the [D3 probe](venv.md). |
 | 7.15 | Run the [offline interpreter comparisons](upstream.md) in isolation | Record offset, tool parsing and applicable cycle results. |
 | 7.16 | Review the [HAL and jog changes](upstream.md) | Account for all differences and list deferred functional tests. |
 
-A failed or skipped required check blocks progression. Store the evidence and take the phase 8 image before any powered testing. Only the owner can authorize a separate Gate session for functional interlocks, watchdog response, encoder direction, MPG, cycle controls and subsequent motion. Use the approved commissioning procedure and keep the machine out of production pending sign-off.
+A failed or skipped required check blocks progression. Store the evidence and
+take the phase 8 image before any powered testing.
+
+**What phase 7 still does not grant.** It does not inject faults, drive the
+watchdog to a bite, enable a drive, home an axis or run a program. Those belong
+to an owner-authorised Gate session under the approved commissioning procedure,
+on the machine checklists of the still-open gate packets, in their existing
+order. Passing 7.1–7.16 is what makes that session reasonable to hold; it is not
+the session, and the migration does not grant motion. The machine stays out of
+production until the owner signs it off.
 
 ## Phase 8 — Record and image again
 

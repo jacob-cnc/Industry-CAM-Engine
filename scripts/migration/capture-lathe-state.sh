@@ -119,9 +119,18 @@ capture_network() {
 }
 
 say "Capturing saved Ethernet settings. sudo may prompt for keyfile access."
+NET_FAILED=0
 if ! capture_network; then
-    say "FAILED network capture. No archive created. Do not proceed with migration." >&2
-    exit 1
+    NET_FAILED=1
+    # Record it inside the archive, and keep going. This script runs minutes
+    # before a disk wipe: a partial capture plus a loud failure is strictly
+    # better than no capture at all. The nonzero exit below is the gate.
+    {
+        echo "NETWORK CAPTURE FAILED at $(date -Is)."
+        echo "This archive is INCOMPLETE. Do not reinstall on the strength of it."
+        echo "See docs/migration/network.md for what was required and why."
+    } > "$DEST/evidence/NETWORK-CAPTURE-FAILED.txt"
+    say "FAILED network capture. Continuing so the rest is still saved." >&2
 fi
 
 say "[1/5] System facts"
@@ -273,5 +282,15 @@ if (set -C; tar -czf - -C "$WORK" "lathe-state-$STAMP" > "$TARBALL"); then
     say "It is NOT the rollback - the full-disk image is. See docs/migration/procedure.md."
 else
     say "FAILED to write $TARBALL" >&2
+    exit 1
+fi
+
+if [ "$NET_FAILED" -ne 0 ]; then
+    say >&2
+    say "=====================================================================" >&2
+    say "INCOMPLETE: the network capture FAILED. The archive above was written" >&2
+    say "anyway so nothing else is lost, but it is NOT sufficient to reinstall" >&2
+    say "on. Fix the network capture and run this again. See network.md." >&2
+    say "=====================================================================" >&2
     exit 1
 fi

@@ -72,7 +72,13 @@ lathe — different hardware, different Mesa cards, different machine config.
 
 ## What is proven, and where
 
-The [D3 probe](venv.md) passed on the four-fix stack with 61 local pins, 1,502 suite passes, 13 skips, 67 runtime passes and 36 layout passes. Ten generated programs differed only in timing comments and four matching refusals were confirmed. The full live-table comparison remains open. These earlier user-site runs established the comparison baseline. Two CI runs of `trixie-twin` on 2026-12-17, both on Debian 13 with LinuxCNC
+The [D3 probe](venv.md) passed on the four-fix stack with 61 local pins, 1,502
+suite passes, 13 skips, 67 runtime passes and 36 layout passes. Ten generated
+programs differed only in timing comments, and four matching refusals were
+confirmed. The full live-table comparison over all 23 cases remains open.
+
+The two runs below came first and established that baseline under `pip --user`.
+Both are CI runs of `trixie-twin` on 2026-12-17, on Debian 13 with LinuxCNC
 **2.9.10** installed from the trixie suite and its `linuxcnc` and `hal` modules
 importing on Python 3.13.5:
 

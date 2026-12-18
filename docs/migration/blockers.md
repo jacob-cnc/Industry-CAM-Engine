@@ -54,8 +54,21 @@ is **0** — CI run
 [50184193012](https://github.com/jacob-cnc/Industry-CAM-Engine/actions/runs/50184193012).
 
 **All four are software-verified only.** Three of the four are labelled
-`motion-affecting`. Their own verification shows all 23 corpus programs
-byte-identical, which is strong, but byte-identical G-code is not a machine test.
+`motion-affecting`. Their own verification reports the corpus byte-identical —
+and that claim needs two corrections before it is relied on.
+
+1. **The comparator normalises.** It strips timing comments and line numbers, so
+   its verdict is *equivalent*, not *byte-equal*. The D3 probe compared raw bytes
+   and found exactly one generation-time comment differing in each of ten
+   outputs, everything else matching. That is the expected result for a
+   timestamp, but it is not what "byte-identical" says.
+2. **CI only ever compared 14 of the 23.** `scripts/regression/corpus.txt` holds
+   14 repository paths and **9 absolute Desktop paths**. The nine live on the
+   lathe's Desktop, are not in git, and are destroyed by the reinstall — which is
+   why phase 1 captures them and 7.14 requires all 23.
+
+Both found by the D3 probe — see [venv.md](venv.md). Either way, equivalent
+G-code is not a machine test.
 
 ### B4 · `main` runs no CI at all
 
@@ -72,7 +85,11 @@ campaign brings `lathe-twin.yml` when it merges.
 The Debian 13.8.0 netinst USB is written and verified, but **a netinst image
 cannot image a disk**, and the running system cannot image its own mounted root.
 Phase 1's rollback needs a live environment (Clonezilla or a Debian live image)
-and separate storage sized for the chosen imaging method. Free space used by files alone cannot predict a raw compressed image. See phase 1.3. Neither resource is confirmed.
+and separate storage sized for the chosen method. **~30 GB is the figure for
+Clonezilla**, which uses partclone and copies used blocks only — so the 27 GB in
+use predicts the image, and the 476.9 GiB disk does not. A raw `dd` of the whole
+disk is the fallback and sizes differently; see phase 1.3. Neither resource is
+confirmed.
 
 ---
 
@@ -94,7 +111,7 @@ The [tag review](upstream.md) covers 2.9.6 through 2.9.10. Record results in pha
 ### S3 · HAL, Mesa and motion are entirely untested on the new platform
 
 CI has no hardware. Nothing is known about the Mesa 7i96s Ethernet link, the
-7i85s channel mapping, the watchdog, the E-stop latch, the MPGs, the
+7i85s SSERIAL enumeration and channel mapping, the watchdog, the E-stop latch, the MPGs, the
 encoders or the stepgens under 6.12 / 2.9.10. Phase 7 is written for exactly
 this and keeps motion inhibited throughout.
 
@@ -161,7 +178,7 @@ but it is the motion-critical kernel and nothing forces it.
 **Scoped and parked:** issue
 [#66](https://github.com/jacob-cnc/Industry-CAM-Engine/issues/66) (`rainy-day`,
 `after-migration`), scope in
-[`docs/prompts/ocp8-static-method-rename.md`](https://github.com/jacob-cnc/Industry-CAM-Engine/pull/67),
+[`docs/prompts/ocp8-static-method-rename.md`](../prompts/ocp8-static-method-rename.md),
 branch `claude/ocp8-rename` / PR #67. Not scheduled, and nothing in the migration
 waits on it. Numbers and reasoning: [versions.md](versions.md).
 
