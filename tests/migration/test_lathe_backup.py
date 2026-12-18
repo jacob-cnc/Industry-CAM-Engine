@@ -860,11 +860,88 @@ class TestRestorePlan:
             return {p: (p.read_bytes(), p.stat().st_mtime_ns, p.stat().st_mode)
                     for p in machine["home"].rglob("*") if p.is_file()}
         before = snap()
-        rc = lb.main(["restore-plan", str(tar), "--config", str(machine["config"]),
-                      "--home", str(machine["home"]), "--system-root", str(machine["system"]),
-                      "--expect-identical", "--require-sidecar"])
-        assert rc == 0
+        args = ["restore-plan", str(tar), "--config", str(machine["config"]),
+                "--home", str(machine["home"]), "--system-root", str(machine["system"]),
+                "--expect-identical", "--require-sidecar"]
+        # The live machine carries an uncommitted custom.hal line, so it is not
+        # at its own commit: deploy-owned files do not match it.
+        assert lb.main(args) == lb.EXIT_DIFF
         assert snap() == before
+        p = plan(tar, machine)
+        bad = [(e["item"], e["action"]) for e in p["entries"]
+               if e["action"] not in ("identical", "matches-deploy")]
+        assert bad == [("config.custom-hal", "deploy-modified")]
+        assert p["deploy"]["head"]
+
+    def _deploy_d2(self, tmp_path, machine, good) -> Path:
+        """Stage a correct restore onto a fresh D2 checkout: D2 is the live
+        commit plus a NEW display launcher (the venv startup); the live
+        tool.tbl and offsets are copied back from the archive; the launcher
+        and custom.hal stay at D2."""
+        d2 = tmp_path / "d2"
+        _git(tmp_path, "clone", "-q", str(machine["config"]), str(d2))
+        _w(d2 / "display_gui.sh", "#!/bin/bash\nexec ~/.venvs/industry-cam/bin/python -s -m gui\n", 0o755)
+        _git(d2, "add", "display_gui.sh")
+        _git(d2, "commit", "-q", "-m", "D2: venv launcher")
+        for rel in ("tool.tbl", "industry-cam.var", "commissioning_state.json",
+                    ".tool_tab_settings.json"):
+            (d2 / rel).write_bytes((good / "files/config" / rel).read_bytes())
+        return d2
+
+    def test_correct_restore_onto_deploy_commit_passes(self, tmp_path, machine, good):
+        d2 = self._deploy_d2(tmp_path, machine, good)
+        roots = {**machine, "config": d2}
+        p = plan(good, roots)
+        by = {e["item"]: e for e in p["entries"]}
+        assert by["config.display-launcher"]["restore"] == "deploy"
+        assert by["config.display-launcher"]["action"] == "matches-deploy"
+        assert by["config.display-launcher"]["live_differs_from_deploy"] is True
+        assert by["config.custom-hal"]["action"] == "matches-deploy"
+        assert by["config.custom-hal"]["live_differs_from_deploy"] is True   # live line held for review
+        assert by["config.ini"]["action"] == "matches-deploy"
+        assert by["config.ini"]["live_differs_from_deploy"] is False
+        assert by["config.tool-table"]["restore"] == "copy" and by["config.tool-table"]["action"] == "identical"
+        rc = lb.main(["restore-plan", str(good), "--config", str(d2), "--home", str(machine["home"]),
+                      "--system-root", str(machine["system"]), "--expect-identical"])
+        assert rc == 0
+
+    def test_old_launcher_copied_back_fails(self, tmp_path, machine, good):
+        """The rehearsal's R5: copying the Bookworm launcher back undoes the
+        venv startup. That must not pass."""
+        d2 = self._deploy_d2(tmp_path, machine, good)
+        (d2 / "display_gui.sh").write_bytes((good / "files/config/display_gui.sh").read_bytes())
+        p = plan(good, {**machine, "config": d2})
+        e = next(e for e in p["entries"] if e["item"] == "config.display-launcher")
+        assert e["archive_action"] == "identical" and e["action"] == "deploy-modified"
+        rc = lb.main(["restore-plan", str(good), "--config", str(d2), "--home", str(machine["home"]),
+                      "--system-root", str(machine["system"]), "--expect-identical"])
+        assert rc == lb.EXIT_DIFF
+
+    def test_tracked_copy_item_is_held_at_deploy_unless_it_overrides(self, tmp_path, machine, good):
+        """commissioning_state.json is a copy item; if D2 tracks it, D2 owns it."""
+        d2 = self._deploy_d2(tmp_path, machine, good)
+        _git(d2, "add", "commissioning_state.json")
+        _git(d2, "commit", "-q", "-m", "track it")
+        p = plan(good, {**machine, "config": d2})
+        by = {e["item"]: e for e in p["entries"]}
+        assert by["config.commissioning-state"]["restore"] == "deploy"
+        assert by["config.tool-table"]["restore"] == "copy"          # overrides_deploy
+
+    def test_deploy_files_without_a_checkout_are_unverifiable(self, tmp_path, good):
+        empty = {k: tmp_path / "new" / k for k in ("home", "config", "system")}
+        p = plan(good, empty)
+        e = next(e for e in p["entries"] if e["item"] == "config.ini")
+        assert e["action"] == "deploy-unverifiable"
+
+    def test_deploy_mode_only_for_checkout_files(self, tmp_path):
+        inv = json.loads(lb.DEFAULT_INVENTORY.read_text())
+        for i in inv["items"]:
+            if i["id"] == "home.firmware":
+                i["restore"] = "deploy"
+        p = tmp_path / "inv.json"
+        p.write_text(json.dumps(inv))
+        with pytest.raises(lb.UsageError):
+            lb.load_inventory(p)
 
     def test_git_rehearsal_reapplies_live_changes(self, tmp_path, machine, good):
         p = plan(good, machine)

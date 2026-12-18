@@ -143,9 +143,38 @@ and its reason in the sign-off, and compare its destination with a separate
 `restore-plan` run whose roots point at the real directory.
 
 It opens target files read-only and writes nothing outside its temporary
-directory. `--expect-identical` exits 3 on any difference, recorded symlinks
-included: use it after a
-restore (phase 6.1, or a rehearsal VM) to prove the result matches the archive.
+directory. `--expect-identical` exits 3 unless every restored file is
+`identical` to the archive and every deploy-owned file is `matches-deploy`;
+recorded symlinks count as differences. Use it after a restore (phase 6.1, or
+a rehearsal VM) with `--config` pointing at the D2 checkout.
+
+**Files the deploy commit owns (`deploy`).** The INI and HAL files, the
+x-vernier and commissioning configs, `xvernier.comp` and both launchers
+(`display_gui.sh`, `launch_gui.sh`) come from D2, **never from the archive**.
+Copying the Bookworm launchers back would undo the new venv startup, and the
+live `custom.hal` line would contradict D2 (rehearsal finding R5, PR #77).
+For these the plan checks the target against the **target checkout's own
+commit**, not against the archive:
+
+| Action | Meaning |
+|---|---|
+| `matches-deploy` | The target equals D2's committed file (I3). Passes `--expect-identical`. |
+| `deploy-modified` | The target differs from D2's file, for instance an old launcher copied back. Fails. |
+| `deploy-missing` | D2's file is absent from the target. Fails. |
+| `deploy-unverifiable` | The target config directory is not a git checkout, so D2 cannot be read. Fails. |
+
+When D2's file differs from the captured live one the plan also says
+`live-differs` (`live_differs_from_deploy` in JSON). That is expected for the
+launchers. For anything else, `custom.hal` especially, confirm that D2
+deliberately carries or drops the live change, using `git/unstaged.diff` and
+`git/staged.diff`, and record it in the sign-off. Nothing is copied to make
+it go away.
+
+Any `copy` item whose path D2 tracks is also held at D2, so a file that D2
+starts tracking later cannot be silently overwritten. The one deliberate
+exception is the live `tool.tbl` (`overrides_deploy`, procedure 1.2), which is
+why I4 expects `M tool.tbl` after a correct restore. The restore mode comes
+from the verifier's reviewed inventory, not from the archive.
 
 `manual` items (tuning unit, grub, hostname, hosts, udev, SSH) are compared
 but are reapplied by hand under the named procedure step, never copied back
