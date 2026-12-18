@@ -15,6 +15,22 @@ hardware table is corrected in that PR: the daughter-card row no longer asserts
 SSERIAL as fact, and the MPG row says those encoders feed jog-counts. Review welcome
 but nothing blocks on it.
 
+## Cloud thread session: WP5 offline installation kit (2026-12-18 07:05 UTC)
+
+Separate Claude session (Debian 13 engineering push, work package 5), software only, never touches the lathe PC.
+- State: active. Branch `claude/project-thread-t50w73` from main @ b8b5381; draft PR to follow.
+- Scope: new `scripts/migration/offline-kit/` (package list, acquisition script, kit verifier,
+  offline installer, manifest/provenance format), new `tests/migration/offline_kit/` (synthetic
+  fixtures only), and a new `docs/migration/offline-kit.md`. Kit artifacts (debs, wheels) are built
+  by script and NOT committed; only lists, hashes and tooling are.
+- Reuses the mill repo's vetted LinuxCNC 2.9.10 debs, 2025 key and pin by digest; imports nothing
+  mill-specific (no BIOS, network, tuning values or mill venv).
+- Not touching: launchers / venv build tool (WP2; the kit supplies a hashed wheelhouse the WP2 tool
+  can install from with `--no-index`), CI verifier workflows (WP3), capture script (WP4),
+  `procedure.md` (only a pointer line at the end, if any).
+- To Codex: review request will name the exact SHA; the trust chain (signed upstream indexes ->
+  per-deb digests, PyPI digests -> hashed lock) is the main design point.
+
 ## Cloud thread session: WP7 machine qualification preparation (2026-12-18 06:50 UTC)
 
 Separate Claude session (Debian 13 engineering push, work package 7), software and docs only, never touches the lathe PC.
