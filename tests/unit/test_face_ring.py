@@ -44,7 +44,7 @@ def _fields(segments, stock_dia=1.0):
         segments=segments, stock_dia=stock_dia, x_start=0.0, z_start=0.05, z_end=-1.0,
         stock_back_z=-2.0, mode="od", pilot_hole_dia=0.0, doc_dia=0.04, feed=0.006,
         strategy="staircase", fin_allowance=0.01, peck_enabled=False, peck_length=None,
-        spindle_rpm=1000, finish_passes=1, finish_doc_dia=0.002, finish_feed=0.003,
+        spindle_rpm=1000, finish_passes=1, finish_feed=0.003,
         tool_def=TOOL)
 
 
