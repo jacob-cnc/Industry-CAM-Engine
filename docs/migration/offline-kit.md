@@ -109,9 +109,10 @@ offline install with the `desktop` group, belong to the WP6 VM rehearsal.
 
 ## Open points
 
-- **Netinst needs a network for the desktop.** Without the shop LAN at phase 2,
-  Debian installs no Xfce. Either give the installer the LAN, or install the
-  `desktop` group from the kit afterwards. Owner's choice; the kit supports both.
+- **Desktop at phase 2: decided (owner, 2026-12-18): shop LAN during the Debian
+  install.** The installer downloads Xfce as usual and the kit covers everything
+  after that. The kit's optional `desktop` group stays as a fallback if the LAN
+  is down on the day.
 - **GitHub CLI key rotation.** The `2C61…6059` key expired on 5 September 2026
   ([cli/cli#13118](https://github.com/cli/cli/issues/13118)). The kit requires
   `7F38…3325`. Do not restore the Bookworm PC's `githubcli-archive-keyring.gpg`.
