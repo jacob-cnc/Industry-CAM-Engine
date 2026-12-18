@@ -102,6 +102,11 @@ jobs:
           # anything else is a crash. The compare step judges every case.
           [ "$rc" -le 1 ] || { echo "regen.py crashed with exit $rc"; exit "$rc"; }
 
+      - name: PROBE corner break uncut outline (throwaway branch)
+        if: always() && steps.interp.outcome == 'success'
+        run: env -u PYTHONPATH QT_QPA_PLATFORM=offscreen QT_FONT_DPI=96 $PY $PYFLAGS ci/probe/corner_break_uncut.py 2>&1 | tee "$REPORTS/probe.txt"
+        shell: bash
+
       - name: Compare generated G-code with ci/regression/expected
         if: always() && steps.regen.outcome == 'success'
         run: /usr/bin/python3 -I ci/verify/check_regression.py compare --out "$REPORTS/regen" --summary "$GITHUB_STEP_SUMMARY"
