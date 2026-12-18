@@ -488,7 +488,8 @@ def test_entry_points_use_the_selector_and_never_bare_python(script, mode):
         assert "exit 3" in text                 # the running-controller refusal stays
 
 
-@pytest.mark.parametrize("problem", ["mismatch", "no-hash"])
+@pytest.mark.parametrize("problem", ["mismatch", "no-hash", "duplicate", "extra-token",
+                                     "long-digest", "not-sha256", "uppercase"])
 def test_build_venv_hash_file_must_match_the_lock(tmp_path, problem):
     rig = Rig(tmp_path)
     digest = "0" * 64
@@ -498,6 +499,16 @@ def test_build_venv_hash_file_must_match_the_lock(tmp_path, problem):
     lines = [f"{k}=={v} \\\n    --hash=sha256:{digest}" for k, v in pins.items()]
     if problem == "no-hash":
         lines[0] = lines[0].split(" \\")[0]
+    elif problem == "duplicate":
+        lines.append(lines[0].replace("icam-stub-alpha", "icam_stub.alpha"))
+    elif problem == "extra-token":
+        lines[0] += " --no-binary=:all:"
+    elif problem == "long-digest":
+        lines[0] = lines[0].replace(digest, digest + "0")
+    elif problem == "not-sha256":
+        lines[0] = lines[0].replace("sha256:" + digest, "md5:" + "0" * 32)
+    elif problem == "uppercase":
+        lines[0] = lines[0].replace(digest, "A" * 64)
     hashes = tmp_path / "hashes.txt"
     hashes.write_text("\n".join(lines) + "\n")
     target = tmp_path / "v"
@@ -630,3 +641,21 @@ def test_lock_must_be_closed_inside_the_venv(tmp_path):
     rig.write_record(LOCK_COUNT="3")
     rig.write_marker()
     assert rig.preflight("tests").returncode == 0
+
+
+def test_build_venv_hash_file_accepts_continuations_and_several_hashes(tmp_path):
+    """Valid forms still pass the pre-build check: it then fails later, at pip,
+    because the digests are fake - proving the check let it through."""
+    rig = Rig(tmp_path)
+    a, b = "a" * 64, "b" * 64
+    hashes = tmp_path / "hashes.txt"
+    hashes.write_text(
+        f"# kit hashes\nicam-stub-alpha==1.0 \\\n    --hash=sha256:{a} \\\n    --hash=sha256:{b}\n"
+        f"icam_stub_beta==2.5 --hash=sha256:{a}\n")
+    wheels = tmp_path / "wh"
+    wheels.mkdir()
+    r = _build(rig, "--target", str(tmp_path / "v"), "--hashes", str(hashes), "--wheelhouse", str(wheels))
+    if "cannot create a venv" in r.stderr:
+        pytest.skip("python3-venv (ensurepip) is not installed here")
+    assert "hash file matches the lock: 2 pins" in r.stdout + r.stderr
+    assert "does not match" not in r.stderr

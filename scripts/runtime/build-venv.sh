@@ -99,12 +99,24 @@ def pins(path, need_hash):
         line = raw.split("#", 1)[0].strip()
         if not line:
             continue
-        m = re.match(r"([A-Za-z0-9_.\-]+)==(\S+)(.*)$", line)
+        m = re.fullmatch(r"([A-Za-z0-9_.\-]+)==(\S+)(.*)", line)
         if not m:
             sys.exit(f"not an exact pin: {raw!r}")
-        if need_hash and not re.search(r"--hash=sha256:[0-9a-f]{64}", m.group(3)):
-            sys.exit(f"no sha256 for {m.group(1)}")
-        out[re.sub(r"[-_.]+", "-", m.group(1)).lower()] = m.group(2)
+        extra = m.group(3).split()
+        if need_hash:
+            # Every trailing token must be exactly one sha256 option, and there
+            # must be at least one (several are allowed). Codex, PR #71.
+            if not extra:
+                sys.exit(f"no sha256 for {m.group(1)}")
+            bad = [t for t in extra if not re.fullmatch(r"--hash=sha256:[0-9a-f]{64}", t)]
+            if bad:
+                sys.exit(f"{m.group(1)}: not a sha256 option: {bad[0]!r}")
+        elif extra:
+            sys.exit(f"unexpected text after pin: {raw!r}")
+        key = re.sub(r"[-_.]+", "-", m.group(1)).lower()
+        if key in out:
+            sys.exit(f"duplicate pin {m.group(1)} in {path}")
+        out[key] = m.group(2)
     return out
 lock, hashed = pins(sys.argv[1], False), pins(sys.argv[2], True)
 if lock != hashed:
