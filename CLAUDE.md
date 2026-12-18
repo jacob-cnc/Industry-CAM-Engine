@@ -28,6 +28,10 @@ observes the machine; agents exchange status and handoffs through this folder.
 
 **LinuxCNC 2.9.6** (uspace) on Debian 12 bookworm, kernel 6.1.0-30-rt-amd64 (PREEMPT_RT)
 
+A move to Debian 13 / Python 3.13 / LinuxCNC 2.9.10 is planned and **not started**;
+`docs/migration/` is the authoritative plan and lists what blocks it. Until that
+folder says otherwise, the line above is what this machine runs.
+
 **Active config:** `/home/jacob/linuxcnc/configs/industry-cam/`
 
 ---
@@ -41,7 +45,7 @@ observes the machine; agents exchange status and handoffs through this folder.
 | Drives | UIRobot UIM8696PM closed-loop integrated steppers, 48V |
 | Linear encoders | Sino KA300/KA500, 5µm = 5080 counts/inch; Z=enc 0, X=enc 1, both on 7i85s TB3 |
 | Spindle | Manual (no VFD), 1000 PPR encoder on 7i96s TB2 |
-| MPGs | 2× 100 PPR handwheels: X MPG on 7i85s TB2 (enc 3), Z MPG on 7i85s TB3 (enc 2). **These are a COMMAND source** — they feed `jog-counts`, not feedback. See `docs/context/machine-facts.md` §1. |
+| MPGs | 2× 100 PPR handwheels: X MPG on 7i85s TB2 (enc 3), Z MPG on 7i85s TB3 (enc 2). **Command inputs.** While running or paused, X controls feed override and Z controls rapid override. Jogging is inhibited during both states. See `docs/context/machine-facts.md` §1. |
 
 ---
 
@@ -129,7 +133,7 @@ Triggered = `.in` HIGH = `.in_not` LOW (sourcing type)
 **HAL flags:**
 - `HOME_SEARCH_VEL=0` — home-in-place, no switch search
 - `NO_FORCE_HOMING=1` — can run without homing
-- `postgui.hal` is **NOT loaded** (stub only) — the INI has no `POSTGUI_HALFILE` and `DISPLAY = display_gui.sh` is a plain program. All MPG routing is in `industry-cam.hal`: `mux_generic` (`mux-gen.00` X, `mux-gen.01` Z, s32) selects direct MPG counts (default) or `compound-slide.x/z-jog-counts`; jog-enable = `halui.machine.is-on` AND NOT `compound-jog-inhibit`. `hal/live_backend.py` attaches the compound-slide pins to those signals at GUI startup and holds the inhibit while switching the mux (jump-free). With no GUI attached, routing falls back to direct MPG.
+- `postgui.hal` is **NOT loaded** (stub only) — the INI has no `POSTGUI_HALFILE` and `DISPLAY = display_gui.sh` is a plain program. All MPG routing is in `industry-cam.hal`: `mux_generic` (`mux-gen.00` X, `mux-gen.01` Z, s32) selects direct MPG counts (default) or `compound-slide.x/z-jog-counts`. The HAL asserts `jog-enable` only when the machine is on, compound jog inhibit is clear, and the program is neither running nor paused. `hal/live_backend.py` attaches the compound-slide pins to those signals at GUI startup and holds the inhibit while switching the mux (jump-free). With no GUI attached, routing falls back to direct MPG.
 - `custom.hal` listed in INI (must exist or LinuxCNC fails to start)
 
 ---

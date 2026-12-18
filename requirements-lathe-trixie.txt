@@ -1,0 +1,103 @@
+# Lathe runtime lock FOR THE DEBIAN 13 MIGRATION - not what the lathe runs today.
+# The lathe runs requirements-lathe.txt (Debian 12, Python 3.11). This file is what
+# the migrated PC installs. Procedure: docs/migration/ - read it before using this.
+#
+# Resolved and proven by trixie-twin, 2026-12-17:
+#   run 50183262841 (platform only)   and   run 50184193012 (with the fix stack:
+#   1502 passed / 0 failed / 13 skipped, layout 36/0, architecture 15 = baseline)
+# Both runs produced this set byte for byte, from requirements-trixie-candidate.txt.
+# pip resolves the closure; nothing here is hand-pinned, because hand-checking
+# wheel tags is how the vtk==9.3.1 trap was missed - and because pinning
+# build123d's own ocpsvg/ocp_gordon to their PyPI latest made the resolve
+# impossible twice while this file was being built.
+#
+# numpy is pinned ON PURPOSE and the floor matters. Trixie's apt python3-numpy is
+# 2.2.4 and satisfies a bare ">=2", so pip installs nothing, numpy resolves from
+# dist-packages where `pip freeze --user` cannot see it, and 2.2.4 is a DOWNGRADE
+# from the 2.4.5 the lathe runs today. See docs/migration/versions.md.
+#
+# This is PyPI latest for everything EXCEPT the geometry kernel. build123d 0.14 /
+# OCCT 8.0 exist and were measured: 513 suite failures, 501 of them one API rename
+# (OCP 8.0 dropped the `_s` static-method suffix) across 20 call sites in four
+# geometry/ files. Deferred deliberately - versions.md explains why.
+#
+# It stands on:
+#   Debian 13 trixie, glibc 2.41        LinuxCNC 1:2.9.10 (trixie suite, uspace)
+#   /usr/bin/python3 3.13.5             PyQt5 5.15.11 / Qt 5.15.15 (apt, never pip)
+#   fonts-jetbrains-mono 2.304+ds-5     fonts-inter 4.1+ds-1, fonts-dejavu-core 2.37-8
+#
+# What moved from requirements-lathe.txt, and why it had to:
+#   cadquery-ocp 7.8.1.1.post1 hard-pins vtk==9.3.1, and vtk has no cp313 wheel
+#   (cp313 starts at 9.4.0), so OCP 7.8 is uninstallable on 3.13. The first OCP
+#   that installs is 7.9.3.x; build123d 0.10.0 caps OCP at <7.9, so build123d
+#   moves to 0.11 as well - and 0.11 switched to cadquery-ocp-novtk, so VTK
+#   leaves the tree entirely. build123d 0.10 -> 0.11 is the whole cost of the
+#   migration: it needs PRs #58, #60, #62 and #63, which are prerequisites, not
+#   optional. OCCT 7.8 -> 7.9 and Python 3.11 -> 3.13 were both proved innocent.
+#
+# D3 (owner, 2026-12-17): use a dedicated Industry CAM venv.
+# Follow docs/migration/procedure.md phase 6 and docs/migration/venv.md.
+# Create it with Debian /usr/bin/python3 -m venv --system-site-packages.
+# Set PYTHONNOUSERSITE=1 for setup, both GUI entry points and tests.
+# Compare pip freeze --local and origins with this file. Keep the pins intact.
+anytree==2.13.0
+asttokens==3.0.2
+build123d==0.11.1
+cadquery-ocp-novtk==7.9.3.1.1
+cadquery-ocp-proxy==7.9.3.1.1
+certifi==2026.11.20
+charset-normalizer==3.5.3
+cloudpickle==3.1.3
+colorama==0.4.6
+contourpy==1.4.0
+cycler==0.12.1
+executing==2.3.0
+ezdxf==1.4.5
+fonttools==4.69.1
+hypothesis==6.177.1
+idna==3.22
+iniconfig==2.3.1
+ipython==9.19.1
+ipython_pygments_lexers==1.2.0
+jedi==0.20.2
+joblib==1.6.0
+kiwisolver==1.5.1
+lib3mf==2.5.0
+matplotlib==3.11.2
+matplotlib-inline==0.2.2
+mpmath==1.3.0
+narwhals==2.31.0
+numpy==2.5.5
+ocp_gordon==0.2.2
+ocpsvg==0.6.0
+parso==0.8.8
+pexpect==4.9.0
+pillow==13.0.0
+pluggy==1.7.0
+prompt_toolkit==3.0.53
+psutil==7.2.2
+ptyprocess==0.7.0
+pure_eval==0.2.4
+Pygments==2.21.0
+pyparsing==3.3.4
+pyqtgraph==0.14.0
+pytest==9.2.0
+python-dateutil==4.0.0
+requests==2.34.2
+scikit-learn==1.10.0
+scipy==1.18.1
+shapely==2.2.0
+sortedcontainers==2.4.0
+stack-data==0.6.3
+svgelements==1.9.6
+svgpathtools==1.8.0
+svgwrite==1.4.3
+sympy==1.14.0
+threadpoolctl==3.8.0
+traitlets==5.16.1
+trianglesolver==1.2
+typing_extensions==4.16.0
+tzdata==2026.6
+urllib3==2.8.1
+wcwidth==0.9.6
+webcolors==24.8.0

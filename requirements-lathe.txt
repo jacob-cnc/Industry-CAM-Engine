@@ -1,4 +1,8 @@
 # Lathe runtime lock - the exact set the lathe GUI runs and the tests must run on.
+#
+# THIS IS THE DEBIAN 12 / PYTHON 3.11 SET. The planned move to Debian 13 /
+# Python 3.13 replaces it with requirements-lathe-trixie.txt; the plan, and why
+# build123d must go 0.10 -> 0.11 to get there, are in docs/migration/.
 # Decided and installed 2026-11-11 (owner: "we can update anything on the lathe we
 # need to, it just needs to be compatible with all other runtime dep versions").
 #

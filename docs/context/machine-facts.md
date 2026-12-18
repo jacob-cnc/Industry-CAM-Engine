@@ -19,34 +19,33 @@ evidence.
 The single most dangerous confusion on this machine. All five encoders are
 `hm2_7i96s.0.encoder.NN`, so the names look alike and the roles are opposite.
 
-| Channel | Role | Terminates at | Feedback or command? |
+| Channel | Role | Signal destinations | Feedback or command? |
 |---|---|---|---|
 | `encoder.00` | Z linear scale | `joint.1.motor-pos-fb` | **Feedback** |
 | `encoder.01` | X linear scale | `joint.0.motor-pos-fb` | **Feedback** |
-| `encoder.02` | Z MPG handwheel | `joint.1.jog-counts`, `axis.z.jog-counts` | **COMMAND** |
-| `encoder.03` | X MPG handwheel | `joint.0.jog-counts`, `axis.x.jog-counts` | **COMMAND** |
+| `encoder.02` | Z MPG handwheel | `joint.1.jog-counts`, `axis.z.jog-counts` via mux, `halui.rapid-override.counts` | **COMMAND** |
+| `encoder.03` | X MPG handwheel | `joint.0.jog-counts`, `axis.x.jog-counts` via mux, `halui.feed-override.counts` | **COMMAND** |
 | `encoder.04` | Spindle, 1000 PPR | `spindle.0.revs` | Feedback |
 
 ~~~sh
-grep -n 'motor-pos-fb\|jog-counts' ~/linuxcnc/configs/industry-cam/industry-cam.hal
+grep -nE '^net .*([.]motor-pos-fb|spindle-pos|mpg-|jog-|compound-|program-|override[.]count)' ~/linuxcnc/configs/industry-cam/industry-cam.hal
 ~~~
 
-`industry-cam.hal:357` routes `encoder.03.count` into `mux-gen.00`, and `:359`
-routes that mux out to `joint.0.jog-counts axis.x.jog-counts`. `motion(9)`, in
-`linuxcnc/motion.9.txt` at `axis.L.jog-counts`, is explicit about what that pin
-does:
+Trace the named nets in the live file. The mux selects direct MPG counts
+or compound-slide counts for each axis. The raw MPG counts also feed
+the override inputs independently of this selection.
 
-> When TRUE (and in manual mode), any change to "jog-counts" will result in
-> motion. When false, "jog-counts" is ignored.
+- **Jogging.** The HAL asserts `jog-enable` when the machine is on,
+  `compound-jog-inhibit` is clear and `program-active` is false.
+  See [motion(9)](linuxcnc/motion.9.txt) for manual-mode requirements.
+- **Running or paused.** Either state sets `program-active`, which blocks
+  jogging and enables both override count inputs. The **X wheel changes feed
+  override** and the **Z wheel changes rapid override**. A paused program still
+  accepts override changes.
 
-So the wheel is gated by `jog-enable`, which is `halui.machine.is-on` AND NOT
-`compound-jog-inhibit` — not by anything an operator can see at the handwheel.
-
-**Therefore:** turning an MPG handwheel *requests jog motion*. It is not a way to
-prove a linear scale, and it is not inert with drives inhibited — it is an input
-to the motion controller. Hand-moving the slide drives the scale
-(`encoder.00`/`.01`); turning the wheel drives the MPG (`encoder.02`/`.03`).
-Two different things, two different checks.
+Treat the wheels as command inputs even when jog is disabled. Verify MPG inputs
+separately from linear feedback. Only the scales on channels 00 and 01 measure
+slide displacement. Follow the [isolated checks in phase 7](../migration/procedure.md).
 
 ## 2. stepgen numbering is REVERSED relative to joint numbering
 
@@ -135,6 +134,13 @@ means released. A plain `and2` does not work here and a permanently-high
 `emc-enable-in` is worse; both were tried on 2026-11-10. `estop_latch(9)` is in
 `linuxcnc/estop_latch.9.txt`. Do not infer a watchdog-to-latch connection from
 the component names.
+
+~~~sh
+grep -n '^net estop-' ~/linuxcnc/configs/industry-cam/industry-cam.hal
+~~~
+
+This checks the configured signal path. Physical latch and reset behavior require
+separate evidence under phase 7.9.
 
 ## 8. `python3` is not the LinuxCNC runtime
 
