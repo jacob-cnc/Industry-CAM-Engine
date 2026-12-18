@@ -1,0 +1,282 @@
+"""The required CI checks in ci/verify/ must FAIL on each condition they exist for.
+
+These are synthetic fixtures, no environment needed: each test builds the broken
+input (a drifted lock, an unexpected skip, a truncated report, a new architecture
+finding, a changed G-code line, a missing fixture...) and asserts the checker
+reports it. A checker that passes everything would pass a green workflow that
+verified nothing, which is the failure this file guards against.
+"""
+from __future__ import annotations
+
+import importlib.util
+import json
+import shutil
+import sys
+from collections import Counter
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+REPO = Path(__file__).resolve().parents[2]
+VERIFY = REPO / "ci" / "verify"
+
+
+def _load(name):
+    spec = importlib.util.spec_from_file_location(f"ci_verify_{name}", VERIFY / f"{name}.py")
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+
+env = _load("check_env")
+junit = _load("check_junit")
+arch = _load("check_architecture")
+regr = _load("check_regression")
+
+
+# ---------------------------------------------------------------- lock drift ---
+
+def test_pins_normalise_names():
+    assert env.parse_pins("ocp_gordon==0.2.2\nPygments==2.21.0 # c\n\n") == {
+        "ocp-gordon": "0.2.2", "pygments": "2.21.0"}
+
+
+@pytest.mark.parametrize("bad", ["numpy>=2", "numpy", "a==1\nA==2", "git+https://x/y"])
+def test_a_lock_that_is_not_exact_pins_is_rejected(bad):
+    with pytest.raises(ValueError):
+        env.parse_pins(bad)
+
+
+def test_lock_drift_reports_missing_extra_and_version():
+    problems = env.diff_pins({"a": "1", "b": "2", "c": "3"}, {"a": "1", "b": "2.1", "d": "4"})
+    assert any(p.startswith("missing: c") for p in problems)
+    assert any(p.startswith("extra: d") for p in problems)
+    assert any(p.startswith("version: b") for p in problems)
+    assert env.diff_pins({"a": "1"}, {"a": "1"}) == []
+
+
+@pytest.mark.parametrize("lock,count", [("requirements-lathe.txt", "bookworm"),
+                                        ("requirements-lathe-trixie.txt", "trixie")])
+def test_platform_records_match_their_locks(lock, count):
+    rec = json.loads((REPO / "ci" / "platforms" / f"{count}.json").read_text())
+    assert rec["lockfile"] == lock
+    assert len(env.parse_pins((REPO / lock).read_text())) == rec["lock_pin_count"]
+
+
+def test_foreign_interpreters_are_recognised():
+    for p in ("/home/jacob/miniforge3/bin/python", "/opt/conda/lib/python3.13", "/root/.pyenv/versions/3.13"):
+        assert env.FOREIGN_PYTHON.search(p)
+    assert not env.FOREIGN_PYTHON.search("/home/jacob/.venvs/industry-cam/bin/python")
+
+
+# --------------------------------------------------------------- suite gate ---
+
+def _junit(tmp_path, cases, tests=None, errors=0):
+    body = "".join(cases)
+    n = tests if tests is not None else len(cases)
+    p = tmp_path / "j.xml"
+    p.write_text(f'<testsuites><testsuite tests="{n}" errors="{errors}">{body}</testsuite></testsuites>')
+    return junit.read_junit(p)
+
+
+PASS = '<testcase classname="tests.t" name="ok"/>'
+SKIP = '<testcase classname="tests.t" name="sk"><skipped message="needs X"/></testcase>'
+XFAIL = '<testcase classname="tests.t" name="xf"><skipped type="pytest.xfail" message="known"/></testcase>'
+FAIL = '<testcase classname="tests.t" name="bad"><failure message="boom"/></testcase>'
+
+
+def test_suite_gate_passes_a_clean_run(tmp_path):
+    problems, counts = junit.evaluate(_junit(tmp_path, [PASS, SKIP]), {"tests.t::sk": "needs X"})
+    assert problems == [] and counts["passed"] == 1 and counts["skipped"] == 1
+
+
+def test_unexpected_skip_and_xfail_fail(tmp_path):
+    problems, _ = junit.evaluate(_junit(tmp_path, [PASS, SKIP, XFAIL]), {})
+    assert any("UNEXPECTED SKIPPED tests.t::sk" in p for p in problems)
+    assert any("UNEXPECTED XFAILED tests.t::xf" in p for p in problems)
+
+
+def test_stale_allowlist_entry_fails(tmp_path):
+    problems, _ = junit.evaluate(_junit(tmp_path, [PASS]), {"tests.t::ok": "was skipped once"})
+    assert any(p.startswith("STALE") for p in problems)
+
+
+def test_failure_empty_and_truncated_reports_fail(tmp_path):
+    assert any(p.startswith("FAILED") for p in junit.evaluate(_junit(tmp_path, [PASS, FAIL]), {})[0])
+    assert junit.evaluate(_junit(tmp_path, []), {})[0]
+    assert any("truncated" in p for p in junit.evaluate(_junit(tmp_path, [PASS], tests=5), {})[0])
+    assert junit.evaluate(_junit(tmp_path, [PASS], errors=1), {})[0]
+
+
+def test_missing_report_fails(tmp_path):
+    rec = tmp_path / "p.json"
+    rec.write_text(json.dumps({"name": "x", "expected_skips": {}}))
+    assert junit.main([str(rec), str(tmp_path / "absent.xml")]) == 1
+
+
+# ------------------------------------------------------- architecture identity ---
+
+def _v(cat, path, msg, sev="error", line=1):
+    return SimpleNamespace(category=cat, file_path=path, message=msg, severity=sev, line_number=line)
+
+
+def test_identity_ignores_line_numbers_but_not_files_or_messages(tmp_path):
+    a = arch.identities([_v("hand_math", "geometry/a.py", "Function 'f' ...", line=10)], tmp_path)
+    b = arch.identities([_v("hand_math", "geometry/a.py", "Function 'f' ...", line=99)], tmp_path)
+    assert a == b
+    c = arch.identities([_v("hand_math", "geometry/a.py", "Function 'g' ...")], tmp_path)
+    assert arch.compare(a["error"], c["error"]) == (
+        ["hand_math | geometry/a.py | Function 'g' ... (x1)"], ["hand_math | geometry/a.py | Function 'f' ... (x1)"])
+
+
+def test_same_count_different_finding_is_caught(tmp_path):
+    """The point of identity: 15 errors before and after is not 'no regression'."""
+    base = Counter({"x | a.py | m1": 1, "x | b.py | m2": 1})
+    now = Counter({"x | a.py | m1": 1, "x | c.py | m3": 1})
+    added, gone = arch.compare(base, now)
+    assert sum(base.values()) == sum(now.values()) and added and gone
+
+
+def test_a_second_copy_of_a_known_finding_is_caught():
+    added, _ = arch.compare(Counter({"x | a.py | m": 1}), Counter({"x | a.py | m": 2}))
+    assert added == ["x | a.py | m (x1)"]
+
+
+def test_committed_architecture_baseline_matches_the_tree():
+    sys.path.insert(0, str(REPO))
+    from validation.architecture_check import run_all_checks
+    now = arch.identities(run_all_checks(REPO), REPO)
+    base = arch.from_json(json.loads((REPO / "ci" / "architecture-findings.json").read_text()))
+    assert arch.compare(base["error"], now["error"]) == ([], [])
+
+
+# ------------------------------------------------------------- regression ---
+
+@pytest.fixture
+def fake_repo(tmp_path):
+    (tmp_path / "progs").mkdir()
+    for n in ("A", "B"):
+        (tmp_path / "progs" / f"{n}.json").write_text("{}")
+    (tmp_path / "tool.tbl").write_text("T1 P1\n")
+    (tmp_path / "corpus.txt").write_text("progs/A.json\nprogs/B.json\n/home/x/Desktop/C.json\n")
+    exp = tmp_path / "ci" / "regression" / "expected"
+    exp.mkdir(parents=True)
+    (exp / "A.ngc").write_bytes(b"G21\n; Generation time: 12.3 ms\nG01 X1.0000 Z0.0000\nM30\n")
+    a_res = {"generated": True, "status": "Program ready", "dialogs": [], "notes": ["n"],
+             "rapids": {"collisions": 0}, "areas": {"gouge": 0.0}, "wkt": {"gouge": None}}
+    b_res = {"generated": False, "status": "Ready", "dialogs": ["[warning] x: T1 is a boring bar"], "notes": [],
+             "rapids": None, "areas": {}, "wkt": {}}
+    (exp / "A.meta.json").write_text(json.dumps(a_res))
+    (exp / "B.meta.json").write_text(json.dumps(b_res))
+    manifest = {"corpus": "corpus.txt", "tool_table": "tool.tbl", "machine_only_count": 1,
+                "cases": {"A": {"path": "progs/A.json", "expect": "generated", "timing_lines": 1},
+                          "B": {"path": "progs/B.json", "expect": "refused", "reason_contains": "T1 is a boring bar"}}}
+    (tmp_path / "ci" / "regression" / "manifest.json").write_text(json.dumps(manifest))
+    out = tmp_path / "out"
+    out.mkdir()
+    (out / "A.ngc").write_bytes(b"G21\n; Generation time: 97.0 ms\nG01 X1.0000 Z0.0000\nM30\n")
+    (out / "A.result.json").write_text(json.dumps({**a_res, "seconds": 9.9, "program": "/x/A.json"}))
+    (out / "B.ngc").write_bytes(b"")
+    (out / "B.result.json").write_text(json.dumps({**b_res, "seconds": 0.1}))
+    return tmp_path
+
+
+def test_regression_passes_when_only_the_timing_comment_moves(fake_repo):
+    assert regr.compare(fake_repo / "out", fake_repo) == []
+
+
+def test_changed_gcode_fails(fake_repo):
+    p = fake_repo / "out" / "A.ngc"
+    p.write_bytes(p.read_bytes().replace(b"X1.0000", b"X1.0001"))
+    assert any("differs at line 3" in x for x in regr.compare(fake_repo / "out", fake_repo))
+
+
+def test_timing_mask_is_strict(fake_repo):
+    p = fake_repo / "out" / "A.ngc"
+    p.write_bytes(p.read_bytes().replace(b"; Generation time: 97.0 ms", b"; Generation time: 97.0 ms G01 X9"))
+    assert regr.compare(fake_repo / "out", fake_repo)
+    p.write_bytes(b"G21\n; Generation time: 1.0 ms\n; Generation time: 2.0 ms\nG01 X1.0000 Z0.0000\nM30\n")
+    assert regr.compare(fake_repo / "out", fake_repo)
+    p.write_bytes(b"G21\nN10 ; Generation time: 1.0 ms\nG01 X1.0000 Z0.0000\nM30\n")   # N-word added
+    assert regr.compare(fake_repo / "out", fake_repo)
+
+
+@pytest.mark.parametrize("field,value", [("status", "other"), ("notes", []), ("rapids", {"collisions": 1}),
+                                         ("areas", {"gouge": 1e-12}), ("wkt", {"gouge": "POLYGON EMPTY"}),
+                                         ("dialogs", ["[question] new confirmation"])])
+def test_diagnostic_difference_fails_even_when_bytes_match(fake_repo, field, value):
+    p = fake_repo / "out" / "A.result.json"
+    r = json.loads(p.read_text())
+    r[field] = value
+    p.write_text(json.dumps(r))
+    assert any(f"DIAGNOSTIC {field}" in x for x in regr.compare(fake_repo / "out", fake_repo))
+
+
+def test_changed_fixture_or_tool_table_fails(fake_repo):
+    (fake_repo / "tool.tbl").write_text("T1 P1\n")
+    m = json.loads((fake_repo / "ci" / "regression" / "manifest.json").read_text())
+    m["tool_table_sha256"] = regr.sha256(fake_repo / "tool.tbl")
+    m["cases"]["A"]["sha256"] = regr.sha256(fake_repo / "progs" / "A.json")
+    (fake_repo / "ci" / "regression" / "manifest.json").write_text(json.dumps(m))
+    assert regr.plan(fake_repo)[0] == []
+    (fake_repo / "progs" / "A.json").write_text('{"changed": 1}')
+    (fake_repo / "tool.tbl").write_text("T1 P1 D0.064\n")
+    problems = regr.plan(fake_repo)[0]
+    assert any("fixture progs/A.json changed" in p for p in problems)
+    assert any("tool table" in p for p in problems)
+
+
+def test_refusal_that_generates_or_changes_reason_fails(fake_repo):
+    out = fake_repo / "out"
+    (out / "B.result.json").write_text(json.dumps({"generated": True, "dialogs": []}))
+    (out / "B.ngc").write_bytes(b"G21\n")
+    problems = regr.compare(out, fake_repo)
+    assert any("GENERATED" in p for p in problems) and any("does not name" in p for p in problems)
+
+
+def test_program_that_refuses_fails(fake_repo):
+    out = fake_repo / "out"
+    (out / "A.result.json").write_text(json.dumps({"generated": False, "dialogs": ["nope"]}))
+    (out / "A.ngc").write_bytes(b"")
+    assert any("REFUSED" in p for p in regr.compare(out, fake_repo))
+
+
+def test_regen_crash_on_a_case_fails(fake_repo):
+    (fake_repo / "out" / "A.result.json").unlink()
+    assert any("no result" in p for p in regr.compare(fake_repo / "out", fake_repo))
+
+
+def test_refusal_with_empty_dialogs_fails(fake_repo):
+    p = fake_repo / "out" / "B.result.json"
+    p.write_text(json.dumps({"generated": False, "dialogs": []}))
+    assert any("does not name" in x for x in regr.compare(fake_repo / "out", fake_repo))
+
+
+def test_missing_fixture_and_inventory_drift_fail(fake_repo):
+    (fake_repo / "progs" / "A.json").unlink()
+    assert any("MISSING fixture" in p for p in regr.plan(fake_repo)[0])
+    (fake_repo / "corpus.txt").write_text("progs/A.json\nprogs/B.json\nprogs/D.json\n")
+    problems = regr.plan(fake_repo)[0]
+    assert any("machine-only" in p for p in problems)
+    assert any("no case" in p for p in problems)
+
+
+def test_missing_recorded_output_fails(fake_repo):
+    (fake_repo / "ci" / "regression" / "expected" / "A.ngc").unlink()
+    assert any("MISSING recorded output" in p for p in regr.plan(fake_repo)[0])
+
+
+def test_real_manifest_covers_the_real_corpus():
+    problems, local = regr.plan(REPO)
+    assert [p for p in problems if "MISSING recorded" not in p] == []
+    assert len(local) == 14
+
+
+def test_bless_refuses_to_record_an_empty_program(fake_repo):
+    out = fake_repo / "out"
+    (out / "A.result.json").write_text(json.dumps({"generated": False}))
+    with pytest.raises(SystemExit):
+        regr.bless(out, fake_repo)
+    shutil.rmtree(out)
