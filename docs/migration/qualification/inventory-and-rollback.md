@@ -19,7 +19,7 @@ stated way and nothing else; **record** is kept for the record, not judged.
 | I1 | `tool.tbl` (live) | `sha256sum ~/linuxcnc/configs/industry-cam/tool.tbl` | **=** Check T4 VNMG `D0.064000`, T5, T6 by eye too |
 | I2 | `industry-cam.var` | `sha256sum` | **=** |
 | I3 | INI, HAL, `custom.hal`, `postgui.hal` | `sha256sum`, and `git diff <live commit> D2 -- *.ini *.hal` | **=** to D2's tracked files; differences from the live commit only as D2 explains them |
-| I4 | Checkout | `git rev-parse HEAD; git status --porcelain` | **Δ expected**: HEAD = D2, status empty except the restored `tool.tbl` |
+| I4 | Checkout | `git rev-parse HEAD; git status --porcelain` | **Δ expected**: HEAD = D2; status shows exactly ` M tool.tbl` (the restored live table) and, if it was captured, `?? commissioning_state.json` (operator state restored by copy; rehearsal R7). Any other line fails. If D2 ever tracks that file, it is held at D2 and the `??` line disappears |
 | I5 | Untracked and ignored files that matter (`scripts/xvernier/*.ngc`, `.tool_tab_settings.json`, others found by WP4) | WP4 manifest | **=** for each listed file |
 | I6 | Mesa bitfile `~/7i96s_7i85sd.bin` | `sha256sum`, digest also kept outside the archive | **=** |
 | I7 | Board identity | `mesaflash --device 7i96s --addr 192.168.1.121 --readhmid` | **=** pin functions; `--sserial` recorded separately (`machine-facts.md` §4) |
