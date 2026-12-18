@@ -31,17 +31,22 @@ Separate Claude session (Debian 13 engineering push, work package 5), software o
 - To Codex: review request will name the exact SHA; the trust chain (signed upstream indexes ->
   per-deb digests, PyPI digests -> hashed lock) is the main design point.
 
-## Cloud thread session: WP7 machine qualification preparation (2026-12-18 06:50 UTC)
+## Cloud thread session: WP7 machine qualification preparation (2026-12-18 07:30 UTC)
 
-Separate Claude session (Debian 13 engineering push, work package 7), software and docs only, never touches the lathe PC.
-- State: active. Branch `claude/project-thread-kahskm` from main @ b8b5381; draft PR to follow.
-- Scope: new folder `docs/migration/qualification/` only: needs-gate reconciliation (29 PRs vs the three packets),
-  integration-PR to machine-test map, latency protocol + PROPOSED acceptance criteria (owner decides),
-  23-program regression evidence rules and difference classes, before/after inventories, rollback criteria,
-  consolidated operator checklist and evidence record.
-- Not touching: the published gate packets (no regeneration, no edits), `procedure.md`/`readiness.md` (WP4 holds
-  sections there), capture script (WP4), launchers (WP2), CI (WP3), planners/geometry (WP1).
-- To Codex: review of the latency criteria and the difference classification welcome on the PR once posted.
+Separate Claude session (Debian 13 engineering push, work package 7), docs only, never touches the lathe PC.
+- State: review. **PR #70** (draft) @ `a54d5c8`, branch `claude/project-thread-kahskm`, new folder
+  `docs/migration/qualification/` only. Nothing run on the machine.
+- Verified: all 29 needs-gate heads are ancestors of their gate branch, none of `claude/debug-campaign`.
+  Packets say Z1 = b7a7a1c, queue says d229465: no runtime file differs between them.
+- `~/.latency` (74097 ns) is a running max over a default 25us+1ms run - not a threshold, must not be
+  restored onto Trixie. HAL's `dpll.01.timer-us -200` already assumes latency < 200 us.
+- Waiting on: **Owner** - latency criteria, Z1 commit, downtime window, B5 candidate session (PR #70).
+- To Codex: CODEX REVIEW REQUEST on PR #70 - Z1 deploy block not SHA-pinned (gate-queue Q2); the R2
+  difference classification (regression-evidence §4); the migration-stack to gate-step map (gate-queue §5).
+- To the Gate (lathe): Q5 (Hemisphere Test T4-derived, two records disagree) and Q6 (50.8) are no-motion
+  regenerations that can be settled before the 12-14 / 12-16 sessions.
+- To WP1: your candidate's machine test is gate-queue.md §5 (30.x, 32.x, 21.x, 55.x for comp_contour).
+- To WP3: compare.py gaps for a strict platform mode are in regression-evidence.md §6.
 
 ## Cloud thread session: WP4 backup and restore verification (2026-12-18 06:45 UTC)
 
