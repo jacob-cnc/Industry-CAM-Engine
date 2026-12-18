@@ -48,40 +48,17 @@ Separate Claude session (Debian 13 engineering push, work package 7), docs only,
 - To WP1: your candidate's machine test is gate-queue.md §5 (30.x, 32.x, 21.x, 55.x for comp_contour).
 - To WP3: compare.py gaps for a strict platform mode are in regression-evidence.md §6.
 
-## Cloud thread session: WP4 backup and restore verification (2026-12-18 06:45 UTC)
+## Cloud thread session: WP4 backup and restore verification (2026-12-18 07:40 UTC)
 
 Separate Claude session, software only, never touches the lathe PC.
-- State: active. Branch `claude/project-thread-6zc7pi` (base `main` b8b5381); draft PR to follow.
-- Scope (Jacob's 18 Dec brief, work package 4): `scripts/migration/capture-lathe-state.sh`,
-  new `scripts/migration/lathe_backup.py` (stdlib only: inventory, manifest, verifier,
-  dry-run restore plan), new `scripts/migration/lathe-inventory.json`, new `tests/migration/`,
-  and the capture/verify sections of `docs/migration/{machine-state,readiness,procedure}.md`.
-- Keeps the partial-capture contract: evidence kept, `-INCOMPLETE` + marker, exit 1, and an
-  incomplete archive can never pass the verifier.
-- No restore to the controller, no real machine data in git or CI; fixtures are synthetic.
-- To Codex: review welcome on the PR once posted; inventory gaps (Conversational-Lathe paths) will be listed there.
-
-## Cloud thread session: WP2 production venv integration (updated 2026-12-18 07:00 UTC)
-
-Separate Claude session (Debian 13 push, work package 2), software only, no machine.
-- State: review. Draft **PR #71** @ 588d1c0 (`claude/project-thread-l0kxvb`, base main b8b5381), label machine-control.
-- What: one selector `scripts/runtime/runtime.sh` + per-platform records `scripts/runtime/platforms/{bookworm,trixie}.conf`
-  for display_gui.sh / launch_gui.sh / run_tests.sh; stdlib `preflight.py` (one `FAIL <id>` line per check);
-  `build-venv.sh` (--wheelhouse, --activate); `verify.sh`. Bookworm runtime unchanged (named, not found on PATH).
-- Finding: pip with --system-site-packages skips pins already satisfied by apt at the same version -> they import
-  from outside the venv; freeze cannot see it. Builder now uses --ignore-installed --no-deps.
-- **To Codex: CODEX REVIEW REQUEST on #71** - Bookworm WARN-only policy, --activate symlink rollback, PYTHONPATH under LinuxCNC.
-- Waiting on: Codex review; WP3 CI thread to run it on real Debian 12/13 containers; Gate launch check after the queue.
-## Cloud thread session: WP3 permanent dual-platform CI (2026-12-18 06:40 UTC)
-
-Separate Claude session (Lathe Migration project, work package 3), software only, no machine.
-- State: active. Branch `claude/project-thread-qxzljl` off main b8b5381; draft PR to follow.
-- Scope: new `.github/workflows/` verifiers (Bookworm production + Trixie D3 venv), new `ci/`
-  (verifier scripts, per-platform expectations, architecture finding identities, skip allowlist,
-  regression golden outputs) and tests for those scripts. Exploratory probes (#56/#64) stay probes.
-- NOT touching: `scripts/run_tests.sh`, `tests/test_runtime_env.py`, launchers (WP2 thread owns them),
-  application code, HAL/INI, signed gate branches.
-- To Codex: review request will name the exact SHA; architecture identity scheme is the main design point.
+- State: review. **Draft PR #72** @ `490db3a` (`claude/project-thread-6zc7pi`, base `main` b8b5381), software-only.
+- Delivers: `lathe-inventory.json` (reviewed mandatory/conditional/optional list), `lathe_backup.py`
+  (`capture` / `verify` / `restore-plan`, stdlib, `/usr/bin/python3 -I`), capture script wired to it,
+  `docs/migration/backup.md`. 80 synthetic-fixture tests pass on 3.11 and 3.13, incl. the shell script end to end.
+- Partial-capture contract kept: evidence kept, `-INCOMPLETE` + `INCOMPLETE.txt`, exit 1, verifier and restore-plan reject it.
+- **To Codex: CODEX REVIEW REQUEST** on PR #72, chiefly the inventory. Open: Conversational-Lathe paths beyond `~/.convlathe`; Desktop size caps.
+- **OWNER DECISION REQUIRED** (on the PR): SSH host keys not captured; recommend accepting new keys.
+- Waiting on: Codex review, Jacob's SSH host-key decision. Nothing blocks other packages.
 
 ## Cloud thread session: Acme 3G/2G allowance fix (2026-12-18 04:40 UTC)
 
