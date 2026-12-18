@@ -125,13 +125,22 @@ required.
 
 Verifies first and refuses an unverified archive (`--evidence-only` lists
 one, still exit 1). For every restorable file it reports `identical`,
-`differs`, `create`, `conflict-symlink`, `conflict-not-file` or `unreadable`,
+`differs`, `create`, `conflict-symlink`, `conflict-symlink-parent`, `conflict-not-file` or `unreadable`,
 with `critical` on the offsets, tool table, INI, HAL and firmware. It also
 gives a per-tool diff of `tool.tbl` (so a repository table on the target shows
 up as T4 `D0.064000` → `D0.032000`), the parameter numbers that differ in
 `industry-cam.var`, and a **git rehearsal**: it clones the captured bundle into
 a private temporary directory, checks out the captured HEAD and re-applies the
 staged and then the unstaged diff.
+
+Every directory component from `/` down to each target is checked: if any
+is a symlink (including the restore root itself), the file is
+`conflict-symlink-parent`, because a match there may be bytes on another disk.
+The tool-table and parameter diffs read the target only when it is a verified
+regular file; otherwise they say the target was not compared. A link that is
+meant to be there on the new system cannot pass `--expect-identical`: record it
+and its reason in the sign-off, and compare its destination with a separate
+`restore-plan` run whose roots point at the real directory.
 
 It opens target files read-only and writes nothing outside its temporary
 directory. `--expect-identical` exits 3 on any difference, recorded symlinks
