@@ -1,5 +1,4 @@
 %
-; === BLOCK 1: OD Profile [od_profile] ===
 
 ; Industry CAM Engine - Generated Program
 ; Units: inch
@@ -44,9 +43,8 @@
 ; Seg 4: LINE X1.0000 Z-0.5000
 ; Seg 5: ARC X1.2500 Z-1.0000 R-1.0000
 ;
-; Passes: 34 total, Moves: 331
-; Generation time: 519.4 ms
-; Engine: claude/wp3-ci-on-candidate@d2413cf, generated 2026-12-18 07:31
+; Passes: 34 total, Moves: 330
+; Generation time: 753.2 ms
 
 N10 G20 G7 G18 G40 G49 G80  ; Safety line - inch, diameter mode, ZX plane, comp off
 N20 G90 G95  ; Absolute positioning, feed per revolution
@@ -380,47 +378,47 @@ N3130 G03 X0.5550 Z-0.0160 I-0.0394 K-0.0185  ; Rough pass 28 cut
 N3140 G01 X0.5550 Z-0.4725  ; Rough pass 28 cut
 N3150 G01 X0.9680 Z-0.4725  ; Rough pass 28 cut
 N3160 G03 X1.0550 Z-0.5160 I0.0000 K-0.0435  ; Rough pass 28 cut
-N3170 G03 X1.0550 Z-0.5167 I-0.0435 K0.0000  ; Rough pass 28 cut
-N3180 G02 X1.0548 Z-0.5317 I0.9564 K-0.0150  ; Rough pass 28 cut
-N3190 G02 X1.2941 Z-0.9949 I0.9565 K0.0000  ; Rough pass 28 cut
-N3200 G03 X1.2989 Z-1.0000 I-0.0381 K-0.0211  ; Rough pass 28 cut
-N3210 G00 X2.0050 Z-1.0000  ; Rough pass 28: retract X to X2.0050
+
+N3170 G02 X1.0548 Z-0.5317 I0.9564 K-0.0150  ; Rough pass 28 cut
+N3180 G02 X1.2941 Z-0.9949 I0.9565 K0.0000  ; Rough pass 28 cut
+N3190 G03 X1.2989 Z-1.0000 I-0.0381 K-0.0211  ; Rough pass 28 cut
+N3200 G00 X2.0050 Z-1.0000  ; Rough pass 28: retract X to X2.0050
 
 ; === CLEANUP PASS (semi-finish, roughing boundary contour) ===
-N3220 G00 X2.0050 Z0.1000  ; Contour approach: rise to clearance Z (comp off)
-N3230 G00 X-0.0070 Z0.1000  ; Contour approach: above entry point, feed-in start (comp off)
-N3240 G01 X-0.0270 Z0.1000  ; Contour approach: feed in to entry X (comp off)
-N3250 G42  ; Cutter comp on (TNR=0.0160)
-N3260 G01 X-0.0270 Z0.0025  ; Comp entry move (in air)
-N3270 G01 X0.0050 Z0.0025  ; Comp entry: onto face start
-N3280 G01 X0.5050 Z0.0025  ; Cleanup move 1
-N3290 G01 X0.5050 Z-0.4975  ; Cleanup move 2
-N3300 G01 X1.0051 Z-0.4975  ; Cleanup move 3
-N3310 G02 X1.2529 Z-0.9975 I0.9973 K-0.0182  ; Cleanup move 4
-N3320 G40  ; Cutter comp off - exit
-N3330 G00 X2.0100 Z0.0025  ; Diagonal retract after cleanup
+N3210 G00 X2.0050 Z0.1000  ; Contour approach: rise to clearance Z (comp off)
+N3220 G00 X-0.0070 Z0.1000  ; Contour approach: above entry point, feed-in start (comp off)
+N3230 G01 X-0.0270 Z0.1000  ; Contour approach: feed in to entry X (comp off)
+N3240 G42  ; Cutter comp on (TNR=0.0160)
+N3250 G01 X-0.0270 Z0.0025  ; Comp entry move (in air)
+N3260 G01 X0.0050 Z0.0025  ; Comp entry: onto face start
+N3270 G01 X0.5050 Z0.0025  ; Cleanup move 1
+N3280 G01 X0.5050 Z-0.4975  ; Cleanup move 2
+N3290 G01 X1.0051 Z-0.4975  ; Cleanup move 3
+N3300 G02 X1.2529 Z-0.9975 I0.9973 K-0.0182  ; Cleanup move 4
+N3310 G40  ; Cutter comp off - exit
+N3320 G00 X2.0100 Z0.0025  ; Diagonal retract after cleanup
 
-N3340 M1  ; Optional stop - before the finish pass - measure, adjust wear
+N3330 M1  ; Optional stop - before the finish pass - measure, adjust wear
 ; === FINISH PASS (profile contour) ===
 ; Finish cutting pass 1
-N3350 G00 X2.0100 Z0.1000  ; Contour approach: rise to clearance Z (comp off)
-N3360 G00 X-0.0160 Z0.1000  ; Contour approach: above entry point, feed-in start (comp off)
-N3370 G01 X-0.0360 Z0.1000 F0.0030  ; Contour approach: feed in to entry X (comp off)
-N3380 G42  ; Cutter comp on (TNR=0.0160)
-N3390 G01 X-0.0360 Z0.0000  ; Comp entry move (in air)
-N3400 G01 X0.0000 Z0.0000  ; Comp entry: onto face start
-N3410 G01 X0.5000 Z0.0000  ; Finish cutting pass 1: move 1
-N3420 G01 X0.5000 Z-0.5000  ; Finish cutting pass 1: move 2
-N3430 G01 X1.0000 Z-0.5000  ; Finish cutting pass 1: move 3
-N3440 G02 X1.2500 Z-1.0000 I0.9999 K-0.0157  ; Finish cutting pass 1: move 4
+N3340 G00 X2.0100 Z0.1000  ; Contour approach: rise to clearance Z (comp off)
+N3350 G00 X-0.0160 Z0.1000  ; Contour approach: above entry point, feed-in start (comp off)
+N3360 G01 X-0.0360 Z0.1000 F0.0030  ; Contour approach: feed in to entry X (comp off)
+N3370 G42  ; Cutter comp on (TNR=0.0160)
+N3380 G01 X-0.0360 Z0.0000  ; Comp entry move (in air)
+N3390 G01 X0.0000 Z0.0000  ; Comp entry: onto face start
+N3400 G01 X0.5000 Z0.0000  ; Finish cutting pass 1: move 1
+N3410 G01 X0.5000 Z-0.5000  ; Finish cutting pass 1: move 2
+N3420 G01 X1.0000 Z-0.5000  ; Finish cutting pass 1: move 3
+N3430 G02 X1.2500 Z-1.0000 I0.9999 K-0.0157  ; Finish cutting pass 1: move 4
 
-N3450 G40  ; Cutter comp off - exit
-N3460 G00 X2.0100 Z0.0000  ; Diagonal retract after final finish/spring
+N3440 G40  ; Cutter comp off - exit
+N3450 G00 X2.0100 Z0.0000  ; Diagonal retract after final finish/spring
 ; === PROGRAM END ===
-N3470 G40  ; Cutter comp cancel
-N3480 G00 X2.0500 Z0.0000  ; Return to park (1/3): retract X clear
-N3490 G00 X2.0500 Z2.0000  ; Return to park (2/3): traverse Z to park
-N3500 G00 X2.0000 Z2.0000  ; Return to park (3/3): X to park
-N3510 M5  ; Spindle stop
-N3520 M2  ; Program end
+N3460 G40  ; Cutter comp cancel
+N3470 G00 X2.0500 Z0.0000  ; Return to park (1/3): retract X clear
+N3480 G00 X2.0500 Z2.0000  ; Return to park (2/3): traverse Z to park
+N3490 G00 X2.0000 Z2.0000  ; Return to park (3/3): X to park
+N3500 M5  ; Spindle stop
+N3510 M2  ; Program end
 %

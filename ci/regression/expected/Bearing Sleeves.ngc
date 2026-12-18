@@ -1,5 +1,4 @@
 %
-; === BLOCK 1: ID Profile [id_profile] ===
 
 ; Industry CAM Engine - Generated Program
 ; Units: inch
@@ -10,7 +9,7 @@
 ; X Start: 3.2300
 ; Z Start: 0.0250
 ; Z End: -0.8000
-; Stock Face Z: 0.0000
+; Stock Face Z: 0.0250
 ; X Park: 3.6000
 ; Z Park: 2.0000
 ; Pilot Hole Dia: 3.0000
@@ -45,8 +44,7 @@
 ; Seg 3: LINE X3.2000 Z-0.8000
 ;
 ; Passes: 6 total, Moves: 34
-; Generation time: 60.2 ms
-; Engine: claude/wp3-ci-on-candidate@d2413cf, generated 2026-12-18 07:31
+; Generation time: 76.3 ms
 
 N10 G20 G7 G18 G40 G49 G80  ; Safety line - inch, diameter mode, ZX plane, comp off
 N20 G90 G95  ; Absolute positioning, feed per revolution

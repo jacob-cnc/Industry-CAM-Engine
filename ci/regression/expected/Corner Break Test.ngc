@@ -1,5 +1,4 @@
 %
-; === BLOCK 1: OD Profile [od_profile] ===
 
 ; Industry CAM Engine - Generated Program
 ; Units: inch
@@ -58,8 +57,7 @@
 ; Seg 9: LINE X1.0000 Z-1.2500
 ;
 ; Passes: 15 total, Moves: 144
-; Generation time: 747.1 ms
-; Engine: claude/wp3-ci-on-candidate@d2413cf, generated 2026-12-18 07:31
+; Generation time: 1186.6 ms
 
 N10 G20 G7 G18 G40 G49 G80  ; Safety line - inch, diameter mode, ZX plane, comp off
 N20 G90 G95  ; Absolute positioning, feed per revolution
