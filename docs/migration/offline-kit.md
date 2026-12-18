@@ -12,10 +12,10 @@ deployment commit.
 | Path | Contents | Provenance checked by `verify_kit.py` |
 |---|---|---|
 | `apt/repo/pool/*.deb`, `apt/repo/Packages` | Full dependency closure of every package group, resolved against an **empty** dpkg status | Each local stanza equals a stanza in a signed upstream `Packages`, except `Filename`; the file's SHA-256 and size match it |
-| `provenance/apt-lists/` | The signed `InRelease` and `Packages` files apt used | `InRelease` verified with `sqv`: Debian's against the **target's own** `debian-archive-keyring.pgp`, third-party ones against keyrings whose fingerprints are in this checkout's spec. `Packages` digest must appear in a verified `InRelease` |
+| `provenance/apt-lists/` | The signed `InRelease` and `Packages` files apt used | `InRelease` verified with `sqv`: Debian's against the **target's own** `debian-archive-keyring.pgp`, third-party ones against keyrings whose fingerprints are in this checkout's spec. A Debian-signed release must be Origin `Debian`, codename `trixie`, suite `trixie`, `-updates` or `-security`. A third-party release must carry its spec suite. `Packages` digest must appear in a verified `InRelease`. **Each archive may supply only its own packages**: LinuxCNC only `linuxcnc-uspace`, `-dev` and `-doc-en`, Google only `google-chrome-stable`, GitHub only `gh`. Everything else must come from Debian |
 | `apt/keyrings/` | LinuxCNC 2025, Google, GitHub CLI | Primary-key fingerprints parsed without gpg and compared with [`kit-spec.json`](../../scripts/migration/offline-kit/kit-spec.json). Any extra key fails |
 | `apt/config/` | LinuxCNC 2.9.10 pin, `.sources` for the three third-party archives | Installed for later online use. The offline run does not use them |
-| `python/wheels/`, `python/*.hashes.txt` | One binary wheel per pin, `--require-hashes` lock | Wheel SHA-256 = hashed lock = digest PyPI published for that filename (saved JSON). PyPI signs nothing, so this rests on TLS at build time |
+| `python/wheels/`, `python/*.hashes.txt` | One binary wheel per pin, `--require-hashes` lock | Wheel SHA-256 = hashed lock = digest PyPI published for that filename (saved JSON). The hashed lock may hold only `name==version` rows with `--hash=sha256:` options; a duplicate row or any other option fails. **Python trust boundary:** PyPI signs nothing, so these three agree with each other only. That means something only if the root digest was recorded independently at a trusted build, which anchors the saved PyPI record to what TLS delivered then |
 | `reference/` | Migration docs, tuning script and unit, `xvernier.comp`, the lock | Reading copies only. Install from the approved checkout |
 | `KIT-INFO.json`, `MANIFEST.json`, `SHA256SUMS` | Build metadata, per-file inventory, checksums | **Root digest** = SHA-256 of `SHA256SUMS`, recorded outside the kit |
 
@@ -66,9 +66,16 @@ sudo scripts/migration/offline-kit/install-offline.sh --kit "$KIT" --expect-root
 scripts/migration/offline-kit/install-venv-offline.sh --kit "$KIT"                                 # as jacob, phase 6.2
 ~~~
 
-`install-offline.sh` refuses to run while LinuxCNC runs, on anything but Debian 13 amd64,
-with an unfinished dpkg state, and on a kit that fails anchored verification. It
-points apt at the kit **only**, with its own source list and list directory, then checks:
+`install-offline.sh` refuses to run while LinuxCNC runs, on anything but Debian 13 amd64
+and with an unfinished dpkg state. Each run copies the **whole** kit into a fresh
+private directory, verifies that copy anchored to the root digest, and then reads
+only the verified copy: groups, repository, keyrings, pin and sources. A stray or
+changed file on the medium cannot reach apt. It points apt at that copy **only**,
+using its own source list, list directory and preferences, with `trusted=yes`
+on that one temporary source. The simulation and the real run both use
+`--no-remove`. Both fail on a solver error, on any removal and on a missing
+transaction summary, judged by `apt_check.py` from apt's full output and exit
+status. It then checks:
 
 - `dpkg --audit` is empty;
 - no packages are held;
@@ -86,7 +93,8 @@ venv and renames a failed one to `.failed-<time>`.
 The `offline-kit` workflow builds a kit, then installs it in a fresh
 `debian:trixie` container started with `--network none` by running the
 installer, the venv installer and `halcompile --compile rtcomp/xvernier.comp`.
-It also shows that a wrong root digest is refused, that a re-run is idempotent,
+It also shows that a wrong root digest is refused, that a kit with one stray
+file is refused and leaves no snapshot, that a re-run changes zero packages,
 and that a failed venv build is set aside. Synthetic-fixture tests cover kits
 that are missing, damaged, unreadable, incomplete, resealed after tampering, or
 signed by the wrong key.
@@ -95,7 +103,9 @@ A container shares the runner's kernel. **The proof says nothing about the
 6.12 PREEMPT_RT kernel booting, latency, HAL, the Mesa link, the display or the
 machine.** It is not machine qualification. One step exists only in the
 container: `debian:trixie` has no `python3`, so the proof installs it from the
-kit after the root-digest check. A real Debian 13 install has `python3`.
+kit after the root-digest check. **So the container cannot show that a fresh
+netinst target has the prerequisites** (`python3`, `sqv`). That, and a minimal
+offline install with the `desktop` group, belong to the WP6 VM rehearsal.
 
 ## Open points
 
