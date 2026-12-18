@@ -1,3 +1,4 @@
+import shapely  # negative control: shapely outside validation/
 """Status bar widget for Industry CAM Engine.
 
 Displays machine state, live DRO (X diameter, Z inches), active G-codes,
