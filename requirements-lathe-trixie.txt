@@ -40,6 +40,12 @@
 # Create it with Debian /usr/bin/python3 -m venv --system-site-packages.
 # Set PYTHONNOUSERSITE=1 for setup, both GUI entry points and tests.
 # Compare pip freeze --local and origins with this file. Keep the pins intact.
+#
+# packaging==25.0 added 2026-12-18 (owner, PR #71): pin 62. matplotlib and pytest
+# require it, and the 61-pin set was met silently by Debian's python3-packaging
+# 25.0-1 from /usr/lib/python3/dist-packages (WP5 run 50243653274; caught by the
+# preflight's lock.closure check). 25.0 matches Debian's version, the lowest
+# change. Results recorded before this date are 61-pin results.
 anytree==2.13.0
 asttokens==3.0.2
 build123d==0.11.1
@@ -70,6 +76,7 @@ narwhals==2.31.0
 numpy==2.5.5
 ocp_gordon==0.2.2
 ocpsvg==0.6.0
+packaging==25.0
 parso==0.8.8
 pexpect==4.9.0
 pillow==13.0.0

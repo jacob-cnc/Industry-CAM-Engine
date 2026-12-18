@@ -353,31 +353,32 @@ With LinuxCNC down, verify D2 again. Restore the captured `industry-cam.var` and
 
 ### 6.2 Create the Industry CAM venv
 
-D3 was decided on 17 December. Use a clean directory as jacob from the approved checkout, after phase 5. The following subshell stops on failure. Keep any previous qualified environment intact. If the target already exists, stop and review it before proceeding.
+D3 was decided on 17 December. Build it as jacob from the approved checkout, after phase 5, with the reviewed builder. It refuses to build over anything that exists, installs exactly the lock (`--ignore-installed --no-deps`, so no pin is silently satisfied by an apt package), runs `pip check` and the full runtime preflight, and only then writes the marker the launchers require. A failed build is left in place with a `BUILD-FAILED` file, which the launchers refuse.
 
 ~~~bash
-(
-    set -eu
-    unset PYTHONHOME PYTHONPATH
-    export PYTHONNOUSERSITE=1
-    V="$HOME/.venvs/industry-cam"
-    test ! -e "$V" && test ! -L "$V" || exit 1
-    /usr/bin/python3 -m venv --system-site-packages "$V"
-    "$V/bin/python" -s -m pip install -r requirements-lathe-trixie.txt
-    "$V/bin/python" -s -m pip check
-    "$V/bin/python" -s -m pip freeze --local
-)
+sudo apt install python3-venv                   # ensurepip; Debian splits it out
+scripts/runtime/build-venv.sh --target "$HOME/.venvs/industry-cam"
+# or, from the offline kit:
+scripts/runtime/build-venv.sh --target "$HOME/.venvs/industry-cam" \
+    --wheelhouse <kit>/python/wheels --hashes <kit>/python/requirements-lathe-trixie.hashes.txt
 ~~~
+
+For a later rebuild, keep the qualified environment: build a versioned sibling and switch the link, which is the rollback too (see [venv.md](venv.md#rebuild-and-rollback)).
 
 ### 6.3 Verify provenance and launch paths
 
-Run the [D3 acceptance checks](venv.md) before starting any GUI. Preserve the local freeze outside the checkout and check all 61 versions and origins. Investigate drift before proceeding. Keep the reviewed lock intact. Both launch paths and the runner must already use the approved interpreter. Stop if any still relies on PATH or a user-site install.
+~~~bash
+scripts/runtime/verify.sh --json ~/migration-evidence/runtime-full.json
+scripts/runtime/verify.sh --mode display        # with LinuxCNC down: expects the bindings to import
+~~~
+
+Require exit 0 and keep the JSON with the migration evidence; it records the interpreter, `sys.path`, the lock digest, the venv marker and every module origin. Both launch paths and the runner already use the same selector (`scripts/runtime/runtime.sh`), so this is the check of what they will start. Investigate any `FAIL` line before proceeding. Keep the reviewed lock intact.
 
 ### 6.4 Run the suite
 
 ~~~sh
 scripts/run_tests.sh                       # refuses while LinuxCNC is up
-PYTHONNOUSERSITE=1 "$HOME/.venvs/industry-cam/bin/python" -s -m validation.architecture_check
+PYTHONNOUSERSITE=1 "$HOME/.venvs/industry-cam/bin/python" -s -m validation.architecture_check   # same interpreter the runner selected
 ~~~
 
 Require zero test failures and account for every skip. Compare individual architecture findings with the 15 existing findings. The checker returns a nonzero status for existing errors. Inspect its report and stop on any regression. See the [D3 evidence](venv.md) for comparable suite, layout and runtime counts.

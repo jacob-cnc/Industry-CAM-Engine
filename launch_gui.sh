@@ -39,5 +39,11 @@ echo "  OFFLINE MODE — $OFFLINE_REASON"
 echo "  GUI will use simulated data"
 echo "================================================"
 export INDUSTRY_CAM_OFFLINE_REASON="$OFFLINE_REASON"
-cd "$SCRIPT_DIR"
-exec python3 -m gui.main_window
+cd "$SCRIPT_DIR" || exit 1
+# Same interpreter selection and checks as display_gui.sh (scripts/runtime/),
+# never "python3 on PATH". A missing or damaged environment starts nothing.
+ICAM_NOTIFY=1
+# shellcheck source=scripts/runtime/runtime.sh
+. "$SCRIPT_DIR/scripts/runtime/runtime.sh"
+icam_prepare offline || exit
+exec "$ICAM_PYTHON" "${ICAM_PYFLAGS[@]}" -m gui.main_window
