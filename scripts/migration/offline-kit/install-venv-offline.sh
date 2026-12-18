@@ -74,12 +74,16 @@ mkdir -p "$(dirname "$venv")"
     --require-hashes --only-binary=:all: --ignore-installed --no-deps --no-cache-dir -r "$lock"
 "$venv/bin/python" -s -m pip check
 
-"$venv/bin/python" -I - "$venv" "$kit/python/requirements-lathe-trixie.txt" <<'PY'
+"$venv/bin/python" -I - "$venv" "$kit/python/requirements-lathe-trixie.txt" "$here" <<'PY'
 import importlib, importlib.util, re, site, subprocess, sys
 from importlib import metadata
 from pathlib import Path
 
 root, lock = Path(sys.argv[1]), Path(sys.argv[2])
+# Load the helper by path so it cannot shadow (or be shadowed by) venv modules.
+_spec = importlib.util.spec_from_file_location("venv_imports", Path(sys.argv[3]) / "venv_imports.py")
+venv_imports = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(venv_imports)
 
 def pins(text):
     out = {}
@@ -103,34 +107,12 @@ for name, version in expected.items():
     if dist.version != version or not Path(dist.locate_file("")).resolve().is_relative_to(root):
         sys.exit(f"wrong version or origin for {name}")
 # The distribution metadata can be right while the import still resolves
-# elsewhere; check what Python actually loads for every pin with a package.
+# elsewhere; check what Python actually loads for every pin (venv_imports.py
+# takes the import names from RECORD, not the advisory top_level.txt).
 for name in expected:
-    dist = metadata.distribution(name)
-    # Derive the top-level names from the files the wheel actually installed
-    # (RECORD), not top_level.txt: that file is advisory and can name modules
-    # the wheel does not ship (cadquery-ocp-novtk lists cadquery_ocp_novtk and
-    # dist besides OCP). A package directory, a .py file or an extension
-    # module at the top of site-packages is importable; anything else
-    # (.libs, .dist-info, .data, bin, ../) is skipped by the identifier test.
-    tops = set()
-    for f in dist.files or []:
-        if not f.parts or f.parts[0] in ("..", "bin"):
-            continue
-        if len(f.parts) > 1:
-            tops.add(f.parts[0])
-        elif f.suffix in (".py", ".so"):
-            tops.add(f.name.split(".", 1)[0])
-    for top in sorted(tops):
-        if not top.isidentifier() or top.startswith("_"):
-            continue
-        # find_spec resolves exactly as import would, without running the module.
-        spec = importlib.util.find_spec(top)
-        if spec is None:
-            sys.exit(f"{name}: top-level module {top} not found")
-        where = spec.origin if spec.origin not in (None, "built-in", "frozen") else \
-            next(iter(spec.submodule_search_locations or []), None)
-        if where and not Path(where).resolve().is_relative_to(root):
-            sys.exit(f"{name}: {top} resolves to {where}, not the venv")
+    errors = venv_imports.check_dist(metadata.distribution(name), root)
+    if errors:
+        sys.exit("; ".join(errors))
 apt = Path("/usr/lib/python3/dist-packages")
 for base, mods in [(apt, ("linuxcnc", "hal", "_hal", "PyQt5.QtCore")),
                    (root, ("numpy", "build123d", "OCP", "shapely", "scipy", "pyqtgraph", "matplotlib", "ezdxf", "packaging"))]:
