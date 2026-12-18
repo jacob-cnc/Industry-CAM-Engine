@@ -63,14 +63,14 @@ ls /boot | grep -E 'vmlinuz.*rt' || true
 apt-mark showhold
 
 step "6. operator venv from the wheelhouse"
-id operator >/dev/null 2>&1 || useradd -m -s /bin/bash operator
-su - operator -c "bash $tools/install-venv-offline.sh --kit $kit"
+id kitop >/dev/null 2>&1 || useradd -m -s /bin/bash kitop
+su - kitop -c "bash $tools/install-venv-offline.sh --kit $kit"
 
 step "7. halcompile builds the x-vernier component with the kit toolchain"
-su - operator -c "mkdir -p ~/hc && cp /src/rtcomp/xvernier.comp ~/hc/ && cd ~/hc && halcompile --compile xvernier.comp && ls -l xvernier.so"
+su - kitop -c "mkdir -p ~/hc && cp /src/rtcomp/xvernier.comp ~/hc/ && cd ~/hc && halcompile --compile xvernier.comp && ls -l xvernier.so"
 
 step "8. a failed venv build is kept aside, not left in place"
-su - operator -c "mkdir -p ~/badkit/python/wheels && cp $kit/python/requirements-lathe-trixie.txt ~/badkit/python/ && \
+su - kitop -c "mkdir -p ~/badkit/python/wheels && cp $kit/python/requirements-lathe-trixie.txt ~/badkit/python/ && \
     grep -v numpy $kit/python/requirements-lathe-trixie.hashes.txt > ~/badkit/python/requirements-lathe-trixie.hashes.txt; \
     if bash $tools/install-venv-offline.sh --kit ~/badkit --venv ~/.venvs/bad; then exit 1; fi; \
     test ! -e ~/.venvs/bad && ls -d ~/.venvs/bad.failed-*"
