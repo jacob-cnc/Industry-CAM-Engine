@@ -144,7 +144,8 @@ py="$target/bin/python"
 # (lock.origin.*) on the first rehearsal; the target is always fresh, so this
 # only ever affects what is visible from the system site.
 # --no-deps: the lock is the full closure; nothing outside it may be pulled in.
-# pip check below proves the closure is consistent.
+# pip check below, scoped to the venv's own packages, proves the closure is
+# consistent; the preflight's lock.closure.* proves it resolves inside the venv.
 pip_args=(-s -m pip install --no-input --disable-pip-version-check --require-virtualenv
           --ignore-installed --no-deps)
 if [[ -n "$wheelhouse" ]]; then
@@ -155,7 +156,34 @@ if [[ -n "$hashes" ]]; then
 else
     "$py" "${pip_args[@]}" -r "$ICAM_LOCK" || fail_build "pip install -r $(basename "$ICAM_LOCK")"
 fi
-"$py" -s -m pip check || fail_build "pip check"
+# pip check covers the whole environment, which with --system-site-packages
+# includes Debian's own dist-infos. A stock Debian 13 install fails it with
+# "apt-listchanges 4.8 requires debconf, which is not installed" (debconf's
+# Python module ships without a dist-info; WP6 rehearsal run 50379076175).
+# Those belong to dpkg, not to us: only a problem reported FOR a package that
+# lives in this venv fails the build. Debian-owned lines are logged.
+check_out="$("$py" -s -m pip check 2>&1)"; check_rc=$?
+printf '%s\n' "$check_out"
+if (( check_rc != 0 )); then
+    ICAM_CHECK_OUT="$check_out" "$py" -s - <<'PY' || fail_build "pip check (a venv package is inconsistent)"
+import os, re, sys, sysconfig
+from importlib import metadata
+site = sysconfig.get_paths()["purelib"]
+norm = lambda n: re.sub(r"[-_.]+", "-", n).lower()
+ours = {norm(d.metadata["Name"]) for d in metadata.distributions(path=[site])}
+bad = 0
+for line in os.environ["ICAM_CHECK_OUT"].splitlines():
+    if not line.strip() or line.startswith("No broken requirements"):
+        continue
+    owner = norm(line.split()[0])
+    if owner in ours:
+        print(f"venv package inconsistent: {line}")
+        bad += 1
+    else:
+        print(f"ignored, not a venv package (Debian-owned): {line}")
+sys.exit(1 if bad else 0)
+PY
+fi
 "$py" -s -m pip freeze --local > "$target/pip-freeze.txt" || fail_build "pip freeze"
 
 commit="$(git -C "$ICAM_ROOT" rev-parse HEAD 2>/dev/null || echo unknown)"

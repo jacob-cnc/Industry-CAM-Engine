@@ -522,13 +522,14 @@ def test_build_venv_hash_file_must_match_the_lock(tmp_path, problem):
 
 # ------------------------------------------- build, activate, roll back (offline)
 
-def _wheel(wh: Path, name: str, version: str, files: dict):
+def _wheel(wh: Path, name: str, version: str, files: dict, requires=None):
     import base64
     import zipfile
     dist = f"{name.replace('-', '_')}-{version}"
     info = f"{dist}.dist-info"
     files = dict(files)
-    files[f"{info}/METADATA"] = f"Metadata-Version: 2.1\nName: {name}\nVersion: {version}\n"
+    files[f"{info}/METADATA"] = (f"Metadata-Version: 2.1\nName: {name}\nVersion: {version}\n"
+                                 + "".join(f"Requires-Dist: {r}\n" for r in (requires or ())))
     files[f"{info}/WHEEL"] = "Wheel-Version: 1.0\nGenerator: test\nRoot-Is-Purelib: true\nTag: py3-none-any\n"
     record = []
     for path, text in files.items():
@@ -541,13 +542,13 @@ def _wheel(wh: Path, name: str, version: str, files: dict):
             z.writestr(path, text)
 
 
-def _stub_wheelhouse(wh: Path):
+def _stub_wheelhouse(wh: Path, debian_extra=None, alpha_requires=None):
     """The stub lock as real wheels: alpha carries the CAM stubs, beta a fake
     Debian directory reached through a relative .pth (relative to site-packages)."""
     wh.mkdir()
-    _wheel(wh, "icam-stub-alpha", PINS["icam-stub-alpha"],
-           {f"{m}/__init__.py": "" for m in CAM})
-    _wheel(wh, "icam-stub-beta", PINS["icam-stub-beta"], {
+    alpha = {f"{m}/__init__.py": "" for m in CAM}
+    _wheel(wh, "icam-stub-alpha", PINS["icam-stub-alpha"], alpha, requires=alpha_requires)
+    _wheel(wh, "icam-stub-beta", PINS["icam-stub-beta"], {**(debian_extra or {}),
         "_fake_debian/linuxcnc.py": "STUB = True\n",
         "_fake_debian/_hal.py": "STUB = True\n",
         "_fake_debian/hal.py": "from _hal import *\n",
@@ -659,3 +660,35 @@ def test_build_venv_hash_file_accepts_continuations_and_several_hashes(tmp_path)
         pytest.skip("python3-venv (ensurepip) is not installed here")
     assert "hash file matches the lock: 2 pins" in r.stdout + r.stderr
     assert "does not match" not in r.stderr
+
+
+# A Debian-owned dist-info whose dependency has no dist-info, as on a stock
+# Debian 13 install (apt-listchanges -> debconf; WP6 rehearsal run 50379076175).
+APT_LISTCHANGES = {"_fake_debian/apt_listchanges-4.8.dist-info/METADATA":
+                   "Metadata-Version: 2.1\nName: apt-listchanges\nVersion: 4.8\n"
+                   "Requires-Dist: debconf\n"}
+
+
+@pytest.mark.parametrize("case", ["debian-owned-broken", "venv-package-broken"])
+def test_build_pip_check_is_scoped_to_the_venv(tmp_path, case):
+    rig = Rig(tmp_path)
+    if subprocess.run([str(BASE_PYTHON), "-I", "-c", "import ensurepip"]).returncode:
+        pytest.skip("python3-venv (ensurepip) is not installed here")
+    wh = tmp_path / "wh"
+    if case == "debian-owned-broken":
+        _stub_wheelhouse(wh, debian_extra=APT_LISTCHANGES)
+    else:
+        _stub_wheelhouse(wh, debian_extra=APT_LISTCHANGES, alpha_requires=["icam-missing>=1"])
+    target = tmp_path / "v"
+    rig.write_record(DEBIAN_DIST=str(target / f"lib/python{PYVER}/site-packages/_fake_debian"))
+    r = _build(rig, "--target", str(target), "--wheelhouse", str(wh))
+    out = r.stdout + r.stderr
+    assert "apt-listchanges 4.8 requires debconf" in out          # pip did report it
+    if case == "debian-owned-broken":
+        assert r.returncode == 0, out
+        assert "ignored, not a venv package (Debian-owned): apt-listchanges" in out
+        assert (target / "industry-cam-runtime.json").exists()
+    else:
+        assert r.returncode == 5, out
+        assert "venv package inconsistent: icam-stub-alpha" in out
+        assert (target / "BUILD-FAILED").exists()
