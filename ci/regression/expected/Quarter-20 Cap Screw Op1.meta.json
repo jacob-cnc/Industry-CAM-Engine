@@ -1,8 +1,10 @@
 {
- "generated": false,
  "status": "Error (block_1_od_profile): T1 (roughing) is an inside/boring tool (Q3) but block 'Turn thread OD + undercut' is an OD profile. Choose an OD turning tool.",
- "dialogs": [],
  "notes": [],
+ "errors": [],
+ "refusal": "ValueError: T1 (roughing) is an inside/boring tool (Q3) but block 'Turn thread OD + undercut' is an OD profile. Choose an OD turning tool.",
+ "dialogs": [],
+ "generated": false,
  "rapids": {
   "rapids": 0,
   "collisions": 0,

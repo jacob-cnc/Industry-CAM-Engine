@@ -1,11 +1,13 @@
 {
- "generated": true,
  "status": "Program ready - 1 block(s), 2 note(s)",
- "dialogs": [],
  "notes": [
   "T99 is a reference tool (type 'Reference'): it has no cutting edge, so its moves were NOT checked for gouges or rapids into material. Any other tool in the program was checked, as if T99 had removed nothing. Make sure T99's moves run clear of the part.",
   "GRAPH CHECK: T99 is a reference tool, so what it removes is not shaded."
  ],
+ "errors": [],
+ "refusal": "",
+ "dialogs": [],
+ "generated": true,
  "rapids": {
   "rapids": 0,
   "collisions": 0,

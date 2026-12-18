@@ -1,10 +1,12 @@
 {
- "generated": true,
  "status": "Program ready - 1 block(s), 1 note(s)",
- "dialogs": [],
  "notes": [
   "26 rapid(s) brush material up to 0.0016 deep (e.g. the nose-radius scallops on a free bar end) - harmless."
  ],
+ "errors": [],
+ "refusal": "",
+ "dialogs": [],
+ "generated": true,
  "rapids": {
   "rapids": 98,
   "collisions": 26,

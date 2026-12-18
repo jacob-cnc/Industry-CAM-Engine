@@ -1,8 +1,10 @@
 {
- "generated": true,
  "status": "Program ready - 1 block(s), 0 note(s)",
- "dialogs": [],
  "notes": [],
+ "errors": [],
+ "refusal": "",
+ "dialogs": [],
+ "generated": true,
  "rapids": {
   "rapids": 21,
   "collisions": 0,

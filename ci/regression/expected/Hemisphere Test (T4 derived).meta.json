@@ -1,11 +1,13 @@
 {
- "generated": true,
  "status": "Program ready - 1 block(s), 2 note(s)",
- "dialogs": [],
  "notes": [
   "OD Profile: Left uncut: X0.2500-X0.4981, Z-0.2718 to Z-0.7500 - the contour falls toward the chuck at up to 59.8 deg, and T4's back edge clears only 5.0 deg. The tool follows a straight line from X0.4981 Z-0.2718 to X0.4144 Z-0.7500 instead, leaving up to 0.1066 of material. No single turning insert reaches all of it: use a grooving or form tool in its own block, or cut the falling side with TNMG (60/120, right- or left-hand); DCMT/DNMG (62.5/117.5, right- or left-hand); VNMG (72.5/107.5, right- or left-hand) and the rest with this tool.",
   "64 rapid(s) brush material up to 0.0015 deep (e.g. the nose-radius scallops on a free bar end) - harmless."
  ],
+ "errors": [],
+ "refusal": "",
+ "dialogs": [],
+ "generated": true,
  "rapids": {
   "rapids": 137,
   "collisions": 64,
