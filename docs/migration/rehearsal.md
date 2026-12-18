@@ -1,6 +1,6 @@
 # Migration rehearsal · work package 6
 
-**Status, 18 December 2026: first complete run green except one rehearsal-script bug in the rollback comparison, fixed after the run. Nothing here ran on the lathe.** This page
+**Status, 18 December 2026: complete run green end to end, rollback included ([run 50406295617](https://github.com/jacob-cnc/Industry-CAM-Engine/actions/runs/50406295617), WP5 at `d718210` with `--recover`). Nothing here ran on the lathe.** This page
 records a rehearsal of the migration day in virtual machines, what it measured,
 and what it found missing from the runbook and its tooling.
 
@@ -47,7 +47,10 @@ the work the scripts do, not the lathe's hours.
 ## Timings
 
 Run [50398634520](https://github.com/jacob-cnc/Industry-CAM-Engine/actions/runs/50398634520)
-(D2 stand-in `c944aaa`, WP2 at `f4e43fd`). Runner wall clock, 4 vCPU, NVMe,
+(D2 stand-in `c944aaa`, WP2 at `f4e43fd`); confirmed by run
+[50406295617](https://github.com/jacob-cnc/Industry-CAM-Engine/actions/runs/50406295617)
+(WP5 at `d718210`): apply 82 s, suite 16.2 min, rollback write 50 s, compare 38 s,
+interrupted kit install repaired by `--recover --apply` in 109 s. Runner wall clock, 4 vCPU, NVMe,
 datacentre mirror. **These bound the work the scripts do, not the lathe's hours.**
 
 | Phase | Rehearsal | What the lathe adds | Projected at the lathe |
