@@ -192,7 +192,7 @@ install)   # phase 2: Debian 13 netinst onto the SAME disk, LAN on (owner decisi
     grep " $iso\$" SHA256SUMS | sha256sum -c - | tee -a "$EV/iso-verify.txt"
     xorriso -osirrox on -indev "$iso" -extract /install.amd/vmlinuz vmlinuz -extract /install.amd/initrd.gz initrd.gz 2>/dev/null
     rm -rf pre && mkdir pre && cp "$HERE/preseed-trixie.cfg" pre/preseed.cfg && cp "$SSHKEY.pub" pre/rehearsal_authorized_keys
-    cp initrd.gz initrd-preseed.gz && (cd pre && find . | cpio -H newc -o --quiet | gzip) >> initrd-preseed.gz
+    cat initrd.gz > initrd-preseed.gz && (cd pre && find . | cpio -H newc -o --quiet | gzip) >> initrd-preseed.gz
     cp /usr/share/OVMF/OVMF_VARS_4M.fd trixie-vars.fd
     VM_EXTRA=(-kernel vmlinuz -initrd initrd-preseed.gz -drive "file=$iso,media=cdrom,readonly=on"
               -append "auto=true priority=critical locale=en_US.UTF-8 keymap=us preseed/file=/preseed.cfg netcfg/choose_interface=enp2s0 console=ttyS0,115200n8 --- console=ttyS0,115200n8")
@@ -260,8 +260,10 @@ rollback)   # the rollback: restore the phase 1.3 image to a SPARE disk, boot it
     cd "$W/vm"
     d=$(ls -d "$W"/imgstore/lathe-image.*/ | head -1)
     qemu-img create -q -f qcow2 spare.qcow2 32G
-    sudo qemu-nbd --connect=/dev/nbd1 -f qcow2 spare.qcow2; sleep 2
-    timed rollback-write-image bash -c "set -o pipefail; gzip -dc '$d/disk.img.gz' | sudo dd of=/dev/nbd1 bs=64M conv=fsync status=none"
+    # Zero runs are not stored in the qcow2 (the image is mostly zeros); every
+    # byte is still written and compared through the block device.
+    sudo qemu-nbd --connect=/dev/nbd1 -f qcow2 --detect-zeroes=unmap --discard=unmap spare.qcow2; sleep 2
+    timed rollback-write-image bash -c "set -o pipefail; gzip -dc '$d/disk.img.gz' | sudo dd of=/dev/nbd1 bs=16M iflag=fullblock conv=fsync status=none"
     timed rollback-verify-image bash -c "set -o pipefail; gzip -dc '$d/disk.img.gz' | sudo cmp - /dev/nbd1"
     sudo qemu-nbd --disconnect /dev/nbd1
     cp /usr/share/OVMF/OVMF_VARS_4M.fd spare-vars.fd   # a new disk's firmware has no boot entry yet
