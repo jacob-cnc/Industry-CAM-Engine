@@ -1,7 +1,7 @@
 # Combined Trixie integration candidate (WP1)
 
-**Branch:** `claude/project-thread-7dvkmj`. **Code commit:** `32751af` (this note is
-the commit after it). Built 2026-12-18, software only. Nothing here was run on
+**Branch:** `claude/project-thread-7dvkmj`. **Code commit:** `508600e` (`32751af`
+plus the tests Codex asked for on PR #73; this note follows it). Built 2026-12-18, software only. Nothing here was run on
 the lathe.
 
 **What it is:** the codebase the lathe would most likely run after the
@@ -14,7 +14,7 @@ to deploy, and not for merge. No source branch was modified, rebased or pushed.
 
 Rebuild and verify from pinned commits:
 `scripts/migration/build-integration-candidate.sh` (prints `OK` only when the
-rebuilt tree equals `32751af`).
+rebuilt tree equals `508600e`).
 
 ## 1. Ancestry (verified 2026-12-18 06:25 UTC)
 
@@ -102,8 +102,19 @@ doubled span (0.11 refuses it) and exposed the gap.
 
 Fix: the part closure never stops above `stock.z_end`. Restores the gate
 branch's roughing (to Z-0.995) on both kernels. `test_reach_bridge_closure`
-fails without it on both. Only a profile whose operation depth is below its
-end vertex and below the A3 dip closure is affected.
+fails without it on both.
+
+Why only a bridged contour is affected (Codex review, PR #73): the only
+production `StockDef` comes from `pipeline/model_builder.py`, which sets
+`stock.z_end = contour_z_end(profile)` for the profile it returns (the Z End
+field is a legacy argument and is ignored; a facing-only rectangle ends at
+`stock.z_end` by construction). The A3 rule then closes at the end vertex when
+it is the deepest point (equal to `stock.z_end`) or at `contour_z_end - .002`
+when it is not, so the new clause cannot fire. Only `make_reachable` hands
+`build_zones` a different profile, and a bridge can raise the contour's depth,
+never lower it. `test_reach_bridge_closure` holds this for OD and ID contours
+that end deepest, above a deeper vertex and above an arc dip, with Z End -99,
+-0.1, -0.6 and -5, on both kernels.
 
 ## 5. Verification (this container, not CI, not the machine)
 
@@ -132,9 +143,9 @@ about realtime, HAL or motion.
 
 * **CODEX REVIEW REQUEST** - the comp_contour resolution order (section 3) and
   the closure fix (section 4, motion-affecting).
-* **CODEX ARCHITECTURE QUESTION** - `32751af`: compare kernel fillet output at
-  1e-7 (the existing coincidence tolerance) or rebuild the groove blade without
-  `bd.fillet`. Recommendation: 1e-7; no product code changes.
+* ~~CODEX ARCHITECTURE QUESTION~~ answered on PR #73: keep `bd.fillet`, compare
+  kernel outline output at 1e-7. The planner's plunge positions are held at
+  1e-9 against nominal Q offsets with no kernel output (`508600e`).
 * **OWNER DECISION REQUIRED** - none yet. Section 4 changes roughing on
   bridged-dip profiles relative to the merged stack but restores exactly what
   `gate/2026-12-16` does on the lathe today; it should ride with the geometry
