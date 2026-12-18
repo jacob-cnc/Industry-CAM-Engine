@@ -1,0 +1,26 @@
+# Required verification: the PRODUCTION lathe platform today: Debian 12, Python 3.11, ~/.local lock, LinuxCNC 2.9.6.
+# All checks live in platform-verify.yml and ci/verify/; see ci/README.md.
+name: verify-bookworm
+
+on:
+  pull_request:
+  push:
+    branches: [main, "claude/**", "codex/**"]
+  schedule:
+    # Weekly, so Debian point releases and archive changes are caught even when
+    # nobody pushes (the record pins exact apt versions).
+    - cron: "23 7 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: verify-bookworm-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  platform:
+    uses: ./.github/workflows/platform-verify.yml
+    with:
+      platform: bookworm

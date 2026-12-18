@@ -1,0 +1,527 @@
+{
+ "_comment": "Architecture findings by identity for ci/verify/check_architecture.py. Errors must match exactly; warnings are informational. Regenerate with --write and review the diff.",
+ "error": [
+  {
+   "id": "dependency_violation | gui/program_tab.py | Package 'shapely' may only be imported by ['validation'], but found in 'gui'",
+   "count": 1
+  },
+  {
+   "id": "dependency_violation | outputs/graph_adapter.py | Module 'outputs' imports 'geometry.adaptive_sampling' but is only allowed to import from: ['models']",
+   "count": 1
+  },
+  {
+   "id": "fallback_pattern | gui/commissioning/pin_providers.py | try/except ImportError with alternative implementation — violates 'no silent fallbacks' principle (P3)",
+   "count": 1
+  },
+  {
+   "id": "fallback_pattern | gui/components/status_bar.py | try/except ImportError with alternative implementation — violates 'no silent fallbacks' principle (P3)",
+   "count": 1
+  },
+  {
+   "id": "fallback_pattern | gui/program_tab.py | try/except ImportError with alternative implementation — violates 'no silent fallbacks' principle (P3)",
+   "count": 1
+  },
+  {
+   "id": "fallback_pattern | gui/tools_tab.py | try/except ImportError with alternative implementation — violates 'no silent fallbacks' principle (P3)",
+   "count": 1
+  },
+  {
+   "id": "hand_math | geometry/arc_entry.py | Function 'arc_candidates' uses atan2 + cos/sin — likely manual arc center computation. Use Build123d kernel operations instead.",
+   "count": 1
+  },
+  {
+   "id": "hand_math | geometry/arc_entry.py | Function 'quadrant_points' uses atan2 + cos/sin — likely manual arc center computation. Use Build123d kernel operations instead.",
+   "count": 1
+  },
+  {
+   "id": "hand_math | geometry/arc_entry.py | Function 'radius_arc_x_extreme' uses atan2 + cos/sin — likely manual arc center computation. Use Build123d kernel operations instead.",
+   "count": 1
+  },
+  {
+   "id": "hand_math | geometry/arc_helpers.py | Function 'compute_min_bounded_radius' computes sqrt(dx² + dy²) — manual distance formula. Use Build123d distance operations instead.",
+   "count": 1
+  },
+  {
+   "id": "hand_math | geometry/arc_helpers.py | Function 'compute_min_radius' computes sqrt(dx² + dy²) — manual distance formula. Use Build123d distance operations instead.",
+   "count": 1
+  },
+  {
+   "id": "hand_math | geometry/arc_helpers.py | Function 'compute_tangent_radius' computes sqrt(dx² + dy²) — manual distance formula. Use Build123d distance operations instead.",
+   "count": 1
+  },
+  {
+   "id": "hand_math | geometry/arc_helpers.py | Function 'format_validation_message' computes sqrt(dx² + dy²) — manual distance formula. Use Build123d distance operations instead.",
+   "count": 1
+  },
+  {
+   "id": "hand_math | geometry/tool_reach.py | Function '_kernel_bridges' uses atan2 + cos/sin — likely manual arc center computation. Use Build123d kernel operations instead.",
+   "count": 1
+  },
+  {
+   "id": "hand_math | validation/post_planning_validator.py | Function '_densify_arc_move' computes sqrt(dx² + dy²) — manual distance formula. Use Build123d distance operations instead.",
+   "count": 1
+  }
+ ],
+ "warning": [
+  {
+   "id": "dead_code | geometry/arc_entry.py | Unused import: 'annotations'",
+   "count": 1
+  },
+  {
+   "id": "dead_code | geometry/arc_math.py | Unused import: 'annotations'",
+   "count": 1
+  },
+  {
+   "id": "dead_code | geometry/corner_breaks_od.py | Unused import: 'annotations'",
+   "count": 1
+  },
+  {
+   "id": "dead_code | geometry/face_ops.py | Unused import: 'annotations'",
+   "count": 1
+  },
+  {
+   "id": "dead_code | geometry/tool_outline.py | Unused import: 'Optional'",
+   "count": 1
+  },
+  {
+   "id": "dead_code | geometry/tool_outline.py | Unused import: 'annotations'",
+   "count": 1
+  },
+  {
+   "id": "dead_code | geometry/tool_reach.py | Unused import: 'annotations'",
+   "count": 1
+  },
+  {
+   "id": "dead_code | gui/commissioning/commissioning_tab.py | Unused import: 'Dict'",
+   "count": 1
+  },
+  {
+   "id": "dead_code | gui/commissioning/commissioning_tab.py | Unused import: 'FONTS'",
+   "count": 1
+  },
+  {
+   "id": "dead_code | gui/commissioning/commissioning_tab.py | Unused import: 'Optional'",
+   "count": 1
+  },
+  {
+   "id": "dead_code | gui/commissioning/commissioning_tab.py | Unused import: 'QFont'",
+   "count": 1
+  },
+  {
+   "id": "dead_code | gui/commissioning/commissioning_tab.py | Unused import: 'QFrame'",
+   "count": 1
+  },
+  {
+   "id": "dead_code | gui/commissioning/commissioning_tab.py | Unused import: 'QTimer'",
+   "count": 1
+  },
+  {
+   "id": "dead_code | gui/commissioning/commissioning_tab.py | Unused import: 'Qt'",
+   "count": 1
+  },
+  {
+   "id": "dead_code | gui/commissioning/hal_monitor_tab.py | Unused import: 'FONTS'",
+   "count": 1
+  },
+  {
+   "id": "dead_code | gui/commissioning/hal_monitor_tab.py | Unused import: 'PinProvider'",
+   "count": 1
+  },
+  {
+   "id": "dead_code | gui/commissioning/hal_monitor_tab.py | Unused import: 'QFont'",
+   "count": 1
+  },
+  {
+   "id": "dead_code | gui/commissioning/ini_io.py | Function 'load_ini_value' has zero callers/references",
+   "count": 1
+  },
+  {
+   "id": "dead_code | gui/commissioning/ini_io.py | Function 'save_ini_section' has zero callers/references",
+   "count": 1
+  },
+  {
+   "id": "dead_code | gui/commissioning/setup_tab.py | Unused import: 'COLORS'",
+   "count": 1
+  },
+  {
+   "id": "dead_code | gui/commissioning/setup_tab.py | Unused import: 'Qt'",
+   "count": 1
+  },
+  {
+   "id": "dead_code | gui/commissioning/tuning_graph.py | Unused import: 'Optional'",
+   "count": 1
+  },
+  {
+   "id": "dead_code | gui/commissioning/tuning_graph.py | Unused import: 'QPainterPath'",
+   "count": 1
+  },
+  {
+   "id": "dead_code | gui/commissioning/tuning_graph.py | Unused import: 'QRectF'",
+   "count": 1
+  },
+  {
+   "id": "dead_code | gui/commissioning/tuning_provider.py | Unused import: 'Dict'",
+   "count": 1
+  },
+  {
+   "id": "dead_code | gui/commissioning/tuning_tab.py | Unused import: 'QFont'",
+   "count": 1
+  },
+  {
+   "id": "dead_code | gui/commissioning/tuning_tab.py | Unused import: 'QFrame'",
+   "count": 1
+  },
+  {
+   "id": "dead_code | gui/components/arc_picker.py | Unused import: 'annotations'",
+   "count": 1
+  },
+  {
+   "id": "dead_code | gui/components/block_list.py | Unused import: 'QAction'",
+   "count": 1
+  },
+  {
+   "id": "dead_code | gui/components/block_list.py | Unused import: 'QFont'",
+   "count": 1
+  },
+  {
+   "id": "dead_code | gui/components/block_list.py | Unused import: 'QLabel'",
+   "count": 1
+  },
+  {
+   "id": "dead_code | gui/components/collapsible_section.py | Unused import: 'QEasingCurve'",
+   "count": 1
+  },
+  {
+   "id": "dead_code | gui/components/collapsible_section.py | Unused import: 'QFrame'",
+   "count": 1
+  },
+  {
+   "id": "dead_code | gui/components/collapsible_section.py | Unused import: 'QHBoxLayout'",
+   "count": 1
+  },
+  {
+   "id": "dead_code | gui/components/collapsible_section.py | Unused import: 'QLabel'",
+   "count": 1
+  },
+  {
+   "id": "dead_code | gui/components/collapsible_section.py | Unused import: 'QPropertyAnimation'",
+   "count": 1
+  },
+  {
+   "id": "dead_code | gui/components/error_dialog.py | Unused import: 'List'",
+   "count": 1
+  },
+  {
+   "id": "dead_code | gui/components/error_dialog.py | Unused import: 'Optional'",
+   "count": 1
+  },
+  {
+   "id": "dead_code | gui/components/error_dialog.py | Unused import: 'QFont'",
+   "count": 1
+  },
+  {
+   "id": "dead_code | gui/components/error_dialog.py | Unused import: 'QSizePolicy'",
+   "count": 1
+  },
+  {
+   "id": "dead_code | gui/components/error_dialog.py | Unused import: 'QTextCursor'",
+   "count": 1
+  },
+  {
+   "id": "dead_code | gui/components/error_dialog.py | Unused import: 'Qt'",
+   "count": 1
+  },
+  {
+   "id": "dead_code | gui/components/error_dialog.py | Unused import: 'traceback'",
+   "count": 1
+  },
+  {
+   "id": "dead_code | gui/components/graph_widget.py | Unused import: 'QtGui'",
+   "count": 1
+  },
+  {
+   "id": "dead_code | gui/components/grooving_panel.py | Unused import: 'QComboBox'",
+   "count": 1
+  },
+  {
+   "id": "dead_code | gui/components/orientation_graphic.py | Unused import: 'List'",
+   "count": 1
+  },
+  {
+   "id": "dead_code | gui/components/orientation_graphic.py | Unused import: 'Tuple'",
+   "count": 1
+  },
+  {
+   "id": "dead_code | gui/components/playback_controller.py | Class 'PlaybackController' has zero callers/references",
+   "count": 1
+  },
+  {
+   "id": "dead_code | gui/components/segment_list.py | Unused import: 'QPalette'",
+   "count": 1
+  },
+  {
+   "id": "dead_code | gui/components/segment_list.py | Unused import: 'SegmentType'",
+   "count": 1
+  },
+  {
+   "id": "dead_code | gui/components/status_bar.py | Class '_Separator' has zero callers/references",
+   "count": 1
+  },
+  {
+   "id": "dead_code | gui/components/status_bar.py | Unused import: 'QFont'",
+   "count": 1
+  },
+  {
+   "id": "dead_code | gui/components/tool_geometry_row.py | Unused import: 'QFrame'",
+   "count": 1
+  },
+  {
+   "id": "dead_code | gui/components/tool_geometry_row.py | Unused import: 'QVBoxLayout'",
+   "count": 1
+  },
+  {
+   "id": "dead_code | gui/components/tool_geometry_row.py | Unused import: 'TYPE_INSERTS'",
+   "count": 1
+  },
+  {
+   "id": "dead_code | gui/components/tool_geometry_row.py | Unused import: 'TYPE_ORIENTATIONS'",
+   "count": 1
+  },
+  {
+   "id": "dead_code | gui/components/tool_graphic_item.py | Unused import: 'QtCore'",
+   "count": 1
+  },
+  {
+   "id": "dead_code | gui/components/tool_graphic_item.py | Unused import: 'annotations'",
+   "count": 1
+  },
+  {
+   "id": "dead_code | gui/debug_overlay.py | Unused import: 'QObject'",
+   "count": 1
+  },
+  {
+   "id": "dead_code | gui/debug_overlay.py | Unused import: 'annotations'",
+   "count": 1
+  },
+  {
+   "id": "dead_code | gui/edit_tab.py | Unused import: 'QAction'",
+   "count": 1
+  },
+  {
+   "id": "dead_code | gui/edit_tab.py | Unused import: 'QComboBox'",
+   "count": 1
+  },
+  {
+   "id": "dead_code | gui/edit_tab.py | Unused import: 'QPen'",
+   "count": 1
+  },
+  {
+   "id": "dead_code | gui/edit_tab.py | Unused import: 'QToolBar'",
+   "count": 1
+  },
+  {
+   "id": "dead_code | gui/help_tab.py | Unused import: 'G_CODES'",
+   "count": 1
+  },
+  {
+   "id": "dead_code | gui/help_tab.py | Unused import: 'M_CODES'",
+   "count": 1
+  },
+  {
+   "id": "dead_code | gui/help_tab.py | Unused import: 'OTHER_CODES'",
+   "count": 1
+  },
+  {
+   "id": "dead_code | gui/main_window.py | Unused import: 'FONTS'",
+   "count": 1
+  },
+  {
+   "id": "dead_code | gui/manual/manual_tab.py | Unused import: 'ArcStartType'",
+   "count": 1
+  },
+  {
+   "id": "dead_code | gui/manual/sections.py | Function 'build_spindle_section' has zero callers/references",
+   "count": 1
+  },
+  {
+   "id": "dead_code | gui/manual/sections.py | Function 'build_state_section' has zero callers/references",
+   "count": 1
+  },
+  {
+   "id": "dead_code | gui/program_tab.py | Unused import: 'QGroupBox'",
+   "count": 1
+  },
+  {
+   "id": "dead_code | gui/run_tab.py | Unused import: 'GCodePanel'",
+   "count": 1
+  },
+  {
+   "id": "dead_code | gui/run_tab.py | Unused import: 'TaskMode'",
+   "count": 1
+  },
+  {
+   "id": "dead_code | gui/run_tab.py | Unused import: 'TaskState'",
+   "count": 1
+  },
+  {
+   "id": "dead_code | intervals/fiber.py | Unused import: 'TOLERANCE'",
+   "count": 1
+  },
+  {
+   "id": "dead_code | outputs/dxf_exporter.py | Function 'export' has zero callers/references",
+   "count": 1
+  },
+  {
+   "id": "dead_code | outputs/gcode_writer.py | Unused import: 'math'",
+   "count": 1
+  },
+  {
+   "id": "dead_code | outputs/graph_adapter.py | Function 'convert' has zero callers/references",
+   "count": 1
+  },
+  {
+   "id": "dead_code | outputs/graph_adapter.py | Unused import: 'annotations'",
+   "count": 1
+  },
+  {
+   "id": "dead_code | outputs/program_header.py | Unused import: 'annotations'",
+   "count": 1
+  },
+  {
+   "id": "dead_code | outputs/run_from_line.py | Unused import: 'annotations'",
+   "count": 1
+  },
+  {
+   "id": "dead_code | outputs/svg_exporter.py | Function 'export' has zero callers/references",
+   "count": 1
+  },
+  {
+   "id": "dead_code | pipeline/pipeline.py | Function '_extract_boundary_coords' has zero callers/references",
+   "count": 1
+  },
+  {
+   "id": "dead_code | planners/comp_contour.py | Unused import: 'CONTOUR_FEED_IN_DIA'",
+   "count": 1
+  },
+  {
+   "id": "dead_code | planners/comp_contour.py | Unused import: 'annotations'",
+   "count": 1
+  },
+  {
+   "id": "dead_code | planners/rough_links.py | Unused import: 'annotations'",
+   "count": 1
+  },
+  {
+   "id": "dead_code | validation/cut_regions.py | Unused import: 'annotations'",
+   "count": 1
+  },
+  {
+   "id": "dead_code | validation/cycle_time.py | Unused import: 'List'",
+   "count": 1
+  },
+  {
+   "id": "dead_code | validation/cycle_time.py | Unused import: 'Optional'",
+   "count": 1
+  },
+  {
+   "id": "dead_code | validation/cycle_time.py | Unused import: 'annotations'",
+   "count": 1
+  },
+  {
+   "id": "dead_code | validation/material_sweep.py | Unused import: 'annotations'",
+   "count": 1
+  },
+  {
+   "id": "dead_code | validation/nose_clearance.py | Unused import: 'annotations'",
+   "count": 1
+  },
+  {
+   "id": "dead_code | validation/rapid_collision.py | Function 'summary' has zero callers/references",
+   "count": 1
+  },
+  {
+   "id": "dead_code | validation/rapid_collision.py | Unused import: 'annotations'",
+   "count": 1
+  },
+  {
+   "id": "dead_code | validation/sim_path.py | Unused import: 'annotations'",
+   "count": 1
+  },
+  {
+   "id": "dual_implementation | geometry/tool_reach.py | Potential dual implementation: 'contour' operations found in modules ['geometry', 'outputs']. Functions: ['_contour_coords', 'contour_tangents', 'contour_z_end', '_emit_contour_pass']",
+   "count": 1
+  },
+  {
+   "id": "dual_implementation | geometry/tool_reach.py | Potential dual implementation: 'contour' operations found in modules ['geometry', 'planners']. Functions: ['_contour_coords', 'contour_tangents', 'contour_z_end', 'plan_comp_contour']",
+   "count": 1
+  },
+  {
+   "id": "dual_implementation | geometry/zone_query.py | Potential dual implementation: 'boundary' operations found in modules ['geometry', 'outputs']. Functions: ['boundary_polyline', 'boundary_at_x', 'boundary_wire_extraction', 'boundary_to_svg']",
+   "count": 1
+  },
+  {
+   "id": "dual_implementation | geometry/zone_query.py | Potential dual implementation: 'offset' operations found in modules ['geometry', 'planners']. Functions: ['profile_offset_edges', 'offset_face', 'offset_wire', '_build_moves_from_offset', '_do_offset']",
+   "count": 1
+  },
+  {
+   "id": "dual_implementation | outputs/gcode_writer.py | Potential dual implementation: 'contour' operations found in modules ['outputs', 'planners']. Functions: ['_emit_contour_pass', 'plan_comp_contour']",
+   "count": 1
+  },
+  {
+   "id": "fallback_pattern | geometry/arc_entry.py | try/except in 'geometry/' with non-trivial except body — potential fallback pattern",
+   "count": 2
+  },
+  {
+   "id": "fallback_pattern | geometry/contour_intersect.py | if hasattr(...) pattern — may indicate dual code path selection for the same operation",
+   "count": 2
+  },
+  {
+   "id": "fallback_pattern | geometry/contour_intersect.py | try/except in 'geometry/' with non-trivial except body — potential fallback pattern",
+   "count": 3
+  },
+  {
+   "id": "fallback_pattern | geometry/corner_breaks_od.py | try/except in 'geometry/' with non-trivial except body — potential fallback pattern",
+   "count": 1
+  },
+  {
+   "id": "fallback_pattern | geometry/kernel_offset.py | try/except in 'geometry/' with non-trivial except body — potential fallback pattern",
+   "count": 2
+  },
+  {
+   "id": "fallback_pattern | geometry/zone_builder.py | try/except in 'geometry/' with non-trivial except body — potential fallback pattern",
+   "count": 1
+  },
+  {
+   "id": "fallback_pattern | geometry/zone_query.py | if hasattr(...) pattern — may indicate dual code path selection for the same operation",
+   "count": 1
+  },
+  {
+   "id": "fallback_pattern | geometry/zone_query.py | try/except in 'geometry/' with non-trivial except body — potential fallback pattern",
+   "count": 3
+  },
+  {
+   "id": "fallback_pattern | gui/main_window.py | if hasattr(...) pattern — may indicate dual code path selection for the same operation",
+   "count": 2
+  },
+  {
+   "id": "fallback_pattern | gui/manual/manual_tab.py | if hasattr(...) pattern — may indicate dual code path selection for the same operation",
+   "count": 5
+  },
+  {
+   "id": "fallback_pattern | planners/contour_roughing_planner.py | try/except in 'planners/' with non-trivial except body — potential fallback pattern",
+   "count": 2
+  },
+  {
+   "id": "fallback_pattern | validation/cut_regions.py | try/except in 'validation/' with non-trivial except body — potential fallback pattern",
+   "count": 2
+  },
+  {
+   "id": "fallback_pattern | validation/cycle_time.py | try/except in 'validation/' with non-trivial except body — potential fallback pattern",
+   "count": 2
+  },
+  {
+   "id": "fallback_pattern | validation/nose_clearance.py | try/except in 'validation/' with non-trivial except body — potential fallback pattern",
+   "count": 1
+  }
+ ]
+}

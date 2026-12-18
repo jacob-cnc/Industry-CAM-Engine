@@ -1,0 +1,37 @@
+{
+ "generated": true,
+ "status": "⚠ Program ready — 1 block, 79 moves — ~2:58 + 1 tool change, 2 optional stops — 1 note (hover for details)",
+ "dialogs": [],
+ "notes": [
+  "Shaded sections not shown: T99 has no nose radius or edge angles in the tool table, so the graph can't tell what it removes",
+  "sections unavailable: T99 has no nose radius or edge angles in the tool table, so the graph can't tell what it removes"
+ ],
+ "rapids": {
+  "rapids": 41,
+  "collisions": 0,
+  "hit_area": 0,
+  "max_depth": 0.0,
+  "min_clearance": 0.0,
+  "first_collision": null
+ },
+ "areas": {
+  "face": null,
+  "rough": null,
+  "cleanup": null,
+  "finish": null,
+  "finished": null,
+  "uncut": null,
+  "gouge": null,
+  "not_removed": null
+ },
+ "wkt": {
+  "face": null,
+  "rough": null,
+  "cleanup": null,
+  "finish": null,
+  "finished": null,
+  "uncut": null,
+  "gouge": null,
+  "not_removed": null
+ }
+}

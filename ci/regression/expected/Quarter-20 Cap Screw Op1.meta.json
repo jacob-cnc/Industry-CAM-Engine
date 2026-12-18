@@ -1,0 +1,36 @@
+{
+ "generated": false,
+ "status": "Ready to generate",
+ "dialogs": [
+  "[dialog] GenerationErrorDialog Toolpath Generation Failed: ⚠  Generation Failed | Stage: block_1_od_profile  •  Category: Invalid Parameter | T1 (roughing) is an inside/boring tool (Q3) but block 'Turn thread OD + undercut' is an OD profile. Choose an OD turning tool. | 💡 A parameter value is out of range or incompatible. Check the error message for which field needs adjustment. | Traceback <stripped> (rejected, headless)"
+ ],
+ "notes": [],
+ "rapids": {
+  "rapids": 0,
+  "collisions": 0,
+  "hit_area": 0,
+  "max_depth": 0.0,
+  "min_clearance": null,
+  "first_collision": null
+ },
+ "areas": {
+  "face": null,
+  "rough": null,
+  "cleanup": null,
+  "finish": null,
+  "finished": null,
+  "uncut": null,
+  "gouge": null,
+  "not_removed": null
+ },
+ "wkt": {
+  "face": null,
+  "rough": null,
+  "cleanup": null,
+  "finish": null,
+  "finished": null,
+  "uncut": null,
+  "gouge": null,
+  "not_removed": null
+ }
+}
