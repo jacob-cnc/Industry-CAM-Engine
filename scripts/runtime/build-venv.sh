@@ -1,7 +1,7 @@
 #!/bin/bash
 # Build the Industry CAM venv (decision D3) from this checkout's reviewed lock.
 #
-#   scripts/runtime/build-venv.sh [--target DIR] [--wheelhouse DIR] [--activate]
+#   scripts/runtime/build-venv.sh [--target DIR] [--wheelhouse DIR] [--hashes FILE] [--activate]
 #
 # Default target: a new, versioned directory next to the runtime path, e.g.
 #   ~/.venvs/industry-cam-<lock sha12>-<UTC stamp>
@@ -15,6 +15,11 @@
 # --wheelhouse DIR installs with --no-index from DIR only (the offline kit), so
 # a rebuild at the lathe needs no network.
 #
+# --hashes FILE installs from a hash-locked copy of the lock (the offline kit's
+# python/requirements-lathe-trixie.hashes.txt) with pip --require-hashes. Its
+# names and versions must equal the reviewed lock exactly, and every pin must
+# carry a sha256, or nothing is built.
+#
 # The build is complete only when this script exits 0. It writes, inside the
 # venv: pip-freeze.txt, the preflight report, and industry-cam-runtime.json
 # (the marker the launchers require). A failed build is left in place for
@@ -27,13 +32,14 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=runtime.sh
 . "$here/runtime.sh"
 
-target="" wheelhouse="" activate=0
+target="" wheelhouse="" hashes="" activate=0
 while (( $# )); do
     case "$1" in
         --target) target="${2:?--target needs a directory}"; shift 2 ;;
         --wheelhouse) wheelhouse="${2:?--wheelhouse needs a directory}"; shift 2 ;;
+        --hashes) hashes="${2:?--hashes needs a file}"; shift 2 ;;
         --activate) activate=1; shift ;;
-        -h|--help) sed -n '2,24p' "$0"; exit 0 ;;
+        -h|--help) sed -n '2,29p' "$0"; exit 0 ;;
         *) echo "unknown argument: $1" >&2; exit 2 ;;
     esac
 done
@@ -51,12 +57,19 @@ lock_sha="$(sha256sum "$ICAM_LOCK" | cut -d' ' -f1)" || { icam_fail 5 "cannot re
 
 got="$("$base" -I -c 'import sys; print("%d.%d" % sys.version_info[:2])' 2>/dev/null)"
 [[ "$got" == "$want" ]] || { icam_fail 5 "$base is Python '${got:-missing}', expected $want"; exit; }
-"$base" -I -c 'import ensurepip, venv' 2>/dev/null \
-    || { icam_fail 5 "$base cannot create a venv" "sudo apt install python3-venv"; exit; }
 
+[[ "$runtime_path" == /* ]] || { icam_fail 5 "INDUSTRY_CAM_VENV must be an absolute path, got '$runtime_path'"; exit; }
 if [[ -z "$target" ]]; then
     target="${runtime_path}-${lock_sha:0:12}-$(date -u +%Y%m%dT%H%M%SZ)"
 fi
+# A relative --target would be built under the working directory but stored in
+# the link relative to ~/.venvs/ (Codex review, PR #71). Make it absolute
+# lexically: the parent is canonicalised, the final component is not followed,
+# so a live link is never dereferenced here.
+if [[ "$target" != /* ]]; then
+    target="$PWD/$target"
+fi
+target="$(realpath -m -- "$(dirname -- "$target")")/$(basename -- "$target")"
 if [[ -e "$target" || -L "$target" ]]; then
     icam_fail 5 "$target already exists; refusing to build over it" \
         "review it, then remove it or choose another --target"
@@ -67,9 +80,37 @@ if (( activate )) && [[ -e "$runtime_path" && ! -L "$runtime_path" ]]; then
         "build without --activate, or move that environment aside deliberately first"
     exit
 fi
+# Checked after the target guards, so a missing ensurepip never hides them.
+"$base" -I -c 'import ensurepip, venv' 2>/dev/null \
+    || { icam_fail 5 "$base cannot create a venv" "sudo apt install python3-venv"; exit; }
 if [[ -n "$wheelhouse" && ! -d "$wheelhouse" ]]; then
     icam_fail 5 "wheelhouse $wheelhouse is not a directory"
     exit
+fi
+
+if [[ -n "$hashes" ]]; then
+    # Same names and versions as the reviewed lock, and a sha256 on every pin.
+    "$base" -I - "$ICAM_LOCK" "$hashes" <<'PY' || { icam_fail 5 "hash file $hashes does not match $(basename "$ICAM_LOCK")"; exit; }
+import re, sys
+def pins(path, need_hash):
+    text = open(path).read().replace("\\\n", " ")
+    out = {}
+    for raw in text.splitlines():
+        line = raw.split("#", 1)[0].strip()
+        if not line:
+            continue
+        m = re.match(r"([A-Za-z0-9_.\-]+)==(\S+)(.*)$", line)
+        if not m:
+            sys.exit(f"not an exact pin: {raw!r}")
+        if need_hash and not re.search(r"--hash=sha256:[0-9a-f]{64}", m.group(3)):
+            sys.exit(f"no sha256 for {m.group(1)}")
+        out[re.sub(r"[-_.]+", "-", m.group(1)).lower()] = m.group(2)
+    return out
+lock, hashed = pins(sys.argv[1], False), pins(sys.argv[2], True)
+if lock != hashed:
+    sys.exit(f"differs from the lock: {sorted(set(lock.items()) ^ set(hashed.items()))}")
+print(f"hash file matches the lock: {len(lock)} pins, each with a sha256")
+PY
 fi
 
 export PYTHONNOUSERSITE=1
@@ -97,7 +138,11 @@ pip_args=(-s -m pip install --no-input --disable-pip-version-check --require-vir
 if [[ -n "$wheelhouse" ]]; then
     pip_args+=(--no-index --find-links "$wheelhouse")
 fi
-"$py" "${pip_args[@]}" -r "$ICAM_LOCK" || fail_build "pip install -r $(basename "$ICAM_LOCK")"
+if [[ -n "$hashes" ]]; then
+    "$py" "${pip_args[@]}" --require-hashes -r "$hashes" || fail_build "pip install --require-hashes -r $(basename "$hashes")"
+else
+    "$py" "${pip_args[@]}" -r "$ICAM_LOCK" || fail_build "pip install -r $(basename "$ICAM_LOCK")"
+fi
 "$py" -s -m pip check || fail_build "pip check"
 "$py" -s -m pip freeze --local > "$target/pip-freeze.txt" || fail_build "pip freeze"
 
@@ -105,6 +150,7 @@ commit="$(git -C "$ICAM_ROOT" rev-parse HEAD 2>/dev/null || echo unknown)"
 dirty="$(git -C "$ICAM_ROOT" status --porcelain 2>/dev/null | grep -c . || true)"
 ICAM_M_TARGET="$target" ICAM_M_LOCK="$ICAM_LOCK" ICAM_M_SHA="$lock_sha" \
 ICAM_M_COMMIT="$commit" ICAM_M_DIRTY="$dirty" ICAM_M_WHEELS="$wheelhouse" \
+ICAM_M_HASHES="${hashes:+$(sha256sum "$hashes" | cut -d' ' -f1)}" \
 ICAM_M_PLATFORM="$ICAM_PLATFORM" "$py" -I -c '
 import json, os, platform, sys, datetime
 e = os.environ
@@ -116,6 +162,7 @@ print(json.dumps({
     "source_commit": e["ICAM_M_COMMIT"],
     "source_dirty_files": int(e["ICAM_M_DIRTY"] or 0),
     "wheelhouse": e["ICAM_M_WHEELS"] or None,
+    "hashes_sha256": e["ICAM_M_HASHES"] or None,
     "built_utc": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
 }, indent=2))' > "$target/industry-cam-runtime.json" || fail_build "writing the marker"
 
@@ -125,9 +172,18 @@ ICAM_VENV="$target" PYTHONPATH="$ICAM_ROOT" "$py" -s "$here/preflight.py" \
     --json "$target/preflight-full.json" || fail_build "preflight (see $target/preflight-full.json)"
 
 if (( activate )); then
+    # Record the link it replaces, switch atomically, then prove the result.
+    previous="$(readlink -- "$runtime_path" 2>/dev/null || true)"
+    printf '%s\n' "${previous:-none}" > "$target/previous-activation.txt"
     tmp="$runtime_path.new.$$"
+    mkdir -p -- "$(dirname -- "$runtime_path")" &&
     ln -s "$target" "$tmp" && mv -T "$tmp" "$runtime_path" \
-        || { rm -f "$tmp"; icam_fail 5 "built $target but could not point $runtime_path at it"; exit; }
-    _icam_say "$runtime_path -> $target"
+        || { rm -f "$tmp"; icam_fail 5 "built $target but could not point $runtime_path at it (unchanged: ${previous:-no link})"; exit; }
+    if [[ "$(readlink -- "$runtime_path")" != "$target" || \
+          "$(realpath -- "$runtime_path")" != "$(realpath -- "$target")" ]]; then
+        icam_fail 5 "$runtime_path does not resolve to $target after activation; previous target was ${previous:-none}"
+        exit
+    fi
+    _icam_say "$runtime_path -> $target (previous: ${previous:-none})"
 fi
 _icam_say "built $target"

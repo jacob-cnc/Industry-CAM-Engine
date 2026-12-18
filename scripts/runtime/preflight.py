@@ -132,6 +132,43 @@ def module_origin(name: str, do_import: bool):
         return None, f"{type(exc).__name__}: {exc}"
 
 
+def check_closure(r: "Report", packages: Path) -> None:
+    """Every runtime requirement of every package in the venv must itself be
+    satisfied inside the venv. pip check and freeze --local both pass when a
+    dependency is quietly met from /usr/lib/python3/dist-packages (found by the
+    WP5 offline-kit build: matplotlib -> packaging, Debian's python3-packaging),
+    so the lock would not be closed and apt could change it underneath us."""
+    try:  # the venv's own pip carries packaging; the venv must not need another
+        from pip._vendor.packaging.requirements import Requirement
+    except Exception as exc:
+        r.check(False, "lock.closure", f"cannot parse requirements ({type(exc).__name__}: {exc})")
+        return
+    for dist in metadata.distributions(path=[str(packages)]):
+        owner = dist.metadata["Name"]
+        if norm(owner or "") in VENV_TOOLING:
+            continue
+        for spec in dist.requires or ():
+            try:
+                req = Requirement(spec)
+            except Exception:
+                r.check(False, f"lock.closure.{norm(owner)}", f"{owner}: unparsable requirement {spec!r}")
+                continue
+            if req.marker is not None and not req.marker.evaluate({"extra": ""}):
+                continue
+            name = norm(req.name)
+            try:
+                dep = metadata.distribution(name)
+                where = dep.locate_file("")
+            except metadata.PackageNotFoundError:
+                r.check(False, f"lock.closure.{name}", f"{owner} requires {req}, which is not installed")
+                continue
+            if r.check(under(where, packages), f"lock.closure.{name}",
+                       f"{owner} requires {req}; it is met by {name} {dep.version} from {where}, "
+                       f"outside the venv - the lock is not closed"):
+                r.check(not req.specifier or req.specifier.contains(dep.version, prereleases=True),
+                        f"lock.closure.{name}", f"{owner} requires {req}; venv has {dep.version}")
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--record", required=True, type=Path)
@@ -257,6 +294,7 @@ def main(argv=None) -> int:
             if key and key not in pins and key not in VENV_TOOLING:
                 r.check(False, f"lock.extra.{key}",
                         f"{dist.metadata['Name']} {dist.version} is in the venv but not in the lock")
+        check_closure(r, packages)
         local = Path(sys.base_prefix) / "local" / "lib"
         for d in sorted(local.glob("python3*/dist-packages")):
             stray = sorted(f"{x.metadata['Name']} {x.version}" for x in metadata.distributions(path=[str(d)]))
@@ -311,6 +349,12 @@ def main(argv=None) -> int:
               f"{len(r.findings) - warnings} failed, {warnings} warnings)", flush=True)
         return 5
     print(f"{PREFIX} OK {platform} {args.mode} ({r.checks} checks, {warnings} warnings)", flush=True)
+    if warnings:
+        # Codex review, PR #71: a launch that succeeds with drift is not
+        # qualification evidence until the drift is reviewed against the
+        # approved baseline.
+        print(f"{PREFIX} NOTE drift from the approved baseline: review the WARN lines before "
+              f"using this run as qualification evidence", flush=True)
     return 0
 
 
