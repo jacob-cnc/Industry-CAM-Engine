@@ -76,11 +76,12 @@ kit)   # WP5 build-kit.sh from the rehearsal tree, then a KIT disk
         || { tail -40 "$EV/kit-build.log"; die "kit build"; }
     cp "$W/out/kit.ROOT-DIGEST" "$EV/"
     cp "$W/out/kit/KIT-INFO.json" "$EV/" 2>/dev/null || true
-    mkdir -p "$W/kitroot" && mv "$W/out/kit" "$W/kitroot/kit"
-    kib=$(du -sk "$W/kitroot" | cut -f1)
+    # The kit is written by a root container; the KIT disk keeps root ownership.
+    sudo mkdir -p "$W/kitroot" && sudo mv "$W/out/kit" "$W/kitroot/kit"
+    kib=$(sudo du -sk "$W/kitroot" | cut -f1)
     truncate -s $(( (kib * 12 / 10 + 262144) * 1024 )) "$W/vm/kit.raw"
-    mkfs.ext4 -q -L KIT -d "$W/kitroot" "$W/vm/kit.raw"
-    say "kit root digest $(cat "$EV/kit.ROOT-DIGEST"), $(du -sh "$W/kitroot" | cut -f1)"
+    sudo mkfs.ext4 -q -L KIT -d "$W/kitroot" "$W/vm/kit.raw"
+    say "kit root digest $(cat "$EV/kit.ROOT-DIGEST"), $(sudo du -sh "$W/kitroot" | cut -f1)"
     ;;
 
 before)   # a Bookworm VM shaped like the lathe
