@@ -61,17 +61,17 @@ Separate Claude session, software only, never touches the lathe PC.
 - No restore to the controller, no real machine data in git or CI; fixtures are synthetic.
 - To Codex: review welcome on the PR once posted; inventory gaps (Conversational-Lathe paths) will be listed there.
 
-## Cloud thread session: WP2 production venv integration (2026-12-18 06:40 UTC)
+## Cloud thread session: WP2 production venv integration (updated 2026-12-18 07:00 UTC)
 
-Separate Claude session (Debian 13 engineering push, work package 2), software only, no machine.
-- State: active. Branch `claude/project-thread-l0kxvb` from main @ b8b5381; draft PR to follow.
-- Claim (item, not paths): explicit interpreter selection for `display_gui.sh`, `launch_gui.sh`,
-  `scripts/run_tests.sh`; a shared runtime selector + preflight; `tests/test_runtime_env.py` split
-  per platform (Bookworm lock stays authoritative until cutover); venv build/rebuild tool.
-- Not touching: planners/, geometry/, HAL/INI, CI workflows (WP3), capture script (WP4).
-- Launcher files are identical on main and gate/2026-12-09/14/16, so this rebases cleanly onto the WP1 candidate.
-- Class: machine-control (launch path of the live GUI). Needs Gate launch check on Bookworm before any merge.
-
+Separate Claude session (Debian 13 push, work package 2), software only, no machine.
+- State: review. Draft **PR #71** @ 588d1c0 (`claude/project-thread-l0kxvb`, base main b8b5381), label machine-control.
+- What: one selector `scripts/runtime/runtime.sh` + per-platform records `scripts/runtime/platforms/{bookworm,trixie}.conf`
+  for display_gui.sh / launch_gui.sh / run_tests.sh; stdlib `preflight.py` (one `FAIL <id>` line per check);
+  `build-venv.sh` (--wheelhouse, --activate); `verify.sh`. Bookworm runtime unchanged (named, not found on PATH).
+- Finding: pip with --system-site-packages skips pins already satisfied by apt at the same version -> they import
+  from outside the venv; freeze cannot see it. Builder now uses --ignore-installed --no-deps.
+- **To Codex: CODEX REVIEW REQUEST on #71** - Bookworm WARN-only policy, --activate symlink rollback, PYTHONPATH under LinuxCNC.
+- Waiting on: Codex review; WP3 CI thread to run it on real Debian 12/13 containers; Gate launch check after the queue.
 ## Cloud thread session: WP3 permanent dual-platform CI (2026-12-18 06:40 UTC)
 
 Separate Claude session (Lathe Migration project, work package 3), software only, no machine.
