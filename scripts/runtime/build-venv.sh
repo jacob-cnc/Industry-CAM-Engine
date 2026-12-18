@@ -1,7 +1,7 @@
 #!/bin/bash
 # Build the Industry CAM venv (decision D3) from this checkout's reviewed lock.
 #
-#   scripts/runtime/build-venv.sh [--target DIR] [--wheelhouse DIR] [--activate]
+#   scripts/runtime/build-venv.sh [--target DIR] [--wheelhouse DIR] [--hashes FILE] [--activate]
 #
 # Default target: a new, versioned directory next to the runtime path, e.g.
 #   ~/.venvs/industry-cam-<lock sha12>-<UTC stamp>
@@ -15,6 +15,11 @@
 # --wheelhouse DIR installs with --no-index from DIR only (the offline kit), so
 # a rebuild at the lathe needs no network.
 #
+# --hashes FILE installs from a hash-locked copy of the lock (the offline kit's
+# python/requirements-lathe-trixie.hashes.txt) with pip --require-hashes. Its
+# names and versions must equal the reviewed lock exactly, and every pin must
+# carry a sha256, or nothing is built.
+#
 # The build is complete only when this script exits 0. It writes, inside the
 # venv: pip-freeze.txt, the preflight report, and industry-cam-runtime.json
 # (the marker the launchers require). A failed build is left in place for
@@ -27,13 +32,14 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=runtime.sh
 . "$here/runtime.sh"
 
-target="" wheelhouse="" activate=0
+target="" wheelhouse="" hashes="" activate=0
 while (( $# )); do
     case "$1" in
         --target) target="${2:?--target needs a directory}"; shift 2 ;;
         --wheelhouse) wheelhouse="${2:?--wheelhouse needs a directory}"; shift 2 ;;
+        --hashes) hashes="${2:?--hashes needs a file}"; shift 2 ;;
         --activate) activate=1; shift ;;
-        -h|--help) sed -n '2,24p' "$0"; exit 0 ;;
+        -h|--help) sed -n '2,29p' "$0"; exit 0 ;;
         *) echo "unknown argument: $1" >&2; exit 2 ;;
     esac
 done
@@ -72,6 +78,31 @@ if [[ -n "$wheelhouse" && ! -d "$wheelhouse" ]]; then
     exit
 fi
 
+if [[ -n "$hashes" ]]; then
+    # Same names and versions as the reviewed lock, and a sha256 on every pin.
+    "$base" -I - "$ICAM_LOCK" "$hashes" <<'PY' || { icam_fail 5 "hash file $hashes does not match $(basename "$ICAM_LOCK")"; exit; }
+import re, sys
+def pins(path, need_hash):
+    text = open(path).read().replace("\\\n", " ")
+    out = {}
+    for raw in text.splitlines():
+        line = raw.split("#", 1)[0].strip()
+        if not line:
+            continue
+        m = re.match(r"([A-Za-z0-9_.\-]+)==(\S+)(.*)$", line)
+        if not m:
+            sys.exit(f"not an exact pin: {raw!r}")
+        if need_hash and not re.search(r"--hash=sha256:[0-9a-f]{64}", m.group(3)):
+            sys.exit(f"no sha256 for {m.group(1)}")
+        out[re.sub(r"[-_.]+", "-", m.group(1)).lower()] = m.group(2)
+    return out
+lock, hashed = pins(sys.argv[1], False), pins(sys.argv[2], True)
+if lock != hashed:
+    sys.exit(f"differs from the lock: {sorted(set(lock.items()) ^ set(hashed.items()))}")
+print(f"hash file matches the lock: {len(lock)} pins, each with a sha256")
+PY
+fi
+
 export PYTHONNOUSERSITE=1
 fail_build() {
     { date -u '+%FT%TZ'; echo "$1"; } > "$target/BUILD-FAILED" 2>/dev/null
@@ -97,7 +128,11 @@ pip_args=(-s -m pip install --no-input --disable-pip-version-check --require-vir
 if [[ -n "$wheelhouse" ]]; then
     pip_args+=(--no-index --find-links "$wheelhouse")
 fi
-"$py" "${pip_args[@]}" -r "$ICAM_LOCK" || fail_build "pip install -r $(basename "$ICAM_LOCK")"
+if [[ -n "$hashes" ]]; then
+    "$py" "${pip_args[@]}" --require-hashes -r "$hashes" || fail_build "pip install --require-hashes -r $(basename "$hashes")"
+else
+    "$py" "${pip_args[@]}" -r "$ICAM_LOCK" || fail_build "pip install -r $(basename "$ICAM_LOCK")"
+fi
 "$py" -s -m pip check || fail_build "pip check"
 "$py" -s -m pip freeze --local > "$target/pip-freeze.txt" || fail_build "pip freeze"
 
@@ -105,6 +140,7 @@ commit="$(git -C "$ICAM_ROOT" rev-parse HEAD 2>/dev/null || echo unknown)"
 dirty="$(git -C "$ICAM_ROOT" status --porcelain 2>/dev/null | grep -c . || true)"
 ICAM_M_TARGET="$target" ICAM_M_LOCK="$ICAM_LOCK" ICAM_M_SHA="$lock_sha" \
 ICAM_M_COMMIT="$commit" ICAM_M_DIRTY="$dirty" ICAM_M_WHEELS="$wheelhouse" \
+ICAM_M_HASHES="${hashes:+$(sha256sum "$hashes" | cut -d' ' -f1)}" \
 ICAM_M_PLATFORM="$ICAM_PLATFORM" "$py" -I -c '
 import json, os, platform, sys, datetime
 e = os.environ
@@ -116,6 +152,7 @@ print(json.dumps({
     "source_commit": e["ICAM_M_COMMIT"],
     "source_dirty_files": int(e["ICAM_M_DIRTY"] or 0),
     "wheelhouse": e["ICAM_M_WHEELS"] or None,
+    "hashes_sha256": e["ICAM_M_HASHES"] or None,
     "built_utc": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
 }, indent=2))' > "$target/industry-cam-runtime.json" || fail_build "writing the marker"
 

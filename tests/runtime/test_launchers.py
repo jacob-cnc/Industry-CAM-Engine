@@ -475,3 +475,24 @@ def test_entry_points_use_the_selector_and_never_bare_python(script, mode):
         assert not ln.lstrip().startswith(("exec python", "python3 ", "exec /usr/bin/python3")), ln
     if script == "scripts/run_tests.sh":
         assert "exit 3" in text                 # the running-controller refusal stays
+
+
+@pytest.mark.parametrize("problem", ["mismatch", "no-hash"])
+def test_build_venv_hash_file_must_match_the_lock(tmp_path, problem):
+    rig = Rig(tmp_path)
+    digest = "0" * 64
+    pins = dict(PINS)
+    if problem == "mismatch":
+        pins["icam-stub-beta"] = "2.6"
+    lines = [f"{k}=={v} \\\n    --hash=sha256:{digest}" for k, v in pins.items()]
+    if problem == "no-hash":
+        lines[0] = lines[0].split(" \\")[0]
+    hashes = tmp_path / "hashes.txt"
+    hashes.write_text("\n".join(lines) + "\n")
+    target = tmp_path / "v"
+    r = _build(rig, "--target", str(target), "--hashes", str(hashes))
+    if "cannot create a venv" in r.stderr:
+        pytest.skip("python3-venv (ensurepip) is not installed here")
+    assert r.returncode == 5, r.stderr
+    assert "does not match" in r.stderr
+    assert not target.exists()               # refused before anything was built

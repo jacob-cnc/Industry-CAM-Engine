@@ -359,7 +359,8 @@ D3 was decided on 17 December. Build it as jacob from the approved checkout, aft
 sudo apt install python3-venv                   # ensurepip; Debian splits it out
 scripts/runtime/build-venv.sh --target "$HOME/.venvs/industry-cam"
 # or, from the offline kit:
-scripts/runtime/build-venv.sh --target "$HOME/.venvs/industry-cam" --wheelhouse <kit>/wheels
+scripts/runtime/build-venv.sh --target "$HOME/.venvs/industry-cam" \
+    --wheelhouse <kit>/python/wheels --hashes <kit>/python/requirements-lathe-trixie.hashes.txt
 ~~~
 
 For a later rebuild, keep the qualified environment: build a versioned sibling and switch the link, which is the rollback too (see [venv.md](venv.md#rebuild-and-rollback)).
