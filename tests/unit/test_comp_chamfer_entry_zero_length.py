@@ -230,6 +230,21 @@ def test_a_zero_length_arc_in_the_contour_is_still_cut():
 # pass the comp planner sees. The G-code must not change by a byte.
 # ----------------------------------------------------------------------
 
+class _FixedClock:
+    """outputs.engine_version's datetime with now() pinned: the two generations
+    compared must not straddle a minute in the Engine header. The writer and
+    its branch@sha identity stay real (PR #73 review)."""
+    class datetime:
+        @staticmethod
+        def now():
+            import datetime as _dt
+            return _dt.datetime(2026, 1, 1, 12, 0, 0)
+
+
+# The one comment allowed to differ between two generations: the time taken.
+_GENERATION_TIME = re.compile(r"; Generation time: \d+\.\d ms")
+
+
 def _generate(nose, allow, strategy, z_start, inject, monkeypatch):
     import planners.comp_contour as comp
     from outputs.gcode_writer import GCodeWriter
@@ -257,12 +272,10 @@ def _generate(nose, allow, strategy, z_start, inject, monkeypatch):
     res = execute(p, s, tool, r, f)
     assert res.plan_result is not None, [v.message for v in res.validations]
     code = GCodeWriter().write(res.plan_result)
-    # the generation-time comments are the only lines allowed to differ: the
-    # "Generated ..." stamp and the "; Engine: <branch>@<sha>, generated
-    # <minute>" header (outputs/engine_version.py), which changes when the two
-    # generations straddle a minute
+    # only the generation-time comment may differ (the Engine header's clock is
+    # pinned by the caller, its branch@sha kept)
     return res.status, [ln for ln in code.splitlines()
-                        if "Generat" not in ln and not ln.startswith("; Engine: ")], res.plan_result
+                        if not _GENERATION_TIME.fullmatch(ln)], res.plan_result
 
 
 @pytest.mark.parametrize("nose", (0.016, 0.032))       # repo T4 CNMG / live T4 VNMG
@@ -271,6 +284,8 @@ def _generate(nose, allow, strategy, z_start, inject, monkeypatch):
 @pytest.mark.parametrize("z_start", (0.05, 0.0))
 def test_pipeline_gcode_is_identical_with_duplicates(nose, allow, strategy, z_start,
                                                      monkeypatch):
+    import outputs.engine_version as ev
+    monkeypatch.setattr(ev, "datetime", _FixedClock)
     status_a, code_a, plan = _generate(nose, allow, strategy, z_start, False, monkeypatch)
     status_b, code_b, _ = _generate(nose, allow, strategy, z_start, True, monkeypatch)
     assert status_a == status_b
