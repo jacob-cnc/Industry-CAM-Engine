@@ -97,7 +97,7 @@ threadpoolctl==3.8.0
 traitlets==5.16.1
 trianglesolver==1.2
 typing_extensions==4.16.0
-tzdata==2026.6
 urllib3==2.8.1
 wcwidth==0.9.6
 webcolors==24.8.0
+PyQt5==5.15.11

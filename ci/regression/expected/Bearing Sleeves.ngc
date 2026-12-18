@@ -38,7 +38,7 @@
 ; === PROFILE (3 segments) ===
 ; Z Start: 0.0000
 ; Z End: -0.8000
-; Seg 1: LINE X3.2300 Z0.0000
+; Seg 1: LINE X3.2301 Z0.0000
 ; Seg 2: LINE X3.2000 Z0.0000
 ;        Corner: CHAMFER 0.0150 x 45.0 deg
 ; Seg 3: LINE X3.2000 Z-0.8000

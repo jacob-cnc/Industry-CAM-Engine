@@ -1,3 +1,4 @@
+import planners  # negative control
 """Graph adapter for Industry CAM Engine.
 
 Converts PlanResult into PyQtGraph-ready coordinate arrays.
