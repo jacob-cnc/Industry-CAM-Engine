@@ -6,6 +6,11 @@ Python, ~/.local). The interpreter is Debian's Python 3.11 (LinuxCNC 2.9.6's
 bindings are built for it) and PyQt5 is Debian's 5.15.9. If this fails, the tests
 are running on something else - use scripts/run_tests.sh - or the lathe's packages
 changed and requirements-lathe.txt must be updated with them.
+
+Every pin here is deliberately the Debian 12 set. On Debian 13 / Python 3.13
+thirty of these assertions fail by design: that is the migration's to-do list,
+not a defect. Repin them from the machine itself, per docs/migration/procedure.md
+phase 6.3 - never from CI, because point releases move.
 """
 import os
 import re
@@ -32,9 +37,15 @@ def _pins():
 
 def test_lock_file_lists_the_runtime_set():
     pins = {k.lower().replace("_", "-"): v for k, v in _pins().items()}
-    for name in ("shapely", "pyqtgraph", "numpy", "scipy", "build123d", "cadquery-ocp",
+    for name in ("shapely", "pyqtgraph", "numpy", "scipy", "build123d",
                  "ocp-gordon", "ezdxf", "matplotlib", "pytest", "hypothesis"):
         assert name in pins, f"{name} missing from requirements-lathe.txt"
+    # OCP is named for its VTK content, and build123d 0.11 swapped which one it
+    # pulls: `cadquery-ocp` carries VTK, `cadquery-ocp-novtk` does not. Either
+    # satisfies "the kernel is pinned"; requiring the first by name would fail on
+    # the Debian 13 lock for a package-naming reason and nothing else.
+    assert ("cadquery-ocp" in pins) or ("cadquery-ocp-novtk" in pins), (
+        "no cadquery-ocp* pin in requirements-lathe.txt")
 
 
 def test_interpreter_is_the_lathes():

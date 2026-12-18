@@ -130,3 +130,27 @@ def test_npt_pilot_is_asme_k0(label, k0):
     """Owner 2026-11-12: drill data from Machinery's Handbook / ASME only, not web charts.
     B1.20.1 has no drill sizes, so the pilot offered is K0 from the standard."""
     assert td.size(label).tap_drill[1] == pytest.approx(k0, abs=5e-5)
+
+
+@pytest.mark.parametrize("label, cls, pd", [
+    # NBS H28 Part III (= ASME B1.5 general purpose) Table XII.5: the PD allowance is
+    # taken at the mean of the nominal-size range, upper end included, so sizes on a
+    # range edge (5/16, 7/16) use the lower range's allowance, not sqrt of D.
+    ("5/16-14 ACME", "3G", (0.2738, 0.2685)),
+    ("7/16-12 ACME", "3G", (0.3921, 0.3862)),
+    ("5/16-14 ACME", "2G", (0.2728, 0.2614)),   # XII.5 .0040, XII.6 .0114
+    ("7/16-12 ACME", "2G", (0.3909, 0.3783)),   # XII.5 .0049, XII.6 .0126
+    ("1/4-16 ACME", "3G", (0.2158, 0.2109)),
+    ("3/8-12 ACME", "3G", (0.3296, 0.3238)),
+])
+def test_acme_allowance_by_size_range(label, cls, pd):
+    lim = td.limits(label, cls, False)
+    assert (lim.pd_max, lim.pd_min) == pytest.approx(pd, abs=IN)
+
+
+@pytest.mark.parametrize("D, allow3g", [(0.25, 0.0030), (0.3125, 0.0030), (0.375, 0.0037),
+                                        (0.4375, 0.0037), (0.5, 0.0042), (1.0, 0.0060),
+                                        (1.5, 0.0073), (2.0, 0.0085)])
+def test_acme_3g_allowance_matches_h28_table_xii5(D, allow3g):
+    from math import sqrt
+    assert round(0.006 * sqrt(td._acme_range_mean(D)), 4) == pytest.approx(allow3g, abs=1e-9)

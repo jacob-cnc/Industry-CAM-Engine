@@ -66,12 +66,16 @@ decision policy.
 - `stepgen.00` drives Z / Joint 1.
 - `stepgen.01` drives X / Joint 0.
 - Linear encoder `encoder.00` is Z; `encoder.01` is X.
-- MPG encoder `encoder.02` is Z; `encoder.03` is X.
+- MPG inputs are commands. Z uses `encoder.02` and X uses `encoder.03`.
+  While running or paused, jogging is inhibited and the wheels control
+  rapid override (Z) and feed override (X). See [the routing checks](docs/context/machine-facts.md).
 - Spindle encoder is `encoder.04`.
 - X is diameter in the UI and G-code, but radius in geometry, validation, and
   raw machine coordinates.
-- The hardware E-stop input is connected, but the active HAL estop net does not
-  currently include `gpio.004`.
+- The active HAL routes `hm2_7i96s.0.gpio.004.in_not` to
+  `estop-latch.0.fault-in`. The latch output feeds `iocontrol.0.emc-enable-in`.
+  Verify the physical E-stop and reset behavior separately under the
+  [commissioning checks](docs/migration/procedure.md).
 - Home, limit, jog, and cycle switches are not yet commissioned.
 
 Never infer hardware mappings from numbering. Verify them against the current
