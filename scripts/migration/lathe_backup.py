@@ -1,0 +1,1233 @@
+#!/usr/bin/python3
+"""lathe_backup.py - inventory, manifest, verification and dry-run restore plan
+for the lathe PC's pre-migration state archive.
+
+Standard library only, Python 3.11 or later, so it runs on the Bookworm
+controller's /usr/bin/python3 and on the Trixie rebuild alike. Always run it
+isolated so nothing from the checkout, PYTHONPATH or the user site is imported:
+
+    python3 -I scripts/migration/lathe_backup.py capture ...       (called by capture-lathe-state.sh)
+    python3 -I scripts/migration/lathe_backup.py verify ARCHIVE
+    python3 -I scripts/migration/lathe_backup.py restore-plan ARCHIVE --home H --config C
+
+capture       copies the reviewed inventory (lathe-inventory.json) into a staging
+              directory, records the live checkout's git state, and writes
+              manifest.json + SHA256SUMS. Read-only on the sources.
+verify        checks an archive (tarball or extracted directory) WITHOUT
+              extracting it: every byte against the manifest, nothing extra,
+              nothing unsafe, and every mandatory item of the verifier's OWN
+              inventory present. An incomplete capture can never pass.
+restore-plan  compares a verified archive with a target system and says what a
+              restore would do, file by file. It never writes to the target.
+              The only writes are to a private temporary directory, where it
+              rehearses re-applying the captured git state.
+
+Exit status: 0 success / pass, 1 failed verification or error,
+2 capture finished but INCOMPLETE, 3 restore-plan --expect-identical found a
+difference, 64 usage error.
+
+The archive is confidential (network keyfiles, SSH authorized keys). This tool
+prints paths, sizes, digests and statuses, never file contents.
+"""
+
+from __future__ import annotations
+
+import argparse
+import datetime as _dt
+import fnmatch
+import hashlib
+import io
+import json
+import os
+import re
+import shutil
+import socket
+import stat
+import subprocess
+import sys
+import tarfile
+import tempfile
+import zlib
+from dataclasses import dataclass, field
+from pathlib import Path, PurePosixPath
+
+MANIFEST_SCHEMA = "lathe-state-manifest/1"
+INVENTORY_SCHEMA = "lathe-inventory/1"
+CLASSES = ("mandatory", "conditional", "optional")
+KINDS = ("file", "tree")
+ROOTS = ("config", "home", "system")
+RESTORE_MODES = ("copy", "manual", "evidence")
+LINUXCNC_PROCESSES = ("milltask", "rtapi_app", "linuxcncsvr")
+
+EXIT_OK, EXIT_FAIL, EXIT_INCOMPLETE, EXIT_DIFF, EXIT_USAGE = 0, 1, 2, 3, 64
+
+HERE = Path(__file__).resolve().parent
+DEFAULT_INVENTORY = HERE / "lathe-inventory.json"
+CHUNK = 1 << 20
+
+
+class UsageError(Exception):
+    pass
+
+
+# --------------------------------------------------------------------- basics
+
+def sha256_bytes(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def sha256_stream(fh) -> tuple[str, int]:
+    h = hashlib.sha256()
+    n = 0
+    while True:
+        b = fh.read(CHUNK)
+        if not b:
+            break
+        h.update(b)
+        n += len(b)
+    return h.hexdigest(), n
+
+
+def now_iso() -> str:
+    return _dt.datetime.now(_dt.timezone.utc).astimezone().isoformat(timespec="seconds")
+
+
+def safe_rel(rel: str) -> bool:
+    """A relative POSIX path with no '..', no empty or '.' parts, no leading '/'."""
+    if not rel or rel.startswith("/") or "\\" in rel or "\x00" in rel:
+        return False
+    parts = rel.split("/")
+    return all(p not in ("", ".", "..") for p in parts)
+
+
+# ------------------------------------------------------------------ inventory
+
+def load_inventory(path: Path) -> tuple[dict, str]:
+    raw = Path(path).read_bytes()
+    inv = json.loads(raw)
+    if inv.get("schema") != INVENTORY_SCHEMA:
+        raise UsageError(f"{path}: schema is {inv.get('schema')!r}, expected {INVENTORY_SCHEMA}")
+    seen = set()
+    for item in inv.get("items", []):
+        iid = item.get("id")
+        if not iid or iid in seen:
+            raise UsageError(f"{path}: missing or duplicate item id {iid!r}")
+        seen.add(iid)
+        if item.get("root") not in ROOTS:
+            raise UsageError(f"{path}: {iid}: root must be one of {ROOTS}")
+        if item.get("kind") not in KINDS:
+            raise UsageError(f"{path}: {iid}: kind must be one of {KINDS}")
+        if item.get("class") not in CLASSES:
+            raise UsageError(f"{path}: {iid}: class must be one of {CLASSES}")
+        if item.get("restore") not in RESTORE_MODES:
+            raise UsageError(f"{path}: {iid}: restore must be one of {RESTORE_MODES}")
+        if not safe_rel(item.get("path", "")):
+            raise UsageError(f"{path}: {iid}: path must be relative without '..'")
+        for ex in item.get("exclude", []):
+            if item["kind"] != "tree" or not safe_rel(ex):
+                raise UsageError(f"{path}: {iid}: exclude needs a tree and relative paths")
+    for key in ("corpus", "git"):
+        if key not in inv:
+            raise UsageError(f"{path}: missing '{key}' section")
+    if inv["corpus"].get("class") not in CLASSES or inv["git"].get("class") not in CLASSES:
+        raise UsageError(f"{path}: corpus/git class invalid")
+    if not str(inv.get("operator_home", "")).startswith("/"):
+        raise UsageError(f"{path}: operator_home must be absolute")
+    return inv, sha256_bytes(raw)
+
+
+def corpus_paths(corpus_text: str) -> list[str]:
+    """The absolute paths in corpus.txt, in order. Repository-relative lines are
+    in git and are not part of the backup."""
+    out = []
+    for line in corpus_text.splitlines():
+        s = line.strip()
+        if s and not s.startswith("#") and s.startswith("/"):
+            out.append(s)
+    return out
+
+
+def rebase(abs_path: str, operator_home: str, home: Path) -> Path | None:
+    """Map an absolute path under the operator's home onto `home`."""
+    prefix = operator_home.rstrip("/") + "/"
+    if not abs_path.startswith(prefix):
+        return None
+    rel = abs_path[len(prefix):]
+    return home / rel if safe_rel(rel) else None
+
+
+# -------------------------------------------------------------------- capture
+
+@dataclass
+class ItemResult:
+    id: str
+    cls: str
+    kind: str
+    root: str
+    path: str
+    restore: str
+    source: str
+    status: str = "ok"
+    critical: bool = False
+    sensitive: bool = False
+    detail: list = field(default_factory=list)
+    files: int = 0
+    bytes: int = 0
+    symlinks: list = field(default_factory=list)
+
+    def as_dict(self) -> dict:
+        return {
+            "id": self.id, "class": self.cls, "kind": self.kind, "root": self.root,
+            "path": self.path, "restore": self.restore, "source": self.source,
+            "status": self.status, "critical": self.critical, "sensitive": self.sensitive,
+            "files": self.files, "bytes": self.bytes, "detail": self.detail,
+            "symlinks": self.symlinks,
+        }
+
+
+def _open_source(path: Path):
+    """Open a source file read-only. Isolated so tests can simulate unreadable files."""
+    return open(path, "rb")
+
+
+def linuxcnc_running(proc_root: Path = Path("/proc")) -> list[str]:
+    found = []
+    try:
+        entries = list(proc_root.iterdir())
+    except OSError:
+        return found
+    for d in entries:
+        if not d.name.isdigit():
+            continue
+        try:
+            comm = (d / "comm").read_text().strip()
+        except OSError:
+            continue
+        if comm in LINUXCNC_PROCESSES:
+            found.append(comm)
+    return sorted(set(found))
+
+
+class Capturer:
+    def __init__(self, dest: Path, roots: dict[str, Path], inventory: dict,
+                 inventory_sha: str, proc_root: Path = Path("/proc")):
+        self.dest = dest
+        self.roots = roots
+        self.inv = inventory
+        self.inv_sha = inventory_sha
+        self.proc_root = proc_root
+        self.items: list[ItemResult] = []
+        self.attrib: dict[str, str] = {}      # archive rel path -> item id
+        self.sources: dict[str, dict] = {}    # archive rel path -> source, mode, mtime
+        self.reasons: list[str] = []
+        self.warnings: list[str] = []
+
+    # -- copying -------------------------------------------------------------
+    def _copy_one(self, src: Path, arc_rel: str, res: ItemResult, follow=False) -> str:
+        """Copy one regular file. Returns a status word. Symlinks are followed
+        only for a named single-file item (follow=True), never inside trees."""
+        dst = self.dest / arc_rel
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            st = os.stat(src) if follow else os.lstat(src)
+        except FileNotFoundError:
+            return "absent"
+        except OSError as e:
+            res.detail.append(f"{src}: {e.strerror}")
+            return "unreadable"
+        if not stat.S_ISREG(st.st_mode):
+            res.detail.append(f"{src}: not a regular file")
+            return "not-regular"
+        try:
+            with _open_source(src) as fin, open(dst, "xb") as fout:
+                h = hashlib.sha256()
+                n = 0
+                while True:
+                    b = fin.read(CHUNK)
+                    if not b:
+                        break
+                    h.update(b)
+                    fout.write(b)
+                    n += len(b)
+        except PermissionError as e:
+            res.detail.append(f"{src}: {e.strerror or 'permission denied'}")
+            _unlink_quiet(dst)
+            return "unreadable"
+        except OSError as e:
+            res.detail.append(f"{src}: {e.strerror or e}")
+            _unlink_quiet(dst)
+            return "error"
+        # Re-read the source: a file being written while we copied is not a capture.
+        try:
+            with _open_source(src) as fin:
+                again, n2 = sha256_stream(fin)
+        except OSError as e:
+            res.detail.append(f"{src}: reread failed: {e.strerror or e}")
+            return "error"
+        if again != h.hexdigest() or n2 != n:
+            res.detail.append(f"{src}: changed while it was being copied")
+            return "changed"
+        try:
+            os.chmod(dst, stat.S_IMODE(st.st_mode) & 0o700 | 0o600)
+            os.utime(dst, ns=(st.st_atime_ns, st.st_mtime_ns))
+        except OSError:
+            pass
+        self.attrib[arc_rel] = res.id
+        self.sources[arc_rel] = {"source": str(src), "mode": oct(stat.S_IMODE(st.st_mode)),
+                                 "mtime": _dt.datetime.fromtimestamp(st.st_mtime, _dt.timezone.utc)
+                                 .isoformat(timespec="seconds")}
+        res.files += 1
+        res.bytes += n
+        return "ok"
+
+    def _capture_file(self, res: ItemResult, src: Path, arc_rel: str):
+        if os.path.islink(src):
+            target = os.readlink(src)
+            res.symlinks.append({"path": str(src), "target": target})
+            res.detail.append(f"{src} is a symlink to {target}; captured its target's bytes")
+        res.status = self._copy_one(src, arc_rel, res, follow=True)
+
+    def _capture_tree(self, res: ItemResult, src: Path, arc_base: str, max_bytes: int | None,
+                      exclude=()):
+        try:
+            st = os.lstat(src)
+        except FileNotFoundError:
+            res.status = "absent"
+            return
+        except OSError as e:
+            res.status = "unreadable"
+            res.detail.append(f"{src}: {e.strerror}")
+            return
+        if stat.S_ISLNK(st.st_mode):
+            res.symlinks.append({"path": str(src), "target": os.readlink(src)})
+            res.status = "not-regular"
+            res.detail.append(f"{src}: tree root is a symlink; not followed")
+            return
+        if not stat.S_ISDIR(st.st_mode):
+            res.status = "not-regular"
+            res.detail.append(f"{src}: not a directory")
+            return
+        plan: list[tuple[Path, str, int]] = []
+        problems: list[str] = []
+
+        def onerror(e: OSError):
+            problems.append(f"{e.filename}: {e.strerror}")
+
+        total = 0
+        excluded = {src / e for e in exclude}
+        for dirpath, dirnames, filenames in os.walk(src, onerror=onerror, followlinks=False):
+            dirnames[:] = sorted(d for d in dirnames if Path(dirpath) / d not in excluded)
+            for name in dirnames:
+                p = Path(dirpath) / name
+                if p.is_symlink():
+                    res.symlinks.append({"path": str(p), "target": os.readlink(p)})
+            for name in sorted(filenames):
+                p = Path(dirpath) / name
+                rel = p.relative_to(src).as_posix()
+                try:
+                    lst = os.lstat(p)
+                except OSError as e:
+                    problems.append(f"{p}: {e.strerror}")
+                    continue
+                if stat.S_ISLNK(lst.st_mode):
+                    res.symlinks.append({"path": str(p), "target": os.readlink(p)})
+                    continue
+                if not stat.S_ISREG(lst.st_mode):
+                    self.warnings.append(f"{res.id}: skipped special file {p}")
+                    continue
+                if not safe_rel(rel) or not _utf8(rel):
+                    problems.append(f"{p!r}: name is not valid UTF-8; rename it or copy it "
+                                    f"off by hand, then capture again")
+                    continue
+                plan.append((p, rel, lst.st_size))
+                total += lst.st_size
+        if max_bytes is not None and total > max_bytes:
+            listing = self.dest / "evidence" / "too-large" / f"{res.id}.tsv"
+            listing.parent.mkdir(parents=True, exist_ok=True)
+            with open(listing, "w", encoding="utf-8", errors="surrogateescape") as fh:
+                for p, rel, size in plan:
+                    fh.write(f"{size}\t{rel}\n")
+            res.status = "too-large"
+            res.detail.append(f"{total} bytes exceeds the {max_bytes}-byte limit; listed in "
+                              f"evidence/too-large/{res.id}.tsv, NOT copied")
+            return
+        statuses = []
+        for p, rel, _size in plan:
+            s = self._copy_one(p, f"{arc_base}/{rel}", res)
+            if s != "ok":
+                statuses.append(s)
+        res.detail.extend(problems)
+        if problems or statuses:
+            res.status = "partial"
+        if res.symlinks:
+            self.warnings.append(f"{res.id}: {len(res.symlinks)} symlink(s) recorded, NOT followed; "
+                                 f"what they point to is not in this archive")
+
+    def _judge(self, res: ItemResult):
+        if res.status == "ok":
+            return
+        msg = f"{res.id} ({res.cls}): {res.status} - {res.source}"
+        if res.cls == "mandatory":
+            self.reasons.append(msg)
+        elif res.cls == "conditional":
+            if res.status == "absent":
+                return
+            self.reasons.append(msg)
+        else:
+            if res.status != "absent":
+                self.warnings.append(msg)
+
+    def _new(self, item: dict, source: Path) -> ItemResult:
+        return ItemResult(
+            id=item["id"], cls=item["class"], kind=item["kind"], root=item["root"],
+            path=item["path"], restore=item["restore"], source=str(source),
+            critical=bool(item.get("critical")), sensitive=bool(item.get("sensitive")),
+        )
+
+    # -- the inventory -------------------------------------------------------
+    def capture_inventory(self):
+        for item in self.inv["items"]:
+            root = self.roots[item["root"]]
+            src = root / item["path"]
+            arc = f"files/{item['root']}/{item['path']}"
+            res = self._new(item, src)
+            if item["kind"] == "file":
+                self._capture_file(res, src, arc)
+            else:
+                self._capture_tree(res, src, arc, item.get("max_bytes"), item.get("exclude", []))
+            self._judge(res)
+            self.items.append(res)
+
+    def capture_corpus(self):
+        spec = self.inv["corpus"]
+        corpus_file = self.roots["config"] / "scripts/regression/corpus.txt"
+        try:
+            text = corpus_file.read_text(encoding="utf-8")
+        except OSError:
+            # config.corpus (mandatory) already records the failure.
+            return
+        for n, abs_path in enumerate(corpus_paths(text)):
+            iid = f"{spec.get('item_prefix', 'corpus.')}{n:02d}"
+            src = rebase(abs_path, self.inv["operator_home"], self.roots["home"])
+            item = {"id": iid, "class": spec["class"], "kind": "file", "root": "home",
+                    "path": abs_path, "restore": spec["restore"]}
+            res = self._new(item, src if src else Path(abs_path))
+            if src is None:
+                res.status = "error"
+                res.detail.append(f"{abs_path} is not under {self.inv['operator_home']}")
+            else:
+                self._capture_file(res, src, f"files/corpus/{n:02d}/{src.name}")
+            self._judge(res)
+            self.items.append(res)
+
+    # -- git -------------------------------------------------------------------
+    def _git(self, *args, out: Path | None = None, check=True) -> subprocess.CompletedProcess:
+        env = dict(os.environ, GIT_OPTIONAL_LOCKS="0", LC_ALL="C", GIT_TERMINAL_PROMPT="0",
+                   GIT_PAGER="cat", PAGER="cat")
+        cmd = ["git", "-C", str(self.roots["config"]), "-c", "core.quotepath=off",
+               "--no-pager", *args]
+        if out is not None:
+            out.parent.mkdir(parents=True, exist_ok=True)
+            with open(out, "xb") as fh:
+                cp = subprocess.run(cmd, stdout=fh, stderr=subprocess.PIPE, env=env)
+        else:
+            cp = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env)
+        if check and cp.returncode != 0:
+            raise RuntimeError(f"git {' '.join(args[:2])} failed: "
+                               f"{cp.stderr.decode(errors='replace').strip()[:300]}")
+        return cp
+
+    def capture_git(self):
+        spec = self.inv["git"]
+        cfg = self.roots["config"]
+        res = ItemResult(id="git.state", cls=spec["class"], kind="git", root="config",
+                         path=".", restore="manual", source=str(cfg))
+        g = self.dest / "git"
+        try:
+            top = self._git("rev-parse", "--show-toplevel").stdout.decode().strip()
+            if Path(top).resolve() != cfg.resolve():
+                raise RuntimeError(f"{cfg} is inside {top}, not a checkout root")
+            head = self._git("rev-parse", "HEAD").stdout.decode().strip()
+            branch = self._git("symbolic-ref", "-q", "--short", "HEAD", check=False)
+            info = {
+                "head": head,
+                "branch": branch.stdout.decode().strip() if branch.returncode == 0 else None,
+                "describe": self._git("describe", "--always", "--dirty").stdout.decode().strip(),
+            }
+            g.mkdir(parents=True, exist_ok=True)
+            (g / "head.json").write_text(json.dumps(info, indent=2) + "\n")
+            self._git("status", "--porcelain=v2", "--branch", "--untracked-files=all",
+                      out=g / "status-porcelain-v2.txt")
+            self._git("diff", "--cached", "--binary", "--no-color", "--no-ext-diff",
+                      "--no-textconv", out=g / "staged.diff")
+            self._git("diff", "--binary", "--no-color", "--no-ext-diff", "--no-textconv",
+                      out=g / "unstaged.diff")
+            self._git("for-each-ref", "--format=%(objectname) %(refname)", out=g / "refs.txt")
+            self._git("worktree", "list", "--porcelain", out=g / "worktrees.txt")
+            self._git("stash", "list", out=g / "stash.txt")
+            self._git("log", "--branches", "--not", "--remotes", "--format=%H %s",
+                      out=g / "unpushed.txt")
+            remotes = self._git("remote", "-v").stdout.decode(errors="replace")
+            # Strip any credentials embedded in remote URLs.
+            remotes = re.sub(r"(\w+://)[^/@\s]+@", r"\1", remotes)
+            (g / "remotes.txt").write_text(remotes)
+            bundle = g / "all-refs.bundle"
+            self._git("bundle", "create", str(bundle), "--all")
+            self._git("bundle", "verify", str(bundle))
+            # Untracked and relevant ignored files are in no branch: copy them.
+            listing = self._git("ls-files", "-z", "--others", "--exclude-standard").stdout
+            for rel in [r.decode("utf-8", "surrogateescape") for r in listing.split(b"\0") if r]:
+                self._git_extra(res, cfg, rel, "untracked")
+            ignored = self._git("ls-files", "-z", "--others", "--ignored",
+                                "--exclude-standard").stdout
+            ign_rel = [r.decode("utf-8", "surrogateescape") for r in ignored.split(b"\0") if r]
+            (g / "ignored.txt").write_text("".join(f"{r}\n" for r in ign_rel),
+                                           errors="surrogateescape")
+            pats = spec.get("relevant_ignored", [])
+            for rel in ign_rel:
+                if any(fnmatch.fnmatchcase(PurePosixPath(rel.rstrip("/")).name, p) for p in pats):
+                    self._git_extra(res, cfg, rel, "ignored")
+            if any(d.startswith(("untracked", "ignored")) for d in res.detail):
+                res.status = "partial"
+        except (RuntimeError, OSError) as e:
+            res.status = "error"
+            res.detail.append(str(e))
+        self._judge(res)
+        self.items.append(res)
+
+    def _git_extra(self, res: ItemResult, cfg: Path, rel: str, kind: str):
+        """Copy one untracked or ignored path. git lists an untracked nested
+        repository as 'dir/': capture it whole, since no branch holds it."""
+        is_dir = rel.endswith("/")
+        rel = rel.rstrip("/")
+        src = cfg / rel
+        if not safe_rel(rel) or not _utf8(rel):
+            res.detail.append(f"{kind} {rel!r}: name is not valid UTF-8; rename or copy by hand")
+            return
+        if src.is_symlink():
+            res.symlinks.append({"path": str(src), "target": os.readlink(src)})
+            self.warnings.append(f"git.state: {kind} symlink {rel} recorded, not followed")
+            return
+        if is_dir or src.is_dir():
+            self.warnings.append(f"git.state: {kind} directory {rel}/ (nested repository?) "
+                                 f"captured whole under git/{kind}/")
+            sub = ItemResult(id=res.id, cls=res.cls, kind="tree", root="config", path=rel,
+                             restore="manual", source=str(src))
+            self._capture_tree(sub, src, f"git/{kind}/{rel}", None)
+            res.files += sub.files
+            res.bytes += sub.bytes
+            res.symlinks.extend(sub.symlinks)
+            if sub.status != "ok":
+                res.detail.append(f"{kind} {rel}/: {sub.status}")
+                res.detail.extend(sub.detail)
+            return
+        s = self._copy_one(src, f"git/{kind}/{rel}", res)
+        if s != "ok":
+            res.detail.append(f"{kind} {rel}: {s}")
+
+    # -- finish ----------------------------------------------------------------
+    def finalize(self, failed: list[str]) -> dict:
+        running = linuxcnc_running(self.proc_root)
+        if running:
+            self.reasons.append(
+                "LinuxCNC is running (" + ", ".join(running) + "): industry-cam.var is only "
+                "written at shutdown, so this capture may hold stale offsets")
+        for name in failed:
+            self.reasons.append(f"{name} capture FAILED (reported by the caller)")
+        ev = self.dest / "evidence"
+        if ev.is_dir():
+            for marker in sorted(ev.glob("*-FAILED.txt")):
+                self.reasons.append(f"failure marker present: evidence/{marker.name}")
+        complete = not self.reasons
+        if not complete:
+            (self.dest / "INCOMPLETE.txt").write_text(
+                "THIS ARCHIVE IS INCOMPLETE. It is recovery evidence only and must not be\n"
+                "used to authorise a reinstall. Reasons:\n\n"
+                + "".join(f"- {r}\n" for r in self.reasons))
+        files = []
+        for p in sorted(self.dest.rglob("*")):
+            if p.is_symlink():
+                raise RuntimeError(f"unexpected symlink in staging: {p}")
+            if not p.is_file():
+                continue
+            rel = p.relative_to(self.dest).as_posix()
+            if rel in ("manifest.json", "SHA256SUMS"):
+                continue
+            with open(p, "rb") as fh:
+                digest, size = sha256_stream(fh)
+            top = rel.split("/", 1)[0]
+            item = self.attrib.get(rel) or {
+                "network": "network", "system": "system-facts", "evidence": "evidence",
+                "git": "git.state", "INCOMPLETE.txt": "marker",
+            }.get(top, "other")
+            entry = {"path": rel, "sha256": digest, "size": size, "item": item}
+            entry.update(self.sources.get(rel) or {"source": None})
+            files.append(entry)
+        manifest = {
+            "schema": MANIFEST_SCHEMA,
+            "created": now_iso(),
+            "hostname": socket.gethostname(),
+            "tool_sha256": sha256_bytes(Path(__file__).read_bytes()),
+            "inventory_sha256": self.inv_sha,
+            "operator_home": self.inv["operator_home"],
+            "roots": {k: str(v) for k, v in self.roots.items()},
+            "complete": complete,
+            "incomplete_reasons": self.reasons,
+            "warnings": self.warnings,
+            "linuxcnc_running": running,
+            "items": [r.as_dict() for r in self.items],
+            "files": files,
+        }
+        mbytes = (json.dumps(manifest, indent=2, ensure_ascii=True) + "\n").encode()
+        (self.dest / "manifest.json").write_bytes(mbytes)
+        sums = [f"{f['sha256']}  {f['path']}\n" for f in files]
+        sums.append(f"{sha256_bytes(mbytes)}  manifest.json\n")
+        (self.dest / "SHA256SUMS").write_text("".join(sums))
+        return manifest
+
+
+def _utf8(s: str) -> bool:
+    try:
+        s.encode("utf-8")
+        return True
+    except UnicodeEncodeError:
+        return False
+
+
+def _unlink_quiet(p: Path):
+    try:
+        p.unlink()
+    except OSError:
+        pass
+
+
+def cmd_capture(a) -> int:
+    inv, inv_sha = load_inventory(a.inventory)
+    dest = Path(a.dest)
+    if not dest.is_dir():
+        raise UsageError(f"--dest {dest} must be an existing directory")
+    if (dest / "manifest.json").exists():
+        raise UsageError(f"{dest} already holds a manifest")
+    roots = {"config": Path(a.config), "home": Path(a.home), "system": Path(a.system_root)}
+    old = os.umask(0o077)
+    try:
+        cap = Capturer(dest, roots, inv, inv_sha, Path(a.proc_root))
+        cap.capture_inventory()
+        cap.capture_corpus()
+        cap.capture_git()
+        m = cap.finalize(a.failed or [])
+    finally:
+        os.umask(old)
+    ok = sum(1 for i in m["items"] if i["status"] == "ok")
+    print(f"Captured {len(m['files'])} files; {ok}/{len(m['items'])} inventory items ok.")
+    for w in m["warnings"]:
+        print(f"  warning: {w}")
+    if not m["complete"]:
+        print("INCOMPLETE:", file=sys.stderr)
+        for r in m["incomplete_reasons"]:
+            print(f"  - {r}", file=sys.stderr)
+        return EXIT_INCOMPLETE
+    return EXIT_OK
+
+
+# --------------------------------------------------------------------- verify
+
+class ArchiveReader:
+    """Read every regular file of an archive (tarball or directory) into a
+    {relpath: (sha256, size)} map without extracting anything. Records unsafe
+    or unexpected members as problems instead of following them."""
+
+    def __init__(self, path: Path):
+        self.path = Path(path)
+        self.top: str | None = None
+        self.files: dict[str, tuple[str, int]] = {}
+        self.problems: list[str] = []
+        self._content: dict[str, bytes] = {}
+
+    KEEP = ("manifest.json", "SHA256SUMS", "INCOMPLETE.txt", "git/head.json",
+            "files/config/scripts/regression/corpus.txt", "network/SHA256SUMS")
+
+    def _want(self, rel: str) -> bool:
+        return rel in self.KEEP or rel.startswith("git/") and rel.endswith(".diff") \
+            or rel == "git/all-refs.bundle" or rel.endswith(("tool.tbl", ".var"))
+
+    def read(self):
+        if self.path.is_dir():
+            self._read_dir()
+        else:
+            self._read_tar()
+        return self
+
+    def _read_dir(self):
+        self.top = self.path.name
+        for dirpath, dirnames, filenames in os.walk(self.path, followlinks=False):
+            for name in dirnames + filenames:
+                p = Path(dirpath) / name
+                rel = p.relative_to(self.path).as_posix()
+                st = os.lstat(p)
+                if stat.S_ISDIR(st.st_mode):
+                    continue
+                if not stat.S_ISREG(st.st_mode):
+                    self.problems.append(f"{rel}: not a regular file (symlink or special)")
+                    continue
+                try:
+                    with open(p, "rb") as fh:
+                        data = fh.read() if self._want(rel) else None
+                        if data is None:
+                            digest, size = sha256_stream(fh)
+                        else:
+                            digest, size = sha256_bytes(data), len(data)
+                except OSError as e:
+                    self.problems.append(f"{rel}: unreadable ({e.strerror})")
+                    continue
+                self.files[rel] = (digest, size)
+                if data is not None:
+                    self._content[rel] = data
+
+    def _read_tar(self):
+        try:
+            tf = tarfile.open(self.path, "r:*")
+        except (tarfile.TarError, OSError, EOFError) as e:
+            self.problems.append(f"archive cannot be opened: {e}")
+            return
+        try:
+            for m in tf:
+                name = m.name
+                while name.startswith("./"):
+                    name = name[2:]
+                name = name.rstrip("/")
+                if not name:
+                    continue
+                if name.startswith("/") or ".." in name.split("/") or "\\" in name:
+                    self.problems.append(f"{m.name}: unsafe member path")
+                    continue
+                top, _, rel = name.partition("/")
+                if self.top is None:
+                    self.top = top
+                elif top != self.top:
+                    self.problems.append(f"{m.name}: outside the single top directory {self.top}")
+                    continue
+                if m.isdir():
+                    continue
+                if not m.isreg():
+                    self.problems.append(f"{m.name}: not a regular file (symlink, link or special)")
+                    continue
+                if not rel:
+                    self.problems.append(f"{m.name}: file at archive top level")
+                    continue
+                if rel in self.files:
+                    self.problems.append(f"{rel}: duplicate member")
+                    continue
+                fh = tf.extractfile(m)
+                if self._want(rel):
+                    data = fh.read()
+                    digest, size = sha256_bytes(data), len(data)
+                    self._content[rel] = data
+                else:
+                    digest, size = sha256_stream(fh)
+                if size != m.size:
+                    self.problems.append(f"{rel}: truncated member")
+                self.files[rel] = (digest, size)
+        except (tarfile.TarError, OSError, EOFError, zlib.error) as e:
+            self.problems.append(f"archive is damaged or truncated: {e}")
+        finally:
+            tf.close()
+
+    def content(self, rel: str) -> bytes | None:
+        return self._content.get(rel)
+
+
+@dataclass
+class Verdict:
+    failures: list = field(default_factory=list)
+    warnings: list = field(default_factory=list)
+    manifest: dict | None = None
+    reader: ArchiveReader | None = None
+
+    @property
+    def passed(self) -> bool:
+        return not self.failures
+
+    def as_dict(self) -> dict:
+        m = self.manifest or {}
+        return {"passed": self.passed, "failures": self.failures, "warnings": self.warnings,
+                "archive_top": self.reader.top if self.reader else None,
+                "manifest_complete": m.get("complete"), "files": len(m.get("files", []))}
+
+
+def _check_sidecar(path: Path, v: Verdict, require: bool):
+    side = Path(str(path) + ".sha256")
+    if not side.is_file():
+        (v.failures if require else v.warnings).append(
+            f"no {side.name} beside the archive: its digest cannot be checked against the capture")
+        return
+    want = side.read_text().split()[0] if side.read_text().split() else ""
+    with open(path, "rb") as fh:
+        got, _ = sha256_stream(fh)
+    if want != got:
+        v.failures.append(f"archive SHA-256 {got} does not match {side.name} ({want})")
+
+
+def verify(path: Path, inventory: dict, inventory_sha: str, require_sidecar=False) -> Verdict:
+    v = Verdict()
+    path = Path(path)
+    if not path.exists():
+        v.failures.append(f"{path}: does not exist")
+        return v
+    if path.is_file():
+        _check_sidecar(path, v, require_sidecar)
+        if "INCOMPLETE" in path.name:
+            v.failures.append(f"archive name marks it INCOMPLETE: {path.name}")
+    r = ArchiveReader(path).read()
+    v.reader = r
+    v.failures.extend(r.problems)
+    if r.top is not None and not r.top.startswith("lathe-state-"):
+        v.failures.append(f"top directory {r.top!r} is not a lathe-state capture")
+    raw = r.content("manifest.json")
+    if raw is None:
+        v.failures.append("manifest.json is missing: nothing in this archive can be trusted")
+        return v
+    try:
+        m = json.loads(raw)
+    except ValueError as e:
+        v.failures.append(f"manifest.json does not parse: {e}")
+        return v
+    v.manifest = m
+    if m.get("schema") != MANIFEST_SCHEMA:
+        v.failures.append(f"manifest schema {m.get('schema')!r} is not {MANIFEST_SCHEMA}")
+        return v
+
+    # 1. Completeness as the capture saw it. Any one of these blocks readiness.
+    if m.get("complete") is not True:
+        v.failures.append("manifest records the capture as INCOMPLETE")
+    for reason in m.get("incomplete_reasons") or []:
+        v.failures.append(f"capture reported: {reason}")
+    if "INCOMPLETE.txt" in r.files:
+        v.failures.append("INCOMPLETE.txt marker present")
+    for rel in r.files:
+        if rel.startswith("evidence/") and rel.endswith("-FAILED.txt"):
+            v.failures.append(f"failure marker present: {rel}")
+
+    # 2. Every byte matches; nothing missing, nothing extra.
+    listed = {}
+    for f in m.get("files", []):
+        p = f.get("path", "")
+        if not safe_rel(p) or p in listed:
+            v.failures.append(f"manifest entry {p!r} is unsafe or duplicated")
+            continue
+        listed[p] = f
+    for p, f in listed.items():
+        got = r.files.get(p)
+        if got is None:
+            v.failures.append(f"{p}: listed in manifest, missing from archive")
+        elif got[1] != f.get("size"):
+            v.failures.append(f"{p}: size {got[1]} != manifest {f.get('size')}")
+        elif got[0] != f.get("sha256"):
+            v.failures.append(f"{p}: SHA-256 does not match the manifest (damaged)")
+    for p in r.files:
+        if p not in listed and p not in ("manifest.json", "SHA256SUMS"):
+            v.failures.append(f"{p}: in archive but not in manifest")
+
+    # 3. SHA256SUMS agrees with what is actually there, manifest included.
+    sums = r.content("SHA256SUMS")
+    if sums is None:
+        v.failures.append("SHA256SUMS is missing")
+    else:
+        seen = set()
+        for line in sums.decode(errors="replace").splitlines():
+            parts = line.split("  ", 1)
+            if len(parts) != 2:
+                v.failures.append(f"SHA256SUMS: malformed line {line[:60]!r}")
+                continue
+            digest, p = parts
+            seen.add(p)
+            got = r.files.get(p)
+            if got is None or got[0] != digest:
+                v.failures.append(f"SHA256SUMS: {p} does not match")
+        for p in r.files:
+            if p != "SHA256SUMS" and p not in seen:
+                v.failures.append(f"SHA256SUMS: {p} not listed")
+
+    # 4. Independent check against the verifier's own reviewed inventory.
+    if m.get("inventory_sha256") != inventory_sha:
+        v.failures.append("archive was captured against a different inventory than the one "
+                          "this verifier was given; re-capture with the reviewed inventory")
+    items = {i.get("id"): i for i in m.get("items", [])}
+    by_item: dict[str, int] = {}
+    for p, f in listed.items():
+        if p in r.files and r.files[p][0] == f.get("sha256"):
+            by_item[f.get("item")] = by_item.get(f.get("item"), 0) + 1
+
+    def require(iid: str, cls: str, what: str):
+        it = items.get(iid)
+        if it is None:
+            v.failures.append(f"{iid}: required by the inventory but absent from the manifest")
+            return
+        st = it.get("status")
+        if cls == "mandatory" and st != "ok":
+            v.failures.append(f"{iid}: mandatory {what} has status {st!r}")
+        elif cls == "conditional" and st not in ("ok", "absent"):
+            v.failures.append(f"{iid}: conditional {what} has status {st!r}")
+        elif cls == "optional" and st not in ("ok", "absent"):
+            v.warnings.append(f"{iid}: optional {what} has status {st!r}")
+        if st == "ok" and it.get("kind") != "git" and by_item.get(iid, 0) != it.get("files"):
+            v.failures.append(f"{iid}: manifest claims {it.get('files')} file(s), "
+                              f"{by_item.get(iid, 0)} verified in the archive")
+        if st == "ok" and it.get("kind") == "file" and by_item.get(iid, 0) != 1:
+            v.failures.append(f"{iid}: expected exactly one verified file")
+
+    for item in inventory["items"]:
+        require(item["id"], item["class"], item["kind"])
+
+    corpus_raw = r.content("files/config/scripts/regression/corpus.txt")
+    if corpus_raw is not None:
+        prefix = inventory["corpus"].get("item_prefix", "corpus.")
+        paths = corpus_paths(corpus_raw.decode("utf-8", "replace"))
+        for n, abs_path in enumerate(paths):
+            iid = f"{prefix}{n:02d}"
+            it = items.get(iid)
+            if it is not None and it.get("path") != abs_path:
+                v.failures.append(f"{iid}: manifest names {it.get('path')!r}, corpus.txt names {abs_path!r}")
+            require(iid, inventory["corpus"]["class"], f"regression input {abs_path}")
+        wanted = {f"{prefix}{n:02d}" for n in range(len(paths))}
+        for i in items:
+            if i.startswith(prefix) and i not in wanted:
+                v.failures.append(f"{i}: corpus item not named by corpus.txt")
+
+    require("git.state", inventory["git"]["class"], "git state")
+    for f in ("git/head.json", "git/status-porcelain-v2.txt", "git/staged.diff",
+              "git/unstaged.diff", "git/all-refs.bundle", "git/stash.txt", "git/unpushed.txt"):
+        if f not in r.files:
+            v.failures.append(f"{f}: missing")
+
+    # 5. Network evidence: present, and internally consistent.
+    net = r.content("network/SHA256SUMS")
+    keyfiles = [p for p in r.files if p.startswith("network/keyfiles/")]
+    ports = [p for p in r.files if p.startswith("network/ports/")]
+    if "network/profile-map.tsv" not in r.files:
+        v.failures.append("network/profile-map.tsv missing: network capture did not complete")
+    if net is None:
+        v.failures.append("network/SHA256SUMS missing")
+    else:
+        named = set()
+        for line in net.decode(errors="replace").splitlines():
+            parts = line.split("  ", 1)
+            if len(parts) != 2:
+                v.failures.append("network/SHA256SUMS malformed")
+                continue
+            named.add("network/" + parts[1])
+            got = r.files.get("network/" + parts[1])
+            if got is None or got[0] != parts[0]:
+                v.failures.append(f"network/{parts[1]}: does not match network/SHA256SUMS")
+        for k in keyfiles:
+            if k not in named:
+                v.failures.append(f"{k}: not in network/SHA256SUMS")
+    if len(keyfiles) < 2:
+        v.failures.append(f"network: {len(keyfiles)} keyfile(s); the Mesa and shop profiles need 2")
+    if len(ports) < 2:
+        v.failures.append(f"network: {len(ports)} port record(s); both wired interfaces need one")
+
+    for w in m.get("warnings") or []:
+        v.warnings.append(f"capture warning: {w}")
+    return v
+
+
+def _print_verdict(v: Verdict, path: Path):
+    print(f"Archive: {path}")
+    if v.manifest:
+        m = v.manifest
+        print(f"Captured {m.get('created')} on {m.get('hostname')}; "
+              f"{len(m.get('files', []))} files, complete={m.get('complete')}")
+    for w in v.warnings:
+        print(f"  warning: {w}")
+    for f in v.failures:
+        print(f"  FAIL: {f}")
+    print("VERIFIED: every check passed." if v.passed else
+          f"NOT VERIFIED: {len(v.failures)} failure(s). This archive does not satisfy migration readiness.")
+
+
+def cmd_verify(a) -> int:
+    inv, inv_sha = load_inventory(a.inventory)
+    v = verify(Path(a.archive), inv, inv_sha, a.require_sidecar)
+    _print_verdict(v, Path(a.archive))
+    if a.json:
+        Path(a.json).write_text(json.dumps(v.as_dict(), indent=2) + "\n")
+    return EXIT_OK if v.passed else EXIT_FAIL
+
+
+# --------------------------------------------------------------- restore plan
+
+TOOL_RE = re.compile(r"^\s*T(\d+)\b")
+
+
+def tool_rows(text: str) -> dict[int, str]:
+    rows = {}
+    for line in text.splitlines():
+        m = TOOL_RE.match(line)
+        if m:
+            rows[int(m.group(1))] = line.split(";", 1)[0].strip()
+    return rows
+
+
+def var_params(text: str) -> dict[str, str]:
+    out = {}
+    for line in text.splitlines():
+        parts = line.split()
+        if len(parts) >= 2 and parts[0].isdigit():
+            out[parts[0]] = parts[1]
+    return out
+
+
+def _target_for(item: dict, f: dict, roots: dict[str, Path], operator_home: str) -> Path | None:
+    if item["id"].startswith("corpus."):
+        return rebase(item["path"], operator_home, roots["home"])
+    root = item["root"]
+    prefix = f"files/{root}/"
+    if not f["path"].startswith(prefix):
+        return None
+    return roots[root] / f["path"][len(prefix):]
+
+
+def _compare(target: Path, want_sha: str) -> tuple[str, str | None]:
+    try:
+        st = os.lstat(target)
+    except FileNotFoundError:
+        return "create", None
+    except OSError as e:
+        return "unreadable", None
+    if stat.S_ISLNK(st.st_mode):
+        return "conflict-symlink", None
+    if not stat.S_ISREG(st.st_mode):
+        return "conflict-not-file", None
+    try:
+        with open(target, "rb") as fh:
+            got, _ = sha256_stream(fh)
+    except OSError:
+        return "unreadable", None
+    return ("identical" if got == want_sha else "differs"), got
+
+
+def _git_rehearsal(r: ArchiveReader, roots: dict[str, Path]) -> dict:
+    """Clone the captured bundle into a private temp dir, check out the captured
+    HEAD and re-apply the staged then unstaged diffs. Touches nothing else."""
+    out: dict = {"ok": False, "steps": []}
+    head_raw, bundle = r.content("git/head.json"), r.content("git/all-refs.bundle")
+    if head_raw is None or bundle is None:
+        out["steps"].append("git state not in archive")
+        return out
+    head = json.loads(head_raw)
+    out["captured_head"], out["captured_branch"] = head.get("head"), head.get("branch")
+    env = dict(os.environ, LC_ALL="C", GIT_TERMINAL_PROMPT="0", GIT_CONFIG_NOSYSTEM="1")
+    with tempfile.TemporaryDirectory(prefix="lathe-restore-rehearsal-") as tmp:
+        t = Path(tmp)
+        (t / "all.bundle").write_bytes(bundle)
+        for name in ("staged.diff", "unstaged.diff"):
+            (t / name).write_bytes(r.content(f"git/{name}") or b"")
+
+        def run(*args, cwd=None) -> bool:
+            cp = subprocess.run(["git", *args], cwd=cwd, env=env, stdout=subprocess.PIPE,
+                                stderr=subprocess.PIPE)
+            out["steps"].append(f"git {' '.join(args[:3])}: "
+                                f"{'ok' if cp.returncode == 0 else 'FAILED ' + cp.stderr.decode(errors='replace').strip()[:200]}")
+            return cp.returncode == 0
+
+        wt = t / "wt"
+        if not run("clone", "-q", "--no-checkout", str(t / "all.bundle"), str(wt)):
+            return out
+        if not run("-c", "advice.detachedHead=false", "checkout", "-q", head["head"], cwd=wt):
+            return out
+        for name, extra in (("staged.diff", ["--index"]), ("unstaged.diff", [])):
+            if (t / name).stat().st_size and not run("apply", *extra, str(t / name), cwd=wt):
+                return out
+        out["ok"] = True
+    tgt = roots["config"]
+    if (tgt / ".git").exists():
+        cp = subprocess.run(["git", "-C", str(tgt), "rev-parse", "HEAD"], env=env,
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        out["target_head"] = cp.stdout.decode().strip() if cp.returncode == 0 else None
+    return out
+
+
+def restore_plan(path: Path, inventory: dict, inv_sha: str, roots: dict[str, Path],
+                 evidence_only=False, include_evidence=False, require_sidecar=False) -> dict:
+    v = verify(path, inventory, inv_sha, require_sidecar)
+    plan: dict = {"archive": str(path), "verified": v.passed, "verify_failures": v.failures,
+                  "evidence_only": not v.passed, "targets": {k: str(p) for k, p in roots.items()},
+                  "entries": [], "tool_table": None, "var": None, "git": None}
+    if not v.passed and not evidence_only:
+        return plan
+    m, r = v.manifest or {}, v.reader
+    items = {i["id"]: i for i in m.get("items", [])}
+    oh = m.get("operator_home", inventory["operator_home"])
+    for f in m.get("files", []):
+        item = items.get(f.get("item"))
+        if item is None or item.get("kind") == "git":
+            continue
+        mode = item["restore"]
+        if mode == "evidence" and not include_evidence:
+            continue
+        target = _target_for(item, f, roots, oh)
+        if target is None:
+            continue
+        action, got = _compare(target, f["sha256"])
+        plan["entries"].append({"item": item["id"], "restore": mode, "critical": item.get("critical", False),
+                                "archive_path": f["path"], "target": str(target), "action": action,
+                                "archive_sha256": f["sha256"], "target_sha256": got})
+        if r is None:
+            continue
+        if f["path"].endswith("tool.tbl") and item["id"] == "config.tool-table":
+            plan["tool_table"] = _tool_diff(r.content(f["path"]), target)
+        if f["path"].endswith(".var") and item["id"] == "config.var":
+            plan["var"] = _var_diff(r.content(f["path"]), target)
+    for item in m.get("items", []):
+        for link in item.get("symlinks") or []:
+            plan["entries"].append({"item": item["id"], "restore": item.get("restore"),
+                                    "critical": False, "archive_path": None,
+                                    "target": link.get("path"), "action": "symlink-not-captured",
+                                    "archive_sha256": None, "target_sha256": None,
+                                    "link_target": link.get("target")})
+    if r is not None:
+        plan["git"] = _git_rehearsal(r, roots)
+    return plan
+
+
+def _read_text(p: Path) -> str | None:
+    try:
+        with open(p, "rb") as fh:
+            return fh.read().decode("utf-8", "replace")
+    except OSError:
+        return None
+
+
+def _tool_diff(archived: bytes | None, target: Path) -> dict:
+    a = tool_rows((archived or b"").decode("utf-8", "replace"))
+    t_text = _read_text(target)
+    t = tool_rows(t_text) if t_text is not None else {}
+    changes = []
+    for n in sorted(set(a) | set(t)):
+        if a.get(n) != t.get(n):
+            changes.append({"tool": n, "archive": a.get(n), "target": t.get(n)})
+    return {"archive_tools": sorted(a), "target_tools": sorted(t), "changed": changes,
+            "target_present": t_text is not None}
+
+
+def _var_diff(archived: bytes | None, target: Path) -> dict:
+    a = var_params((archived or b"").decode("utf-8", "replace"))
+    t_text = _read_text(target)
+    t = var_params(t_text) if t_text is not None else {}
+    changed = sorted((k for k in set(a) | set(t) if a.get(k) != t.get(k)), key=int)
+    return {"archive_params": len(a), "target_params": len(t), "changed": changed[:200],
+            "changed_count": len(changed), "target_present": t_text is not None}
+
+
+def _print_plan(p: dict):
+    print(f"Restore plan (DRY RUN - nothing is written) for {p['archive']}")
+    for k, t in p["targets"].items():
+        print(f"  target {k}: {t}")
+    if not p["verified"]:
+        print("ARCHIVE FAILED VERIFICATION:")
+        for f in p["verify_failures"]:
+            print(f"  FAIL: {f}")
+        if not p["entries"]:
+            print("No plan: an unverified archive is not a restore source. "
+                  "Use --evidence-only to inspect it as evidence.")
+            return
+        print("*** EVIDENCE ONLY: this plan may not be used for a restore. ***")
+    counts: dict[str, int] = {}
+    for e in p["entries"]:
+        counts[e["action"]] = counts.get(e["action"], 0) + 1
+        if e["action"] != "identical":
+            flag = " CRITICAL" if e["critical"] else ""
+            print(f"  {e['action']:<18} [{e['restore']}]{flag} {e['target']}")
+    print("Summary: " + ", ".join(f"{k} {v}" for k, v in sorted(counts.items())))
+    tt = p.get("tool_table")
+    if tt:
+        if not tt["changed"]:
+            print("Tool table: every tool row identical.")
+        for c in tt["changed"]:
+            print(f"  tool T{c['tool']}: archive {c['archive']!r}  target {c['target']!r}")
+    var = p.get("var")
+    if var and var["changed_count"]:
+        print(f"Parameter file: {var['changed_count']} parameter(s) differ: "
+              f"{', '.join(var['changed'][:20])}{' ...' if var['changed_count'] > 20 else ''}")
+    g = p.get("git")
+    if g:
+        print(f"Git rehearsal: {'OK' if g['ok'] else 'FAILED'}; captured "
+              f"{g.get('captured_branch') or '(detached)'} @ {g.get('captured_head')}"
+              + (f"; target checkout @ {g['target_head']}" if g.get("target_head") else ""))
+        for s in g["steps"]:
+            print(f"  {s}")
+
+
+def cmd_restore_plan(a) -> int:
+    inv, inv_sha = load_inventory(a.inventory)
+    roots = {"config": Path(a.config), "home": Path(a.home), "system": Path(a.system_root)}
+    p = restore_plan(Path(a.archive), inv, inv_sha, roots, a.evidence_only,
+                     a.include_evidence, a.require_sidecar)
+    _print_plan(p)
+    if a.json:
+        Path(a.json).write_text(json.dumps(p, indent=2) + "\n")
+    if not p["verified"]:
+        return EXIT_FAIL
+    if p["git"] is not None and not p["git"]["ok"]:
+        return EXIT_FAIL
+    if a.expect_identical and any(e["action"] != "identical" for e in p["entries"]):
+        return EXIT_DIFF
+    return EXIT_OK
+
+
+# ------------------------------------------------------------------------ cli
+
+def build_parser() -> argparse.ArgumentParser:
+    ap = argparse.ArgumentParser(prog="lathe_backup.py", description=__doc__.split("\n\n")[0])
+    sub = ap.add_subparsers(dest="cmd", required=True)
+
+    c = sub.add_parser("capture", help="copy the inventory into a staging directory")
+    c.add_argument("--dest", required=True)
+    c.add_argument("--config", required=True, help="live checkout")
+    c.add_argument("--home", required=True)
+    c.add_argument("--system-root", default="/")
+    c.add_argument("--proc-root", default="/proc", help=argparse.SUPPRESS)
+    c.add_argument("--failed", action="append", help="name of a capture step the caller saw fail")
+    c.set_defaults(func=cmd_capture)
+
+    for name, fn, hlp in (("verify", cmd_verify, "verify an archive without extracting it"),
+                          ("restore-plan", cmd_restore_plan, "dry-run restore comparison")):
+        s = sub.add_parser(name, help=hlp)
+        s.add_argument("archive")
+        s.add_argument("--require-sidecar", action="store_true",
+                       help="fail when ARCHIVE.sha256 is absent")
+        s.add_argument("--json", help="also write the result as JSON to this path")
+        s.set_defaults(func=fn)
+        if name == "restore-plan":
+            s.add_argument("--config", required=True, help="target checkout")
+            s.add_argument("--home", required=True, help="target home directory")
+            s.add_argument("--system-root", default="/")
+            s.add_argument("--evidence-only", action="store_true",
+                           help="list an unverified archive's contents as evidence; exit stays 1")
+            s.add_argument("--include-evidence", action="store_true",
+                           help="also compare items kept only as evidence")
+            s.add_argument("--expect-identical", action="store_true",
+                           help="exit 3 unless every restorable file is identical (rehearsal check)")
+
+    for s in sub.choices.values():
+        s.add_argument("--inventory", default=str(DEFAULT_INVENTORY),
+                       help="reviewed inventory (default: beside this script)")
+    return ap
+
+
+def main(argv=None) -> int:
+    ap = build_parser()
+    a = ap.parse_args(argv)
+    try:
+        return a.func(a)
+    except UsageError as e:
+        print(f"error: {e}", file=sys.stderr)
+        return EXIT_USAGE
+    except (OSError, ValueError, RuntimeError) as e:
+        print(f"error: {e}", file=sys.stderr)
+        return EXIT_FAIL
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -46,15 +46,23 @@ Complete [readiness.md](readiness.md). Record the full D2 SHA, D3 venv evidence 
 
 Read [Network backup and restore](network.md) first. Use a local terminal as jacob. The script calls sudo for each saved wired keyfile. Never run the entire capture under sudo. Use private, encrypted external storage.
 
-After a normal LinuxCNC shutdown, verify the config path and the external mount. Run the staged script as jacob with explicit paths. The variables below refer to verified absolute paths.
+After a normal LinuxCNC shutdown, verify the config path and the external mount. Run the staged script as jacob with explicit paths. The variables below refer to verified absolute paths. Stage the whole `scripts/migration/` folder: the script needs `lathe_backup.py` and the reviewed `lathe-inventory.json` beside it. What it captures, and what each check means, is in [backup.md](backup.md).
 
 ~~~bash
 CONFIG_DIR="$HOME/linuxcnc/configs/industry-cam" bash "${CAPTURE_SCRIPT:?}" "${EXTERNAL_DIR:?}"
 ~~~
 
-Require exit 0. An archive ending in `-INCOMPLETE.tar.gz` or containing `evidence/NETWORK-CAPTURE-FAILED.txt` is recovery evidence only. Stop, correct the failure and repeat capture. An archive alone never authorizes erasure.
+Require exit 0. An archive ending in `-INCOMPLETE.tar.gz`, or containing `INCOMPLETE.txt` or any `evidence/*-FAILED.txt`, is recovery evidence only. Stop, correct the failure and repeat capture. An archive alone never authorizes erasure.
 
-Extract into an empty directory on separate storage. Check the [backup inventory](readiness.md) against the live files. Stop on omissions, unreadable files, unexplained differences or an incomplete baseline.
+Copy the tarball and its `.sha256` sidecar off the machine and record the digest separately. Verify the off-machine copy with the reviewed inventory, then dry-run a restore against the still-running system. Both must exit 0, and every restorable file must be `identical`:
+
+~~~bash
+/usr/bin/python3 -I scripts/migration/lathe_backup.py verify "${ARCHIVE:?}" --require-sidecar
+/usr/bin/python3 -I scripts/migration/lathe_backup.py restore-plan "$ARCHIVE" \
+    --config "$HOME/linuxcnc/configs/industry-cam" --home "$HOME" --include-evidence --expect-identical
+~~~
+
+The verifier proves the archive is whole. It cannot prove nothing else on the disk mattered: still check the [readiness inventory](readiness.md) against the live files. Stop on omissions, unreadable files, unexplained differences or an incomplete baseline.
 
 Run the [network verification](network.md) on the extracted copy. Require both profile UUIDs, matching keyfile hashes, and two identified Ethernet ports. Investigate warnings before imaging.
 
@@ -349,7 +357,7 @@ shop-hygiene items (`~/.linuxcncrc`, `~/.axis_preferences`, `~/.axisrc`). Do
 
 ### 6.1 Restore state into the verified phase 3.3 checkout
 
-With LinuxCNC down, verify D2 again. Restore the captured `industry-cam.var` and **live** `tool.tbl`. Compare their hashes before first launch. Reconcile INI, HAL, commissioning state and local programs against [the inventory](readiness.md). Record and review every difference. Restore the nine Desktop inputs at their original paths. Keep x-vernier disabled. Review [deployment safeguards](../DEPLOYMENT.md) before any launch.
+With LinuxCNC down, verify D2 again. Before restoring, run `lathe_backup.py restore-plan` against the new system and review every `differs`, `create` and conflict ([backup.md](backup.md)). Restore the captured `industry-cam.var` and **live** `tool.tbl`. Compare their hashes before first launch: a second `restore-plan` must report both `identical`, and its tool-table section must show no changed rows. Reconcile INI, HAL, commissioning state and local programs against [the inventory](readiness.md). Record and review every difference. Restore the nine Desktop inputs at their original paths. Keep x-vernier disabled. Review [deployment safeguards](../DEPLOYMENT.md) before any launch.
 
 ### 6.2 Create the Industry CAM venv
 

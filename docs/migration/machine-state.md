@@ -135,4 +135,11 @@ The archive's network/ directory holds NetworkManager Ethernet keyfiles, profile
 ## Capturing it
 
 [`scripts/migration/capture-lathe-state.sh`](../../scripts/migration/capture-lathe-state.sh)
-collects selected files and inventories. Non-network files can still be absent or fail to copy. Its Desktop and nc_files listings are partial. Compare the extracted contents to the source, including staged, ignored and untracked state. Follow the [readiness review](readiness.md) before signing off.
+captures the reviewed inventory in `lathe-inventory.json` with a SHA-256 for
+every file, the live checkout's complete git state (staged and unstaged binary
+diffs, untracked and relevant ignored files, a bundle of every ref), and the
+Desktop regression inputs named in `corpus.txt`. A missing, unreadable or
+changing mandatory file makes the archive INCOMPLETE and the script exit 1.
+Verify it and dry-run the restore with `lathe_backup.py`; see
+[backup.md](backup.md). Follow the [readiness review](readiness.md) before
+signing off.

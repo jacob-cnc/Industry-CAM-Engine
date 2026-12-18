@@ -16,6 +16,7 @@ The owner chose 2.9.10, retained Chrome, gh and mesaflash, and dropped VS Code a
 | [blockers.md](blockers.md) | What must be cleared first, and every open decision |
 | [versions.md](versions.md) | How far each layer goes, where the ceiling is, and the one place the newest version was measured and refused |
 | [D3 venv evidence](venv.md) | Runtime checks, regression comparison and remaining deployment requirements |
+| [State archive](backup.md) | What phase 1.1 captures, how to verify the archive off the machine, and the dry-run restore |
 | [Network backup and restore](network.md) | Capture both Ethernet profiles, verify the archive and match the NICs before restoring |
 | [machine-state.md](machine-state.md) | What this PC holds that a reinstall destroys, and what has to be rebuilt |
 | [`requirements-lathe-trixie.txt`](../../requirements-lathe-trixie.txt) | Reviewed D3 input for the dedicated venv |

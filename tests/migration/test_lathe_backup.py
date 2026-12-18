@@ -1,0 +1,828 @@
+"""Synthetic-fixture tests for the pre-migration state archive.
+
+scripts/migration/lathe_backup.py (inventory capture, verifier, dry-run restore
+plan) and capture-lathe-state.sh. Every machine, home directory, git checkout
+and network profile here is fabricated in a temporary directory; no real lathe
+data is read or written. Nothing here needs LinuxCNC, the venv or Qt.
+
+The contract under test, from docs/migration/:
+  * an incomplete capture keeps its evidence, is marked unmistakably, returns a
+    failing status, and can never pass the verifier;
+  * the verifier checks every byte and checks the archive against ITS OWN
+    reviewed inventory, not the archive's claims;
+  * the restore plan never writes to its target.
+"""
+
+from __future__ import annotations
+
+import gzip
+import hashlib
+import importlib.util
+import io
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tarfile
+from pathlib import Path
+
+import pytest
+
+REPO = Path(__file__).resolve().parents[2]
+MIG = REPO / "scripts" / "migration"
+SCRIPT = MIG / "lathe_backup.py"
+CAPTURE_SH = MIG / "capture-lathe-state.sh"
+OPERATOR_HOME = "/home/jacob"
+
+
+def _load():
+    spec = importlib.util.spec_from_file_location("lathe_backup", SCRIPT)
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules["lathe_backup"] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+
+lb = _load()
+
+pytestmark = pytest.mark.skipif(shutil.which("git") is None, reason="git is required")
+
+CORPUS = [
+    "/home/jacob/Desktop/CNC Program Files/Corner Break Test.json",
+    "/home/jacob/Desktop/CNC Program Files/Regenerated/GUI Conv Test (T4).json",
+]
+
+REPO_TOOL_TBL = (
+    "T1 P1 X+0.000500 Z+0.000000 D0.031400 I95.0 J175.0 Q3 ;boring\n"
+    "T4 P4 X+0.000000 Z+0.000000 D0.032000 I95.0 J175.0 Q2 ;CNMG\n"
+)
+LIVE_TOOL_TBL = (
+    "T1 P1 X+0.000500 Z+0.000000 D0.031400 I95.0 J175.0 Q3 ;boring\n"
+    "T4 P4 X+0.000000 Z+0.000000 D0.064000 I95.0 J175.0 Q2 ;VNMG\n"
+    "T5 P5 X+0.000000 Z+0.000000 D0.000000 I0.0 J0.0 Q3 ;groove\n"
+)
+
+
+def _git(cwd, *args):
+    subprocess.run(["git", *args], cwd=cwd, check=True, stdout=subprocess.DEVNULL,
+                   env=dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@e",
+                            GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@e",
+                            GIT_CONFIG_NOSYSTEM="1"))
+
+
+def _w(p: Path, data, mode=None):
+    p.parent.mkdir(parents=True, exist_ok=True)
+    if isinstance(data, str):
+        data = data.encode()
+    p.write_bytes(data)
+    if mode is not None:
+        p.chmod(mode)
+
+
+def make_machine(base: Path) -> dict:
+    """A fabricated controller: home, live checkout (git, dirty) and /etc."""
+    home, cfg, sysroot = base / "home", base / "home/linuxcnc/configs/industry-cam", base / "root"
+    _w(home / "7i96s_7i85sd.bin", bytes(range(256)) * 64)
+    _w(home / ".latency", "74097\n")
+    _w(home / ".axisrc", "# axisrc\n")
+    for p in CORPUS:
+        _w(lb.rebase(p, OPERATOR_HOME, home), json.dumps({"program": p}))
+    _w(home / "Desktop/CNC Program Files/other.json", "{}")
+    _w(home / "linuxcnc/nc_files/part.ngc", "G0 X1\nM2\n")
+    _w(home / ".convlathe/jobs/job1.json", "{}")
+    _w(home / ".config/IndustryCAM/run.conf", "[General]\nsingle_block=false\n")
+
+    _w(cfg / ".gitignore", "*.var\n*.var.bak\n.tool_tab_settings.json\n")
+    _w(cfg / "tool.tbl", REPO_TOOL_TBL)
+    _w(cfg / "industry-cam.ini", "[RS274NGC]\nPARAMETER_FILE = industry-cam.var\n")
+    _w(cfg / "industry-cam.hal", "loadrt hostmot2\n")
+    _w(cfg / "custom.hal", "# custom\n")
+    _w(cfg / "set-cpu-performance.sh", "#!/bin/bash\n", 0o755)
+    _w(cfg / "cpu-performance.service", "[Service]\n")
+    _w(cfg / "display_gui.sh", "#!/bin/bash\n", 0o755)
+    _w(cfg / "scripts/regression/corpus.txt",
+       "\n".join(CORPUS + ["scripts/regression/corpus/in-repo.json"]) + "\n")
+    _w(cfg / "session-notes/2026-12-01.md", "note\n")
+    _git(cfg, "init", "-q", "-b", "claude/red-button-via-gui")
+    _git(cfg, "add", "-A")
+    _git(cfg, "commit", "-q", "-m", "base")
+    # The live state that exists in no branch:
+    _w(cfg / "tool.tbl", LIVE_TOOL_TBL)                       # unstaged
+    _w(cfg / "custom.hal", "# custom\nnet extra a b\n")
+    _git(cfg, "add", "custom.hal")                             # staged
+    _w(cfg / "commissioning_state.json", '{"steps": {}}')      # untracked
+    _w(cfg / "industry-cam.var", "5220\t1.000000\n5221\t-0.250000\n")  # ignored
+    _w(cfg / ".tool_tab_settings.json", "{}")                 # ignored
+
+    _w(sysroot / "etc/systemd/system/cpu-performance.service", "[Service]\nExecStart=/usr/local/bin/x\n")
+    _w(sysroot / "etc/default/grub", 'GRUB_CMDLINE_LINUX_DEFAULT="quiet isolcpus=2,3"\n')
+    _w(sysroot / "etc/fstab", "UUID=x / ext4 defaults 0 1\n")
+    _w(sysroot / "etc/hostname", "lathe\n")
+    _w(sysroot / "etc/hosts", "127.0.0.1 localhost\n")
+    return {"home": home, "config": cfg, "system": sysroot}
+
+
+def fake_network(dest: Path):
+    """What capture_network() in the shell script leaves on success."""
+    net = dest / "network"
+    _w(net / "keyfiles/MESA.nmconnection", "[connection]\nuuid=1\n")
+    _w(net / "keyfiles/Shop.nmconnection", "[connection]\nuuid=2\n")
+    _w(net / "profile-map.tsv", "1\tmanual\tx\n2\tauto\ty\n")
+    _w(net / "ports/enp1s0.txt", "link/ether aa\n")
+    _w(net / "ports/enp2s0.txt", "link/ether bb\n")
+    sums = "".join(f"{hashlib.sha256((net / 'keyfiles' / n).read_bytes()).hexdigest()}  keyfiles/{n}\n"
+                   for n in ("MESA.nmconnection", "Shop.nmconnection"))
+    _w(net / "SHA256SUMS", sums)
+
+
+def capture(tmp: Path, m: dict, *extra, network=True, proc_root=None) -> tuple[int, Path]:
+    dest = tmp / "work" / "lathe-state-2026-12-18-000000"
+    dest.mkdir(parents=True)
+    if network:
+        fake_network(dest)
+    empty_proc = tmp / "proc"
+    empty_proc.mkdir(exist_ok=True)
+    rc = lb.main(["capture", "--dest", str(dest), "--config", str(m["config"]),
+                  "--home", str(m["home"]), "--system-root", str(m["system"]),
+                  "--proc-root", str(proc_root or empty_proc), *extra])
+    return rc, dest
+
+
+def pack(dest: Path, out: Path, sidecar=True) -> Path:
+    with tarfile.open(out, "w:gz") as tf:
+        tf.add(dest, arcname=dest.name)
+    if sidecar:
+        digest = hashlib.sha256(out.read_bytes()).hexdigest()
+        Path(str(out) + ".sha256").write_text(f"{digest}  {out.name}\n")
+    return out
+
+
+def verify(path: Path, *extra) -> int:
+    return lb.main(["verify", str(path), *extra])
+
+
+@pytest.fixture
+def machine(tmp_path):
+    return make_machine(tmp_path)
+
+
+@pytest.fixture
+def good(tmp_path, machine):
+    rc, dest = capture(tmp_path, machine)
+    assert rc == 0
+    return dest
+
+
+def manifest(dest: Path) -> dict:
+    return json.loads((dest / "manifest.json").read_text())
+
+
+def items(dest: Path) -> dict:
+    return {i["id"]: i for i in manifest(dest)["items"]}
+
+
+def failures(path: Path, **kw) -> list[str]:
+    inv, sha = lb.load_inventory(lb.DEFAULT_INVENTORY)
+    return lb.verify(path, inv, sha, **kw).failures
+
+
+def resum(dest: Path):
+    """Rewrite manifest digests and SHA256SUMS after tampering, so a test can
+    show that consistent-looking checksums alone do not make an archive pass."""
+    m = manifest(dest)
+    for f in m["files"]:
+        p = dest / f["path"]
+        f["sha256"] = hashlib.sha256(p.read_bytes()).hexdigest()
+        f["size"] = p.stat().st_size
+    mb = (json.dumps(m, indent=2) + "\n").encode()
+    (dest / "manifest.json").write_bytes(mb)
+    lines = [f"{f['sha256']}  {f['path']}\n" for f in m["files"]]
+    lines.append(f"{hashlib.sha256(mb).hexdigest()}  manifest.json\n")
+    (dest / "SHA256SUMS").write_text("".join(lines))
+
+
+# ------------------------------------------------------------------ inventory
+
+class TestInventory:
+    def test_reviewed_inventory_loads(self):
+        inv, sha = lb.load_inventory(lb.DEFAULT_INVENTORY)
+        assert len(sha) == 64 and inv["operator_home"] == OPERATOR_HOME
+
+    @pytest.mark.parametrize("iid", ["config.var", "config.tool-table", "config.ini", "config.hal",
+                                     "config.custom-hal", "home.firmware", "config.cpu-script",
+                                     "system.cpu-unit-installed", "config.corpus"])
+    def test_critical_state_is_mandatory(self, iid):
+        inv, _ = lb.load_inventory(lb.DEFAULT_INVENTORY)
+        item = {i["id"]: i for i in inv["items"]}[iid]
+        assert item["class"] == "mandatory"
+
+    def test_live_tables_restore_by_copy_not_from_repo(self):
+        inv, _ = lb.load_inventory(lb.DEFAULT_INVENTORY)
+        by = {i["id"]: i for i in inv["items"]}
+        assert by["config.tool-table"]["restore"] == "copy" and by["config.tool-table"]["critical"]
+        assert by["config.var"]["restore"] == "copy" and by["config.var"]["critical"]
+
+    @pytest.mark.parametrize("bad", [{"path": "../etc/passwd"}, {"path": "/etc/passwd"},
+                                     {"class": "nice-to-have"}, {"kind": "socket"},
+                                     {"exclude": ["../x"]},
+                                     {"root": "tmp"}, {"restore": "overwrite"}])
+    def test_invalid_inventory_rejected(self, tmp_path, bad):
+        inv = json.loads(lb.DEFAULT_INVENTORY.read_text())
+        inv["items"][0].update(bad)
+        p = tmp_path / "inv.json"
+        p.write_text(json.dumps(inv))
+        with pytest.raises(lb.UsageError):
+            lb.load_inventory(p)
+
+    def test_corpus_paths_take_only_absolute_lines(self):
+        text = "# c\n/home/jacob/a.json\nscripts/x.json\n\n  /home/jacob/b c.json \n"
+        assert lb.corpus_paths(text) == ["/home/jacob/a.json", "/home/jacob/b c.json"]
+
+    def test_real_corpus_has_nine_desktop_inputs(self):
+        paths = lb.corpus_paths((REPO / "scripts/regression/corpus.txt").read_text())
+        assert len(paths) == 9 and all(p.startswith(OPERATOR_HOME + "/Desktop/") for p in paths)
+
+
+# -------------------------------------------------------------------- capture
+
+class TestCapture:
+    def test_complete_capture_verifies(self, tmp_path, good):
+        m = manifest(good)
+        assert m["complete"] is True and m["incomplete_reasons"] == []
+        assert not (good / "INCOMPLETE.txt").exists()
+        assert failures(good) == []
+        tar = pack(good, tmp_path / f"{good.name}.tar.gz")
+        assert verify(tar, "--require-sidecar") == 0
+
+    def test_every_file_has_a_checksum(self, good):
+        m = manifest(good)
+        on_disk = {p.relative_to(good).as_posix() for p in good.rglob("*") if p.is_file()}
+        assert on_disk - {"manifest.json", "SHA256SUMS"} == {f["path"] for f in m["files"]}
+        for f in m["files"]:
+            assert hashlib.sha256((good / f["path"]).read_bytes()).hexdigest() == f["sha256"]
+
+    def test_live_tool_table_captured_not_repo(self, good):
+        it = items(good)["config.tool-table"]
+        assert it["status"] == "ok"
+        assert (good / "files/config/tool.tbl").read_text() == LIVE_TOOL_TBL
+
+    def test_git_state_in_no_branch_is_captured(self, good):
+        g = good / "git"
+        head = json.loads((g / "head.json").read_text())
+        assert head["branch"] == "claude/red-button-via-gui" and len(head["head"]) == 40
+        assert "net extra a b" in (g / "staged.diff").read_text()
+        assert "VNMG" in (g / "unstaged.diff").read_text()
+        assert (g / "untracked/commissioning_state.json").exists()
+        assert (g / "ignored/industry-cam.var").exists()
+        assert (g / "ignored/.tool_tab_settings.json").exists()
+        assert "industry-cam.var" in (g / "ignored.txt").read_text()
+        assert (g / "all-refs.bundle").stat().st_size > 0
+
+    def test_corpus_inputs_are_items(self, good):
+        it = items(good)
+        assert [it[f"corpus.{n:02d}"]["path"] for n in range(2)] == CORPUS
+        assert all(it[f"corpus.{n:02d}"]["status"] == "ok" for n in range(2))
+
+    def test_absent_conditional_is_recorded_not_fatal(self, tmp_path, machine):
+        shutil.rmtree(machine["home"] / ".convlathe")
+        rc, dest = capture(tmp_path, machine)
+        assert rc == 0 and items(dest)["home.convlathe"]["status"] == "absent"
+        assert failures(dest) == []
+
+    @pytest.mark.parametrize("rel,iid", [
+        ("config/tool.tbl", "config.tool-table"),
+        ("config/industry-cam.var", "config.var"),
+        ("home/7i96s_7i85sd.bin", "home.firmware"),
+        ("root/etc/systemd/system/cpu-performance.service", "system.cpu-unit-installed"),
+    ])
+    def test_missing_mandatory_is_incomplete(self, tmp_path, machine, rel, iid):
+        target = {"config": machine["config"], "home": machine["home"], "root": machine["system"]}
+        head, _, rest = rel.partition("/")
+        (target[head] / rest).unlink()
+        rc, dest = capture(tmp_path, machine)
+        assert rc == lb.EXIT_INCOMPLETE
+        assert items(dest)[iid]["status"] == "absent"
+        assert "INCOMPLETE" in (dest / "INCOMPLETE.txt").read_text()
+        # Everything else is still kept as evidence.
+        assert (dest / "files/config/industry-cam.ini").exists()
+        fails = failures(dest)
+        assert any(iid in f for f in fails) and any("INCOMPLETE" in f for f in fails)
+
+    def test_missing_corpus_input_is_incomplete(self, tmp_path, machine):
+        lb.rebase(CORPUS[1], OPERATOR_HOME, machine["home"]).unlink()
+        rc, dest = capture(tmp_path, machine)
+        assert rc == lb.EXIT_INCOMPLETE
+        assert items(dest)["corpus.01"]["status"] == "absent"
+
+    def _deny(self, monkeypatch, victim: Path):
+        real = lb._open_source
+
+        def opener(path):
+            if Path(path) == victim:
+                raise PermissionError(13, "Permission denied")
+            return real(path)
+        monkeypatch.setattr(lb, "_open_source", opener)
+
+    def test_unreadable_mandatory_is_incomplete(self, tmp_path, machine, monkeypatch):
+        self._deny(monkeypatch, machine["home"] / "7i96s_7i85sd.bin")
+        rc, dest = capture(tmp_path, machine)
+        assert rc == lb.EXIT_INCOMPLETE
+        assert items(dest)["home.firmware"]["status"] == "unreadable"
+        assert not (dest / "files/home/7i96s_7i85sd.bin").exists()
+
+    def test_unreadable_file_in_conditional_tree_is_incomplete(self, tmp_path, machine, monkeypatch):
+        self._deny(monkeypatch, machine["home"] / "linuxcnc/nc_files/part.ngc")
+        rc, dest = capture(tmp_path, machine)
+        assert rc == lb.EXIT_INCOMPLETE
+        assert items(dest)["home.nc-files"]["status"] == "partial"
+
+    def test_unreadable_optional_is_a_warning(self, tmp_path, machine, monkeypatch):
+        _w(machine["home"] / "autosave.halscope", "scope")
+        self._deny(monkeypatch, machine["home"] / "autosave.halscope")
+        rc, dest = capture(tmp_path, machine)
+        assert rc == 0
+        assert any("home.halscope" in w for w in manifest(dest)["warnings"])
+
+    def test_file_changing_during_copy_is_incomplete(self, tmp_path, machine, monkeypatch):
+        victim = machine["config"] / "industry-cam.var"
+        real = lb._open_source
+        calls = {"n": 0}
+
+        def opener(path):
+            if Path(path) == victim:
+                calls["n"] += 1
+                if calls["n"] == 2:
+                    return io.BytesIO(b"5220\t9.0\n")
+            return real(path)
+        monkeypatch.setattr(lb, "_open_source", opener)
+        rc, dest = capture(tmp_path, machine)
+        assert rc == lb.EXIT_INCOMPLETE and items(dest)["config.var"]["status"] == "changed"
+
+    def test_tree_over_limit_is_listed_not_copied(self, tmp_path, machine, monkeypatch):
+        inv = json.loads(lb.DEFAULT_INVENTORY.read_text())
+        for i in inv["items"]:
+            if i["id"] == "home.nc-files":
+                i["max_bytes"] = 4
+        p = tmp_path / "inv.json"
+        p.write_text(json.dumps(inv))
+        rc, dest = capture(tmp_path, machine, "--inventory", str(p))
+        assert rc == lb.EXIT_INCOMPLETE
+        assert items(dest)["home.nc-files"]["status"] == "too-large"
+        assert (dest / "evidence/too-large/home.nc-files.tsv").exists()
+        assert not (dest / "files/home/linuxcnc/nc_files/part.ngc").exists()
+
+    def test_symlink_in_tree_is_recorded_not_followed(self, tmp_path, machine):
+        os.symlink("/etc/shadow", machine["home"] / "linuxcnc/nc_files/escape")
+        rc, dest = capture(tmp_path, machine)
+        assert rc == 0
+        it = items(dest)["home.nc-files"]
+        assert it["symlinks"] == [{"path": str(machine["home"] / "linuxcnc/nc_files/escape"),
+                                   "target": "/etc/shadow"}]
+        assert not (dest / "files/home/linuxcnc/nc_files/escape").exists()
+
+    def test_whole_desktop_is_covered(self, tmp_path, machine):
+        _w(machine["home"] / "Desktop/new_part.ngc", "G0 X0\n")
+        _w(machine["home"] / "Desktop/Fixtures/jaw.json", "{}")
+        _w(machine["home"] / "Desktop/BACKUP linuxcnc/old.ini", "x")
+        rc, dest = capture(tmp_path, machine)
+        assert rc == 0
+        assert (dest / "files/home/Desktop/new_part.ngc").exists()
+        assert (dest / "files/home/Desktop/Fixtures/jaw.json").exists()
+        it = items(dest)
+        assert it["home.desktop-other"]["files"] == 2          # named folders excluded
+        assert it["home.desktop-backup"]["files"] == 1
+        assert it["home.desktop-programs"]["files"] == 3
+
+    def test_gui_logs_are_kept(self, tmp_path, machine):
+        for n in ("gmoccapy.log", "qtvcp.log", "gladevcp.log", ".machine_log_history"):
+            _w(machine["home"] / n, "log\n")
+        rc, dest = capture(tmp_path, machine)
+        assert rc == 0
+        for n in ("gmoccapy.log", "qtvcp.log", "gladevcp.log", ".machine_log_history"):
+            assert (dest / "files/home" / n).exists()
+
+    @pytest.mark.skipif(sys.platform != "linux", reason="needs a byte-name filesystem")
+    def test_non_utf8_name_is_named_and_incomplete(self, tmp_path, machine):
+        d = os.fsencode(machine["home"] / "linuxcnc/nc_files")
+        with open(os.path.join(d, b"caf\xe9.ngc"), "wb") as fh:
+            fh.write(b"G0\n")
+        rc, dest = capture(tmp_path, machine)
+        assert rc == lb.EXIT_INCOMPLETE
+        it = items(dest)["home.nc-files"]
+        assert it["status"] == "partial" and any("UTF-8" in d for d in it["detail"])
+        json.loads((dest / "manifest.json").read_text())       # still a valid manifest
+
+    def test_untracked_nested_repo_captured_whole(self, tmp_path, machine):
+        sub = machine["config"] / "helper"
+        _w(sub / "tool.py", "print(1)\n")
+        _git(sub, "init", "-q")
+        rc, dest = capture(tmp_path, machine)
+        assert rc == 0, manifest(dest)["incomplete_reasons"]
+        assert (dest / "git/untracked/helper/tool.py").exists()
+        assert (dest / "git/untracked/helper/.git/HEAD").exists()
+        assert any("helper/" in w for w in manifest(dest)["warnings"])
+
+    def test_ignored_symlink_is_recorded_not_fatal(self, tmp_path, machine):
+        (machine["config"] / ".gitignore").write_text("*.var\n*.var.bak\n.tool_tab_settings.json\n*.desktop\n")
+        os.symlink(machine["home"] / ".latency", machine["config"] / "industry-cam.desktop")
+        rc, dest = capture(tmp_path, machine)
+        assert rc == 0, manifest(dest)["incomplete_reasons"]
+        assert any("industry-cam.desktop" in w for w in manifest(dest)["warnings"])
+
+    def test_not_a_git_checkout_is_incomplete(self, tmp_path, machine):
+        shutil.rmtree(machine["config"] / ".git")
+        rc, dest = capture(tmp_path, machine)
+        assert rc == lb.EXIT_INCOMPLETE and items(dest)["git.state"]["status"] == "error"
+
+    def test_linuxcnc_running_is_incomplete(self, tmp_path, machine):
+        proc = tmp_path / "fakeproc"
+        _w(proc / "4242/comm", "milltask\n")
+        _w(proc / "1/comm", "systemd\n")
+        rc, dest = capture(tmp_path, machine, proc_root=proc)
+        assert rc == lb.EXIT_INCOMPLETE
+        assert manifest(dest)["linuxcnc_running"] == ["milltask"]
+
+    def test_caller_reported_network_failure_is_incomplete(self, tmp_path, machine):
+        rc, dest = capture(tmp_path, machine, "--failed", "network", network=False)
+        assert rc == lb.EXIT_INCOMPLETE
+        fails = failures(dest)
+        assert any("network capture FAILED" in f for f in fails)
+        assert any("profile-map.tsv" in f for f in fails)
+
+    def test_failure_marker_file_is_incomplete(self, tmp_path, machine):
+        dest = tmp_path / "work" / "lathe-state-x"
+        dest.mkdir(parents=True)
+        fake_network(dest)
+        _w(dest / "evidence/NETWORK-CAPTURE-FAILED.txt", "failed")
+        (tmp_path / "proc").mkdir()
+        rc = lb.main(["capture", "--dest", str(dest), "--config", str(machine["config"]),
+                      "--home", str(machine["home"]), "--system-root", str(machine["system"]),
+                      "--proc-root", str(tmp_path / "proc")])
+        assert rc == lb.EXIT_INCOMPLETE
+
+    def test_refuses_to_overwrite_a_manifest(self, tmp_path, machine, good):
+        assert lb.main(["capture", "--dest", str(good), "--config", str(machine["config"]),
+                        "--home", str(machine["home"])]) == lb.EXIT_USAGE
+
+    def test_sources_unchanged(self, tmp_path, machine):
+        def snap():
+            return {p: (p.read_bytes(), p.stat().st_mtime_ns) for p in tmp_path.rglob("*")
+                    if p.is_file() and ".git" not in p.parts}
+        before = snap()
+        capture(tmp_path, machine)
+        after = {p: v for p, v in snap().items() if p in before}
+        assert after == before
+
+
+# --------------------------------------------------------------------- verify
+
+class TestVerify:
+    def test_byte_flip_in_extracted_copy_fails(self, good):
+        p = good / "files/config/tool.tbl"
+        p.write_text(p.read_text().replace("VNMG", "CNMG"))
+        assert any("tool.tbl" in f and "SHA-256" in f for f in failures(good))
+
+    def test_truncated_tarball_fails(self, tmp_path, good):
+        tar = pack(good, tmp_path / "lathe-state-a.tar.gz", sidecar=False)
+        data = tar.read_bytes()
+        tar.write_bytes(data[: len(data) // 2])
+        fails = failures(tar)
+        assert any("damaged or truncated" in f or "cannot be opened" in f or "missing" in f
+                   for f in fails)
+        assert verify(tar) == 1
+
+    def test_corrupt_byte_in_tarball_fails(self, tmp_path, good):
+        tar = pack(good, tmp_path / "lathe-state-a.tar.gz")
+        data = bytearray(tar.read_bytes())
+        data[len(data) // 2] ^= 0xFF
+        tar.write_bytes(bytes(data))
+        fails = failures(tar)
+        assert fails and any("does not match" in f for f in fails)
+
+    def test_sidecar_mismatch_and_absence(self, tmp_path, good):
+        tar = pack(good, tmp_path / "lathe-state-a.tar.gz")
+        Path(str(tar) + ".sha256").write_text("0" * 64 + "  x\n")
+        assert any("does not match" in f for f in failures(tar))
+        Path(str(tar) + ".sha256").unlink()
+        assert failures(tar) == []
+        assert any("sha256" in f for f in failures(tar, require_sidecar=True))
+
+    def test_incomplete_name_fails(self, tmp_path, good):
+        tar = pack(good, tmp_path / "lathe-state-a-INCOMPLETE.tar.gz")
+        assert any("INCOMPLETE" in f for f in failures(tar))
+
+    def test_missing_manifest_fails(self, good):
+        (good / "manifest.json").unlink()
+        assert any("manifest.json is missing" in f for f in failures(good))
+
+    def test_extra_file_fails(self, good):
+        _w(good / "files/home/smuggled.txt", "x")
+        assert any("smuggled.txt" in f and "not in manifest" in f for f in failures(good))
+
+    def test_removed_file_fails(self, good):
+        (good / "files/home/.latency").unlink()
+        assert any(".latency" in f and "missing from archive" in f for f in failures(good))
+
+    def test_resummed_tamper_still_fails_on_inventory(self, good):
+        """Delete the tool table AND its manifest entries, then recompute every
+        checksum. The checksums agree; the verifier's own inventory does not."""
+        (good / "files/config/tool.tbl").unlink()
+        m = manifest(good)
+        m["files"] = [f for f in m["files"] if f["path"] != "files/config/tool.tbl"]
+        m["items"] = [i for i in m["items"] if i["id"] != "config.tool-table"]
+        (good / "manifest.json").write_text(json.dumps(m))
+        resum(good)
+        fails = failures(good)
+        assert fails == ["config.tool-table: required by the inventory but absent from the manifest"]
+
+    def test_status_ok_without_bytes_fails(self, good):
+        (good / "files/home/7i96s_7i85sd.bin").unlink()
+        m = manifest(good)
+        m["files"] = [f for f in m["files"] if not f["path"].endswith(".bin")]
+        (good / "manifest.json").write_text(json.dumps(m))
+        resum(good)
+        assert any("home.firmware" in f and "verified" in f for f in failures(good))
+
+    def test_incomplete_flag_cannot_be_flipped(self, tmp_path, machine):
+        (machine["config"] / "tool.tbl").unlink()
+        rc, dest = capture(tmp_path, machine)
+        assert rc == lb.EXIT_INCOMPLETE
+        m = manifest(dest)
+        m["complete"], m["incomplete_reasons"] = True, []
+        (dest / "manifest.json").write_text(json.dumps(m))
+        (dest / "INCOMPLETE.txt").unlink()
+        m["files"] = [f for f in m["files"] if f["path"] != "INCOMPLETE.txt"]
+        (dest / "manifest.json").write_text(json.dumps(m))
+        resum(dest)
+        assert any("config.tool-table" in f and "absent" in f for f in failures(dest))
+
+    def test_different_inventory_fails(self, tmp_path, good):
+        inv = json.loads(lb.DEFAULT_INVENTORY.read_text())
+        inv["description"] += " (edited)"
+        p = tmp_path / "inv2.json"
+        p.write_text(json.dumps(inv))
+        assert verify(good, "--inventory", str(p)) == 1
+
+    def test_corpus_mismatch_fails(self, good):
+        m = manifest(good)
+        for i in m["items"]:
+            if i["id"] == "corpus.01":
+                i["path"] = "/home/jacob/Desktop/other.json"
+        (good / "manifest.json").write_text(json.dumps(m))
+        resum(good)
+        assert any("corpus.01" in f and "corpus.txt names" in f for f in failures(good))
+
+    @pytest.mark.parametrize("kind", ["traversal", "absolute", "symlink", "second-top"])
+    def test_unsafe_members_fail(self, tmp_path, good, kind):
+        tar = pack(good, tmp_path / "lathe-state-a.tar.gz", sidecar=False)
+        evil = tmp_path / "lathe-state-evil.tar"
+        with tarfile.open(tar) as src, tarfile.open(evil, "w") as dst:
+            for mbr in src:
+                dst.addfile(mbr, src.extractfile(mbr) if mbr.isreg() else None)
+            ti = tarfile.TarInfo()
+            ti.size = 0
+            if kind == "traversal":
+                ti.name = f"{good.name}/../../etc/cron.d/x"
+            elif kind == "absolute":
+                ti.name = "/etc/cron.d/x"
+            elif kind == "symlink":
+                ti.name, ti.type, ti.linkname = f"{good.name}/files/home/link", tarfile.SYMTYPE, "/etc"
+            else:
+                ti.name = "other-top/x"
+            dst.addfile(ti, io.BytesIO(b""))
+        fails = failures(evil)
+        assert any(w in f for f in fails for w in ("unsafe", "regular file", "top directory"))
+
+    def test_network_hash_mismatch_fails(self, good):
+        p = good / "network/keyfiles/MESA.nmconnection"
+        p.write_text("[connection]\nuuid=1\naddress1=10.0.0.1/8\n")
+        resum(good)
+        assert any("MESA.nmconnection" in f and "network/SHA256SUMS" in f for f in failures(good))
+
+    def test_one_keyfile_fails(self, good):
+        (good / "network/keyfiles/Shop.nmconnection").unlink()
+        m = manifest(good)
+        m["files"] = [f for f in m["files"] if "Shop" not in f["path"]]
+        (good / "manifest.json").write_text(json.dumps(m))
+        resum(good)
+        assert any("keyfile" in f for f in failures(good))
+
+    def test_verify_never_prints_contents(self, tmp_path, good, capsys):
+        p = good / "network/keyfiles/MESA.nmconnection"
+        p.write_text("[wifi-security]\npsk=SECRET-PSK-VALUE\n")
+        verify(good)
+        out = capsys.readouterr()
+        assert "SECRET-PSK-VALUE" not in out.out + out.err
+
+
+# --------------------------------------------------------------- restore plan
+
+def plan(archive, roots, *extra):
+    inv, sha = lb.load_inventory(lb.DEFAULT_INVENTORY)
+    flags = {k: True for k in extra}
+    return lb.restore_plan(archive, inv, sha, roots, **flags)
+
+
+class TestRestorePlan:
+    def test_same_machine_is_identical_and_untouched(self, tmp_path, machine, good):
+        tar = pack(good, tmp_path / f"{good.name}.tar.gz")
+
+        def snap():
+            return {p: (p.read_bytes(), p.stat().st_mtime_ns, p.stat().st_mode)
+                    for p in machine["home"].rglob("*") if p.is_file()}
+        before = snap()
+        rc = lb.main(["restore-plan", str(tar), "--config", str(machine["config"]),
+                      "--home", str(machine["home"]), "--system-root", str(machine["system"]),
+                      "--expect-identical", "--require-sidecar"])
+        assert rc == 0
+        assert snap() == before
+
+    def test_git_rehearsal_reapplies_live_changes(self, tmp_path, machine, good):
+        p = plan(good, machine)
+        g = p["git"]
+        assert g["ok"], g["steps"]
+        assert g["captured_branch"] == "claude/red-button-via-gui"
+        assert g["target_head"] == g["captured_head"]
+
+    def test_fresh_target_plans_creates(self, tmp_path, good):
+        empty = {k: tmp_path / "new" / k for k in ("home", "config", "system")}
+        p = plan(good, empty)
+        acts = {e["target"]: e["action"] for e in p["entries"]}
+        assert acts[str(empty["config"] / "tool.tbl")] == "create"
+        assert acts[str(empty["home"] / "7i96s_7i85sd.bin")] == "create"
+        assert not (tmp_path / "new").exists()
+        assert p["tool_table"]["target_present"] is False
+
+    def test_repo_tool_table_on_target_is_flagged(self, tmp_path, machine, good):
+        (machine["config"] / "tool.tbl").write_text(REPO_TOOL_TBL)
+        p = plan(good, machine)
+        e = next(e for e in p["entries"] if e["item"] == "config.tool-table")
+        assert e["action"] == "differs" and e["critical"]
+        changed = {c["tool"]: c for c in p["tool_table"]["changed"]}
+        assert set(changed) == {4, 5}
+        assert "D0.064000" in changed[4]["archive"] and "D0.032000" in changed[4]["target"]
+        rc = lb.main(["restore-plan", str(good), "--config", str(machine["config"]),
+                      "--home", str(machine["home"]), "--system-root", str(machine["system"]),
+                      "--expect-identical"])
+        assert rc == lb.EXIT_DIFF
+
+    def test_offsets_diff_named_by_parameter(self, machine, good):
+        (machine["config"] / "industry-cam.var").write_text("5220\t1.000000\n5221\t0.000000\n")
+        p = plan(good, machine)
+        assert p["var"]["changed"] == ["5221"]
+
+    def test_symlink_target_is_a_conflict(self, tmp_path, machine, good):
+        fw = machine["home"] / "7i96s_7i85sd.bin"
+        fw.unlink()
+        fw.symlink_to(tmp_path / "elsewhere.bin")
+        p = plan(good, machine)
+        e = next(e for e in p["entries"] if e["item"] == "home.firmware")
+        assert e["action"] == "conflict-symlink"
+
+    def test_recorded_symlink_is_listed_and_not_identical(self, tmp_path, machine):
+        os.symlink("/srv/programs/a.ngc", machine["home"] / "linuxcnc/nc_files/a.ngc")
+        rc, dest = capture(tmp_path, machine)
+        assert rc == 0
+        p = plan(dest, machine)
+        e = [e for e in p["entries"] if e["action"] == "symlink-not-captured"]
+        assert len(e) == 1 and e[0]["link_target"] == "/srv/programs/a.ngc"
+        rc = lb.main(["restore-plan", str(dest), "--config", str(machine["config"]),
+                      "--home", str(machine["home"]), "--system-root", str(machine["system"]),
+                      "--expect-identical"])
+        assert rc == lb.EXIT_DIFF
+
+    def test_incomplete_archive_yields_no_plan(self, tmp_path, machine):
+        (machine["config"] / "tool.tbl").unlink()
+        rc, dest = capture(tmp_path, machine)
+        assert rc == lb.EXIT_INCOMPLETE
+        p = plan(dest, machine)
+        assert p["verified"] is False and p["entries"] == [] and p["git"] is None
+        args = ["restore-plan", str(dest), "--config", str(machine["config"]),
+                "--home", str(machine["home"]), "--system-root", str(machine["system"])]
+        assert lb.main(args) == 1
+        assert lb.main(args + ["--evidence-only"]) == 1
+        ev = plan(dest, machine, "evidence_only")
+        assert ev["evidence_only"] is True and ev["entries"]
+
+    def test_evidence_items_hidden_unless_asked(self, machine, good):
+        p = plan(good, machine)
+        assert not any(e["restore"] == "evidence" for e in p["entries"])
+        p = plan(good, machine, "include_evidence")
+        assert any(e["item"] == "home.latency" for e in p["entries"])
+
+
+# ------------------------------------------------- capture-lathe-state.sh e2e
+
+def _stub(bin_dir: Path, name: str, body: str):
+    _w(bin_dir / name, "#!/bin/bash\n" + body, 0o755)
+
+
+NMCLI_OK = r'''
+args="$*"
+case "$args" in
+  "-t -e no -f UUID,TYPE,FILENAME connection show")
+    echo "11111111-1111-1111-1111-111111111111:802-3-ethernet:/etc/NetworkManager/system-connections/MESA.nmconnection"
+    echo "22222222-2222-2222-2222-222222222222:802-3-ethernet:/etc/NetworkManager/system-connections/Shop.nmconnection" ;;
+  "-m multiline connection show uuid "*) echo "connection.id: x" ;;
+  "-g ipv4.method connection show uuid 1111"*) echo manual ;;
+  "-g ipv4.method connection show uuid 2222"*) echo auto ;;
+  "-g ipv4.addresses connection show uuid 1111"*) echo "192.168.1.1/24" ;;
+  "-g ipv4.addresses connection show uuid 2222"*) echo "" ;;
+  "-t -e no -f TYPE,DEVICE device status") printf 'ethernet:enp1s0\nethernet:enp2s0\nloopback:lo\n' ;;
+  "device show "*) echo "GENERAL.DEVICE: $3" ;;
+  *) echo "unexpected nmcli $args" >&2; exit 9 ;;
+esac
+'''
+
+
+def _run_capture_sh(tmp_path: Path, m: dict, bin_dir: Path) -> tuple[subprocess.CompletedProcess, Path]:
+    out = tmp_path / "out"
+    out.mkdir()
+    env = {
+        "PATH": f"{bin_dir}:/usr/sbin:/usr/bin:/sbin:/bin",
+        "HOME": str(m["home"]), "CONFIG_DIR": str(m["config"]),
+        "SYSTEM_ROOT": str(m["system"]), "LC_ALL": "C", "TMPDIR": str(tmp_path / "tmp"),
+        "GIT_CONFIG_NOSYSTEM": "1",
+    }
+    (tmp_path / "tmp").mkdir()
+    cmd = ["bash", str(CAPTURE_SH), str(out)]
+    if os.geteuid() == 0:
+        # The script refuses root by design. Run it as an unprivileged user.
+        runuser = shutil.which("runuser")
+        if runuser is None:
+            pytest.skip("running as root without runuser")
+        for p in [tmp_path, *tmp_path.parents]:
+            if p == Path("/"):
+                break
+            os.chmod(p, os.stat(p).st_mode | 0o011)
+        shutil.chown(tmp_path, "nobody")
+        for root, dirs, files in os.walk(tmp_path):
+            for n in dirs + files:
+                os.lchown(os.path.join(root, n), 65534, -1)
+        os.chmod(SCRIPT.parent, os.stat(SCRIPT.parent).st_mode | 0o005)
+        cmd = [runuser, "-u", "nobody", "--", "env", "-i",
+               *(f"{k}={v}" for k, v in env.items()), *cmd]
+        cp = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=300)
+    else:
+        cp = subprocess.run(cmd, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                            timeout=300)
+    return cp, out
+
+
+needs_unix_tools = pytest.mark.skipif(
+    not Path("/usr/bin/python3").exists() or shutil.which("sha256sum") is None,
+    reason="capture-lathe-state.sh needs /usr/bin/python3 and coreutils")
+
+
+@needs_unix_tools
+class TestCaptureScript:
+    def _fake_keyfiles(self, tmp_path: Path, bin_dir: Path):
+        kf = tmp_path / "nm"
+        _w(kf / "MESA.nmconnection", "[connection]\nuuid=11111111-1111-1111-1111-111111111111\n")
+        _w(kf / "Shop.nmconnection", "[connection]\nuuid=22222222-2222-2222-2222-222222222222\n")
+        # sudo /usr/bin/cat -- /etc/NetworkManager/system-connections/NAME
+        _stub(bin_dir, "sudo", f'exec cat -- "{kf}/${{3##*/}}"\n')
+        _stub(bin_dir, "nmcli", NMCLI_OK)
+        _stub(bin_dir, "ip", 'case "$1" in -details) echo "2: x: <UP> link/ether aa:bb" ;; *) echo ip ;; esac\n')
+        for t in ("ethtool", "tc"):
+            _stub(bin_dir, t, "echo ok\n")
+
+    def test_complete_run_passes_and_verifies(self, tmp_path):
+        m = make_machine(tmp_path / "m")
+        bin_dir = tmp_path / "bin"
+        self._fake_keyfiles(tmp_path, bin_dir)
+        cp, out = _run_capture_sh(tmp_path, m, bin_dir)
+        log = cp.stdout.decode() + cp.stderr.decode()
+        assert cp.returncode == 0, log
+        tars = sorted(out.glob("lathe-state-*.tar.gz"))
+        assert len(tars) == 1 and "INCOMPLETE" not in tars[0].name, log
+        assert Path(str(tars[0]) + ".sha256").exists()
+        assert "VERIFIED" in log
+        assert verify(tars[0], "--require-sidecar") == 0
+
+    def test_network_failure_keeps_evidence_marks_and_fails(self, tmp_path):
+        m = make_machine(tmp_path / "m")
+        bin_dir = tmp_path / "bin"
+        _stub(bin_dir, "nmcli", "exit 1\n")
+        cp, out = _run_capture_sh(tmp_path, m, bin_dir)
+        log = cp.stdout.decode() + cp.stderr.decode()
+        assert cp.returncode == 1, log
+        tars = sorted(out.glob("lathe-state-*-INCOMPLETE.tar.gz"))
+        assert len(tars) == 1, log
+        with tarfile.open(tars[0]) as tf:
+            names = tf.getnames()
+        top = names[0].split("/")[0]
+        assert f"{top}/evidence/NETWORK-CAPTURE-FAILED.txt" in names
+        assert f"{top}/INCOMPLETE.txt" in names
+        assert f"{top}/files/config/tool.tbl" in names          # evidence retained
+        assert verify(tars[0]) == 1
+
+    def test_missing_live_file_fails_the_script(self, tmp_path):
+        m = make_machine(tmp_path / "m")
+        (m["config"] / "industry-cam.var").unlink()
+        bin_dir = tmp_path / "bin"
+        self._fake_keyfiles(tmp_path, bin_dir)
+        cp, out = _run_capture_sh(tmp_path, m, bin_dir)
+        assert cp.returncode == 1
+        assert len(list(out.glob("lathe-state-*-INCOMPLETE.tar.gz"))) == 1

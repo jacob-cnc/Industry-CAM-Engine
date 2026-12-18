@@ -5,6 +5,16 @@
 # LinuxCNC shutdown. No machine settings are changed. sudo reads only the
 # saved NetworkManager Ethernet profiles. Treat the archive as confidential.
 #
+# What is captured is the reviewed inventory in lathe-inventory.json, copied by
+# lathe_backup.py with a per-file SHA-256 in manifest.json. Check the archive
+# off the machine with:
+#
+#   /usr/bin/python3 -I scripts/migration/lathe_backup.py verify ARCHIVE --require-sidecar
+#
+# Exit 0 only when everything mandatory was captured. Any failure still writes
+# the archive (named -INCOMPLETE, with INCOMPLETE.txt inside) and exits 1, and
+# the verifier rejects such an archive.
+#
 # It does NOT replace the full-disk image. The image is the rollback; this is the
 # record that tells you what to put back and in what state you found it.
 #
@@ -26,20 +36,21 @@ STAMP="$(date +%Y-%m-%d-%H%M%S)"
 WORK="$(mktemp -d)" || exit 1
 DEST="$WORK/lathe-state-$STAMP"
 CONFIG_DIR="${CONFIG_DIR:-$HOME/linuxcnc/configs/industry-cam}"
+SYSTEM_ROOT="${SYSTEM_ROOT:-/}"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)" || exit 1
+PY=/usr/bin/python3
+for f in lathe_backup.py lathe-inventory.json; do
+    if [ ! -f "$SCRIPT_DIR/$f" ]; then
+        echo "Missing $SCRIPT_DIR/$f - stage the whole scripts/migration folder." >&2
+        exit 1
+    fi
+done
 
 trap 'rm -rf "$WORK"' EXIT
 
-mkdir -p "$DEST"/{system,config,home,evidence} || exit 1
+mkdir -p "$DEST"/{system,evidence} || exit 1
 
 say() { printf '%s\n' "$*"; }
-grab() {  # grab <source> <destination-subdir>  - copies if it exists, notes if not
-    local src="$1" sub="$2"
-    if [ -e "$src" ]; then
-        cp -a "$src" "$DEST/$sub/" 2>/dev/null && say "  + $src"
-    else
-        say "  - $src (absent)" >> "$DEST/absent.txt"
-    fi
-}
 
 say "Capturing lathe PC state -> $DEST"
 
@@ -135,7 +146,7 @@ if ! capture_network; then
     say "FAILED network capture. Continuing so the rest is still saved." >&2
 fi
 
-say "[1/5] System facts"
+say "[1/4] System facts"
 {
     echo "# Captured $(date -Is) on $(hostname)"
     echo
@@ -190,19 +201,11 @@ dpkg --get-selections > "$DEST/system/dpkg-selections.txt" 2>&1
     done
 } > "$DEST/system/hal-modules.txt" 2>&1
 
-grab /etc/default/grub system
-grab /etc/apt/sources.list system
-grab /etc/apt/sources.list.d system
-grab /etc/udev/rules.d system
-grab /etc/systemd/system/cpu-performance.service system
-grab /etc/hostname system
-grab /etc/hosts system
-grab /etc/fstab system
 systemctl list-unit-files --state=enabled > "$DEST/system/enabled-units.txt" 2>&1
 id > "$DEST/system/user-groups.txt" 2>&1
 
 # ------------------------------------------------------------- python runtime
-say "[2/5] Python runtime"
+say "[2/4] Python runtime"
 {
     echo "## /usr/bin/python3"; /usr/bin/python3 -VV
     echo; echo "## pip --user freeze"
@@ -213,82 +216,59 @@ say "[2/5] Python runtime"
 print("PyQt5", PYQT_VERSION_STR, "Qt", QT_VERSION_STR)' \
     >> "$DEST/system/python.txt" 2>&1
 
-# ------------------------------------------------------- machine state + config
-say "[3/5] Machine state and LinuxCNC config"
-for f in industry-cam.var industry-cam.ini industry-cam.hal custom.hal postgui.hal \
-         tool.tbl industry-cam.var.bak; do
-    grab "$CONFIG_DIR/$f" config
-done
-if [ -d "$CONFIG_DIR/.git" ]; then
+# ----------------------------------------- inventory, git state and manifest
+say "[3/4] Reviewed inventory, git state, per-file checksums"
+mkdir -p "$DEST/evidence/tooling" || exit 1
+cp -- "$0" "$SCRIPT_DIR/lathe_backup.py" "$SCRIPT_DIR/lathe-inventory.json" \
+    "$DEST/evidence/tooling/" 2>/dev/null ||
+    say "WARNING: could not copy the capture tooling into the archive." >&2
+# Named, not copied: a listing of the Desktop as found, for the owner's review.
+{
+    echo "# Top of the Desktop as found. Inventory trees are copied; anything else"
+    echo "# here is the owner's call before the disk is overwritten."
+    find "$HOME/Desktop" -maxdepth 2 -printf '  %y %s %p\n' 2>/dev/null | sort -k3
+} > "$DEST/evidence/desktop-listing.txt" 2>&1
+CAPTURE_ARGS=()
+(( NET_FAILED )) && CAPTURE_ARGS+=(--failed network)
+"$PY" -I "$SCRIPT_DIR/lathe_backup.py" capture --dest "$DEST" --config "$CONFIG_DIR" \
+    --home "$HOME" --system-root "$SYSTEM_ROOT" "${CAPTURE_ARGS[@]}"
+CAPTURE_RC=$?
+if (( CAPTURE_RC != 0 && CAPTURE_RC != 2 )); then
     {
-        echo "## Live checkout: $CONFIG_DIR"
-        git -C "$CONFIG_DIR" status --short --branch
-        echo; echo "## HEAD"; git -C "$CONFIG_DIR" log --oneline -3
-        echo; echo "## Uncommitted diff (tracked files)"
-        git -C "$CONFIG_DIR" diff
-        echo; echo "## Untracked files - IN NO BRANCH, lost unless copied"
-        git -C "$CONFIG_DIR" ls-files --others --exclude-standard
-    } > "$DEST/config/git-state.txt" 2>&1
-    # The untracked files themselves, since no branch holds them.
-    git -C "$CONFIG_DIR" ls-files --others --exclude-standard -z 2>/dev/null \
-      | while IFS= read -r -d '' rel; do
-            mkdir -p "$DEST/config/untracked/$(dirname "$rel")"
-            cp -a "$CONFIG_DIR/$rel" "$DEST/config/untracked/$rel" 2>/dev/null
-        done
+        echo "INVENTORY CAPTURE FAILED (lathe_backup.py exit $CAPTURE_RC) at $(date -Is)."
+        echo "This archive is INCOMPLETE and has no trustworthy manifest."
+    } > "$DEST/evidence/INVENTORY-CAPTURE-FAILED.txt" 2>/dev/null
+    say "FAILED inventory capture. Packaging what exists as evidence." >&2
 fi
 
-# ------------------------------------------------------------------- home files
-say "[4/5] Home directory files"
-for f in .linuxcncrc .axis_preferences .axisrc .pncconf-preferences .latency \
-         autosave.halscope 7i96s_7i85sd.bin IO_Map_from_mesact; do
-    grab "$HOME/$f" home
-done
-for f in linuxcnc_debug.txt linuxcnc_print.txt gmoccapy.log qtvcp.log gladevcp.log \
-         .machine_log_history .axis_mdi_history; do
-    grab "$HOME/$f" evidence
-done
-# Named, not copied: these are large and the owner decides what of them matters.
-{
-    echo "# Directories to review by hand before the disk is overwritten."
-    echo "# Listed, deliberately NOT copied - too large, and the owner chooses."
-    for d in "$HOME/Desktop" "$HOME/linuxcnc/nc_files" \
-             "$HOME/linuxcnc/configs/industry-cam-backup-2026-05-17" \
-             "$HOME/linuxcnc/configs/industry-cam.pre-integration-2026-11-10"; do
-        [ -e "$d" ] || continue
-        printf '\n## %s  (%s)\n' "$d" "$(du -sh "$d" 2>/dev/null | cut -f1)"
-        find "$d" -maxdepth 2 -printf '  %y %p\n' 2>/dev/null | head -60
-    done
-} > "$DEST/home/review-by-hand.txt" 2>&1
-
-# ------------------------------------------------------------------ latency etc
-say "[5/5] Evidence"
-grab "$CONFIG_DIR/session-notes" evidence
-cp "$0" "$DEST/" 2>/dev/null
-
-# ------------------------------------------------------------------- manifest
-{
-    echo "# lathe-state-$STAMP"
-    echo "# Captured $(date -Is) by $(basename "$0"), read-only."
-    echo
-    find "$DEST" -type f -printf '%10s  %P\n' | sort -k2
-} > "$DEST/MANIFEST.txt"
-
+say "[4/4] Packaging"
 suffix=""
-if (( NET_FAILED )); then
+if (( NET_FAILED || CAPTURE_RC != 0 )); then
     suffix="-INCOMPLETE"
 fi
 TARBALL="$OUT_DIR/lathe-state-$STAMP$suffix.tar.gz"
 # Do not overwrite an earlier archive or follow an existing output symlink.
 if (set -C; tar -czf - -C "$WORK" "lathe-state-$STAMP" > "$TARBALL"); then
+    DIGEST="$(sha256sum "$TARBALL" | cut -d' ' -f1)"
+    printf '%s  %s\n' "$DIGEST" "$(basename "$TARBALL")" > "$TARBALL.sha256"
     say
     say "Wrote $TARBALL ($(du -h "$TARBALL" | cut -f1))"
-    say "SHA-256: $(sha256sum "$TARBALL" | cut -d' ' -f1)"
+    say "SHA-256: $DIGEST  (also in $(basename "$TARBALL").sha256 - record it OFF the machine)"
     say
     say "PRIVATE: contains network keyfiles. Verify the off-machine copy before reinstall."
     say "It is NOT the rollback - the full-disk image is. See docs/migration/procedure.md."
 else
     say "FAILED to write $TARBALL" >&2
     exit 1
+fi
+
+if (( CAPTURE_RC != 0 )); then
+    say >&2
+    say "=====================================================================" >&2
+    say "INCOMPLETE: required state was missing, unreadable or changed while" >&2
+    say "copying (see INCOMPLETE.txt in the archive and the list above). The" >&2
+    say "archive is evidence only and does NOT satisfy migration readiness." >&2
+    say "=====================================================================" >&2
 fi
 
 if [ "$NET_FAILED" -ne 0 ]; then
@@ -298,5 +278,12 @@ if [ "$NET_FAILED" -ne 0 ]; then
     say "anyway so nothing else is lost, but it is NOT sufficient to reinstall" >&2
     say "on. Fix the network capture and run this again. See network.md." >&2
     say "=====================================================================" >&2
+    exit 1
+fi
+(( CAPTURE_RC == 0 )) || exit 1
+
+# The archive must pass the same independent verifier the off-machine check uses.
+if ! "$PY" -I "$SCRIPT_DIR/lathe_backup.py" verify "$TARBALL" --require-sidecar; then
+    say "FAILED self-verification of $TARBALL. Do not rely on it." >&2
     exit 1
 fi
