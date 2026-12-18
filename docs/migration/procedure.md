@@ -215,13 +215,23 @@ shown this exact combination working: LinuxCNC 1:2.9.10 from the trixie suite
 with `linuxcnc` and `hal` importing on Python 3.13.5
 ([run 50174026885](https://github.com/jacob-cnc/Industry-CAM-Engine/actions/runs/50174026885)).
 
-### Do not re-add the old sources
+### Only two third-party sources carry forward
 
-The dead `linuxcnc.org buster` line, QtPyVCP and the openSUSE EtherLab
-repository have **nothing installed from them** on this machine. `mesact` is the
-only third-party package actually present, and it is a configuration generator,
-not runtime — its trixie availability is unchecked
-([blockers.md](blockers.md) D4). Table: [machine-state.md](machine-state.md).
+Decided by the owner, 2026-12-17. Add these, and nothing else:
+
+| Source | Why it earns its place |
+|---|---|
+| `dl.google.com/linux/chrome` | Kept |
+| `cli.github.com` | `gh`, which the Gate uses to record evidence |
+
+Dropped: the dead `linuxcnc.org buster` line, QtPyVCP and openSUSE EtherLab
+(nothing installed from any of them), **VS Code**, and **`mesact`** — a
+configuration generator, not runtime, whose trixie availability therefore no
+longer needs checking. `~/IO_Map_from_mesact` is still kept as a record, and
+mesact can be reinstalled on the day a config genuinely needs regenerating.
+
+**`mesaflash` is not `mesact`.** It comes from Debian, it stays, and phase 7.7
+uses it to talk to the 7i96s. Table: [machine-state.md](machine-state.md).
 
 ### Rebuild the realtime component
 
@@ -242,10 +252,13 @@ the INI, so the module is loaded only when the owner enables them.
 ## Phase 5 — Mesa tools, fonts, desktop
 
 ~~~sh
-sudo apt install mesaflash hostmot2-firmware-all
+sudo apt install mesaflash hostmot2-firmware-all          # NOT mesact - dropped
 sudo apt install fonts-jetbrains-mono fonts-inter fonts-dejavu-core
 sudo apt install openssh-server git
 ~~~
+
+Chrome and `gh` come from their own sources (phase 4). VS Code does not come
+back.
 
 Record the versions trixie gives — CI saw `fonts-jetbrains-mono 2.304+ds-5`,
 `fonts-inter 4.1+ds-1`, `fonts-dejavu-core 2.37-8`, and the layout tests passed

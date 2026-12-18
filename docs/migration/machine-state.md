@@ -74,7 +74,7 @@ are not in any branch and are lost unless copied.
 | Kernel pinning | `apt-mark showhold` returns `linux-image-6.1.0-30-rt-amd64` and `linux-headers-6.1.0-30-rt-amd64`; `linux-image-rt-amd64` is `not-installed` | **Both halves of the frozen kernel.** The metapackage was never installed *and* the versioned image is held. Install the metapackage and leave it unheld. |
 | `99-logibolt-reset.rules` | `/etc/udev/rules.d/` | **Cannot fire as written** (relative `RUN` path, and it names `/usr/bin/usb_modeswitch` where the binary is `/usr/sbin/`). Fix it or drop it; do not copy the fault forward. |
 | `70-persistent-cd.rules` | `/etc/udev/rules.d/` | Distro-generated. Let Debian 13 make its own. |
-| `mesact` 2.1.8 + `~/.local/lib/libmesact` | From `gnipsel.com/mesact`, the only third-party repo with anything installed from it | Configuration generator, not runtime. Trixie availability unchecked — [blockers.md](blockers.md) D4. |
+| `mesact` 2.1.8 + `~/.local/lib/libmesact` | From `gnipsel.com/mesact`, the only third-party repo with anything installed from it | **Dropped** (owner, 2026-12-17). Configuration generator, not runtime. `~/IO_Map_from_mesact` is kept as a record; reinstall mesact only if a config needs regenerating. |
 
 ## Boot arguments and tuning, already derived for this machine
 
@@ -118,10 +118,14 @@ from them. Carry forward only what earns its place.
 | `linuxcnc.org buster base` | nothing | **No — dead line, delete** |
 | `repository.qtpyvcp.com develop` | **nothing** | No |
 | `download.opensuse.org .../Debian_12/` (EtherLab) | **nothing** (no EtherCAT packages present) | No — and there is no trixie path at that URL |
-| `gnipsel.com/mesact` | `mesact` 2.1.8 | Decision — D4 |
-| `cli.github.com` | `gh` | Optional; the Gate uses it |
-| `packages.microsoft.com/repos/code` | VS Code | Owner's call |
-| `dl.google.com/linux/chrome` | Chrome | Owner's call |
+| `gnipsel.com/mesact` | `mesact` 2.1.8 | **No** (owner, 2026-12-17) |
+| `cli.github.com` | `gh` | Yes — the Gate uses it |
+| `packages.microsoft.com/repos/code` | VS Code | **No** (owner, 2026-12-17) |
+| `dl.google.com/linux/chrome` | Chrome | **Yes** (owner, 2026-12-17) |
+
+So **two** of the eight third-party sources carry forward: Chrome and
+`cli.github.com`. Everything else is dropped — five because nothing is installed
+from them, and `mesact` by decision.
 
 Note the bookworm LinuxCNC line is signed by the 2008 DSA key
 `EEDD0D29F81DCAA0D258661F3CB9FD148F374FEF`. Debian 13's apt verifies with

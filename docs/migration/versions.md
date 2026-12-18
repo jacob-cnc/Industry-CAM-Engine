@@ -117,6 +117,8 @@ Two things that scoping turned up, both of which change how it should be done:
 | PyQt6 | A GUI port, unrelated to the OS. The GUI, its layout tests and its pixel budgets are all PyQt5. |
 | build123d 0.14 / OCCT 8.0 | Measured; see above. |
 | QtPyVCP, openSUSE EtherLab | Nothing installed from either on this machine. |
+| `mesact` | Dropped by decision (owner, 2026-12-17): a configuration generator, not runtime. `mesaflash` stays. |
+| VS Code | Dropped by decision (owner, 2026-12-17). Chrome stays. |
 | VTK | Leaves the tree with build123d 0.11's `cadquery-ocp-novtk`. A large, fragile wheel gone. |
 
 ## Re-checking the ceilings
