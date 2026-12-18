@@ -34,8 +34,8 @@ PY
 
 # ---------------------------------------------------------------- the VM
 # Two NICs on PCIe root ports, so the guest names them enp1s0 / enp2s0 as on
-# the lathe: enp1s0 = Mesa link (no outside world; 192.168.1.0/24, the slirp
-# host answers as .121), enp2s0 = shop LAN (DHCP; internet only when allowed).
+# the lathe: enp1s0 = Mesa link (no outside world; 192.168.1.0/24; nothing
+# answers at .121, so launch_gui.sh takes its offline path), enp2s0 = shop LAN (DHCP; internet only when allowed).
 # Disks are virtio-blk on the root bus in the order given: vda, vdb, ...
 VM_PID="$W/vm/qemu.pid"
 VM_EXTRA=()   # extra qemu arguments for the next vm_start (installer kernel, cdrom)
@@ -54,7 +54,7 @@ vm_start() {   # vm_start NAME OVMF_VARS LAN(online|offline) DISK [DISK...]
         -drive if=pflash,format=raw,file="$vars" \
         -device pcie-root-port,id=rp1,bus=pcie.0,chassis=1,addr=0x10 \
         -device pcie-root-port,id=rp2,bus=pcie.0,chassis=2,addr=0x11 \
-        -netdev user,id=mesa,restrict=on,net=192.168.1.0/24,host=192.168.1.121,dhcpstart=192.168.1.200 \
+        -netdev user,id=mesa,restrict=on,net=192.168.1.0/24,host=192.168.1.254,dhcpstart=192.168.1.200 \
         -device virtio-net-pci,netdev=mesa,bus=rp1,mac=52:54:00:00:01:01 \
         -netdev "user,id=shop,restrict=$restrict,hostfwd=tcp:127.0.0.1:$SSHPORT-:22" \
         -device virtio-net-pci,netdev=shop,bus=rp2,mac=52:54:00:00:02:02 \

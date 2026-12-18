@@ -245,7 +245,10 @@ migrate)   # phases 3-7 on the real reinstalled disk, offline
     run phase3.4-7.1-7.4-checks after-reboot
     run phase4-halcompile halcompile
     run phase5-6.1-restore restore-apply
-    run phase6.2-venv venv
+    run phase6.2-venv venv || true
+    if ! vssh "test -e /home/jacob/.venvs/industry-cam/industry-cam-runtime.json"; then
+        run phase6.2-venv-after-workaround venv --after-workaround
+    fi
     run phase6.3-verify verify
     run phase6.4-suite suite
     run phase7.5-gui gui
@@ -262,7 +265,7 @@ rollback)   # the rollback: restore the phase 1.3 image to a SPARE disk, boot it
     qemu-img create -q -f qcow2 spare.qcow2 32G
     # Zero runs are not stored in the qcow2 (the image is mostly zeros); every
     # byte is still written and compared through the block device.
-    sudo qemu-nbd --connect=/dev/nbd1 -f qcow2 --detect-zeroes=unmap --discard=unmap spare.qcow2; sleep 2
+    sudo qemu-nbd --connect=/dev/nbd1 -f qcow2 --discard=unmap --detect-zeroes=unmap spare.qcow2; sleep 2
     timed rollback-write-image bash -c "set -o pipefail; gzip -dc '$d/disk.img.gz' | sudo dd of=/dev/nbd1 bs=16M iflag=fullblock conv=fsync status=none"
     timed rollback-verify-image bash -c "set -o pipefail; gzip -dc '$d/disk.img.gz' | sudo cmp - /dev/nbd1"
     sudo qemu-nbd --disconnect /dev/nbd1

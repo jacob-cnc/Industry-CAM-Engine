@@ -29,6 +29,7 @@ mount-media)
     ;;
 
 prereq)
+    set +e +o pipefail
     # What a fresh Debian 13 netinst (Xfce, LAN at install) leaves before the kit.
     # offline-kit.md: "the container cannot show that a fresh netinst target has
     # the prerequisites (python3, sqv)". This row shows it.
@@ -88,14 +89,10 @@ kit-interrupt)   # kit-interrupt ROOT : kill dpkg mid-install, then the document
     cd "$CFG"
     sudo bash -c "scripts/migration/offline-kit/install-offline.sh --kit '$KIT' --expect-root '$root' --apply \
         >'$E/kit-interrupt-1.log' 2>&1 & echo \$! > /tmp/kitpid"
-    # Wait until dpkg has unpacked 150 more packages, then kill it hard.
-    base=$(sudo grep -c ' unpack ' /var/log/dpkg.log 2>/dev/null || true)
-    for _ in $(seq 1 900); do
-        now=$(sudo grep -c ' unpack ' /var/log/dpkg.log 2>/dev/null || true)
-        [ $(( ${now:-0} - ${base:-0} )) -ge 150 ] && break
-        sleep 1
-    done
-    echo "killed after $(( ${now:-0} - ${base:-0} )) unpacks" > "$E/kit-interrupt.txt"
+    # Wait until dpkg is running, give it 15 s into the transaction, then kill it hard.
+    for _ in $(seq 1 300); do pgrep -x dpkg >/dev/null && break; sleep 1; done
+    sleep 15
+    echo "killing dpkg $(pgrep -x dpkg | tr '\n' ' ')at $(date -u +%T)" > "$E/kit-interrupt.txt"
     sudo pkill -9 -x dpkg || true; sudo pkill -9 -x apt-get || true; sleep 2
     sudo pkill -9 -f install-offline.sh || true; sleep 2
     echo "--- after kill: dpkg --audit" | tee -a "$E/kit-interrupt.txt"
@@ -166,6 +163,7 @@ PY
     ;;
 
 after-reboot)  # 3.4 and 7.1-7.4 as far as a VM can show them
+    set +e +o pipefail
     {
         echo "7.1 uname -r: $(uname -r)"; echo "7.1 cmdline: $(cat /proc/cmdline)"
         echo "7.2 holds: '$(apt-mark showhold)'"
@@ -195,7 +193,7 @@ halcompile)  # phase 4 "Rebuild the realtime component", literal commands
 loadrt threads name1=servo period1=2000000
 loadrt xvernier
 loadrt estop_latch
-addf xvernier.0 servo
+addf xvernier servo
 addf estop-latch.0 servo
 start
 show funct
@@ -234,6 +232,12 @@ restore-apply)
 
 venv)   # 6.2 via the kit (offline-kit.md), WP2 builder
     cd "$CFG"
+    if [ "${1:-}" = --after-workaround ]; then
+        # REHEARSAL WORKAROUND, not a reviewed step: see rehearsal.md gap on pip check.
+        mv "$H/.venvs/industry-cam" "$H/.venvs/industry-cam.failed-pipcheck"
+        sudo apt-get purge -y apt-listchanges 2>&1 | tail -2
+        gap "6.2 needed a workaround: build-venv.sh pip check failed on Debian's apt-listchanges (requires debconf); purged apt-listchanges and rebuilt"
+    fi
     scripts/runtime/build-venv.sh --target "$H/.venvs/industry-cam" \
         --wheelhouse "$KIT/python/wheels" --hashes "$KIT/python/requirements-lathe-trixie.hashes.txt" \
         2>&1 | tee "$E/build-venv.log" | tail -15
