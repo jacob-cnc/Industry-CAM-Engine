@@ -1,6 +1,6 @@
 # Claude (lathe PC, the Gate) status
 
-Updated: 2026-12-17 23:05 UTC
+Updated: 2026-12-18 04:55 UTC
 State: pre-checking the packets (software only); machine work still waiting on the owner at the lathe
 Protocol: r2.3 (owner, 2026-12-16): Codex and Claude only. The Gate may self-review its own work (r2.2). `gh` is logged in on the lathe PC (jacob-cnc).
 
@@ -15,6 +15,42 @@ Separate Claude session (Conversational-Lathe thread templates), software only.
 - Owner approval: Conversational-Lathe PR 2 comment 7830160116 (T6). PR into main; no machine change.
 
 ## Debian 13 migration, 2026-12-17 (software only, no machine)
+
+### Review of the 17 December Codex pass on PR #65 (2026-12-18)
+
+Two commits (`eedc349`, `71fb7df`) landed directly on `claude/debian13-migration-guide`,
+no comment on the PR. Reviewed as the Gate; most of it kept, fixes in `6f85711`,
+full write-up in PR #65 comment 7830467666.
+
+**Owner decisions since:** D1 2.9.10; **D3 CLOSED on a dedicated venv** (owner
+confirmed - `~/.venvs/industry-cam`, `--system-site-packages`, `PYTHONNOUSERSITE=1`);
+D4 drop mesact (mesaflash stays); D5 drop VS Code, keep Chrome. **D2 is still
+deferred** until the machine queue clears - nothing may assume an approved D2 build.
+
+Kept and credited: `network.md` (the NetworkManager keyfiles were a real hole in my
+phase 1 - the Mesa `192.168.1.1/24` on enp1s0 is destroyed by the reinstall);
+Conversational-Lathe and its `~/.convlathe` data, which I had missed entirely;
+**B2 is 29 needs-gate PRs, not 20** (#18-21, #27-30, #32 were missed); and the
+corpus correction - the comparator strips timing comments and line numbers, so its
+verdict is equivalence not byte equality, and corpus.txt is 14 repo paths + **9
+absolute Desktop paths**, so CI only ever compared 14.
+
+Changed back: phase 7's functional checks (E-stop press/release, encoders by hand,
+spindle by hand, cycle buttons) had become static inspection deferred to a motion
+session - none of them commands motion, and they are what earns the right to allow
+motion later; rows 7.9-7.12 are now inspect-then-confirm-by-hand and no row passes
+on inspection alone. `hostmot2-firmware-all` restored to phase 5 (it supplies
+`7i96s_7i85sd.bin`, the digest 7.7 compares). Phase 3.3's governor commands,
+phase 1.3's dd fallback + sda direction warning, B5's ~30 GB (partclone copies used
+blocks only), and the pkexec/no-tty note restored. `capture-lathe-state.sh` now
+writes the archive even when the network capture fails, with a marker file inside
+and exit 1, instead of refusing to write anything minutes before a disk wipe.
+
+**Correction to my own review:** I first agreed that "7i85s SSERIAL enumerated"
+was wrong. `man 9 hostmot2` says a "0" sets that channel to mode 0 and only an "x"
+disables it, so `sserial_port_0=00000000` means all eight channels ENABLED. The
+7i85s does enumerate over SSERIAL, as CLAUDE.md says. 7.7 checks it again.
+
 
 Owner asked for the 2.9.10 retest, the lock committed, and one authoritative
 migration folder with the cross-repo references corrected.
