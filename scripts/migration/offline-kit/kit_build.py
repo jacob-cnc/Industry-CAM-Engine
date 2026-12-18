@@ -314,7 +314,7 @@ def copy_reference(spec: dict, repo_root: Path, kit: Path, spec_path: Path) -> N
         shutil.copy2(src, dst)
     tools = kit / "tools"
     tools.mkdir()
-    for name in ("verify_kit.py", "install-offline.sh", "install-venv-offline.sh",
+    for name in ("verify_kit.py", "apt_check.py", "install-offline.sh", "install-venv-offline.sh",
                  "kit_build.py", "build-kit.sh", "acquire.sh", "00-linuxcnc-pin.pref"):
         shutil.copy2(HERE / name, tools / name)
     groups = kit / "apt/groups"

@@ -51,10 +51,24 @@ step "3. install-offline.sh: simulate, then apply ($groups)"
 bash "$tools/install-offline.sh" --kit "$kit" --expect-root "$root" --groups "$groups"
 bash "$tools/install-offline.sh" --kit "$kit" --expect-root "$root" --groups "$groups" --apply
 
-step "4. re-run is idempotent"
+step "4. re-run changes nothing"
 bash "$tools/install-offline.sh" --kit "$kit" --expect-root "$root" --groups "$groups" --apply >/tmp/rerun.log 2>&1 \
     || { tail -40 /tmp/rerun.log; exit 1; }
-grep -E '0 upgraded, 0 newly installed|install-offline: PASS' /tmp/rerun.log
+apply_log=$(ls -t /var/log/industry-cam-offline-kit/apply-*.txt | head -1)
+python3 -I "$tools/apt_check.py" --status 0 --output "$apply_log" --expect-noop
+grep -c '^Inst ' "/var/log/industry-cam-offline-kit/$(ls -t /var/log/industry-cam-offline-kit | grep '^simulate-' | head -1)" \
+    | grep -qx 0 || { echo "re-run simulation still wanted to install something"; exit 1; }
+tail -1 /tmp/rerun.log
+
+step "4b. a kit with one stray file is refused before anything is read from it"
+cp -a "$kit" /tmp/kit-extra
+echo stray >/tmp/kit-extra/apt/repo/pool/stray.deb
+if bash "$tools/install-offline.sh" --kit /tmp/kit-extra --expect-root "$root" --groups core >/tmp/extra.log 2>&1; then
+    echo "installer accepted a kit with an extra file"; exit 1
+fi
+grep -E 'present but not listed|install-offline: FAIL' /tmp/extra.log
+rm -rf /tmp/kit-extra
+test -z "$(ls -A /var/local/industry-cam-offline-kit)" || { echo "refused run left a snapshot behind"; exit 1; }
 
 step "5. installed platform"
 dpkg-query -W -f='${Package} ${Version}\n' linuxcnc-uspace linuxcnc-uspace-dev python3 python3-pyqt5 \

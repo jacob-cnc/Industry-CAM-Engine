@@ -7,26 +7,26 @@
 # Run from the APPROVED CHECKOUT (procedure.md phase 3.3), as root, on the
 # freshly installed Debian 13 system, with LinuxCNC not running.
 #
-# Without --apply it verifies the kit and SIMULATES the transaction (apt-get -s),
-# changing nothing but a log file. With --apply it:
-#   1. verifies the kit again (verify_kit.py from this checkout, anchored);
-#   2. copies the local repository to /var/local/industry-cam-offline-kit/<root>
-#      and re-checks every copied file against the kit's SHA256SUMS;
-#   3. installs the LinuxCNC pin, the three third-party keyrings and their
-#      sources (for ONLINE use later; they are not used by this run);
-#   4. runs apt-get install against the kit repository ONLY (separate source
-#      list and list directory, so apt cannot reach for the network);
-#   5. checks the result: dpkg --audit empty, no held packages, every requested
-#      package "install ok installed", linuxcnc-uspace exactly 1:2.9.10, and
-#      linuxcnc, hal and PyQt5 importing from /usr/lib/python3/dist-packages.
+# Every run first copies the WHOLE kit into a fresh private directory and
+# verifies that copy (verify_kit.py from this checkout, anchored to the root
+# digest given here). Everything after that - the package groups, the apt
+# repository, keyrings, pin and sources - is read from the verified copy only,
+# never from the medium again.
+#
+# Without --apply it simulates (apt-get -s) and changes nothing but a log. With
+# --apply it simulates, then installs the pin, keyrings and third-party sources
+# (for ONLINE use later; this run does not use them), then installs with
+# apt-get --no-remove against the verified copy ONLY: its own source list,
+# list directory and preferences, and trusted=yes scoped to that one temporary
+# source. Both the simulation and the real run fail on a solver failure or on
+# any removal. Then it checks dpkg --audit, holds, every requested package,
+# linuxcnc-uspace = 1:2.9.10, and that linuxcnc, hal, _hal and PyQt5 load from
+# /usr/lib/python3/dist-packages.
 #
 # It does not touch GRUB arguments, NetworkManager, the tuning service, the
-# checkout, tool.tbl, industry-cam.var or any user data: those are separate,
-# reviewed phases of procedure.md. It does not create the Python venv: run
-# install-venv-offline.sh as the operator afterwards.
-#
-# Re-running is safe. If a previous run was interrupted, dpkg --audit reports it
-# and this script stops with the recovery command rather than guessing.
+# checkout, tool.tbl, industry-cam.var or any user data. It does not create the
+# Python venv. Re-running is safe; an interrupted dpkg state stops it with the
+# recovery command.
 set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -50,6 +50,7 @@ logdir=/var/log/industry-cam-offline-kit
 fail() { echo "install-offline: FAIL: $*" >&2; exit 1; }
 
 [ "$(id -u)" = 0 ] || fail "run as root (sudo)"
+umask 022
 mkdir -p "$logdir"
 log="$logdir/install-$stamp.log"
 exec > >(tee -a "$log") 2>&1
@@ -65,7 +66,7 @@ for c in /proc/[0-9]*/comm; do
 done
 [ "$(cut -d. -f1 /etc/debian_version)" = 13 ] || fail "this is not Debian 13 ($(cat /etc/debian_version))"
 [ "$(dpkg --print-architecture)" = amd64 ] || fail "not amd64"
-command -v python3 >/dev/null || fail "/usr/bin/python3 is missing; see docs/migration/offline-kit.md (bootstrap)"
+command -v python3 >/dev/null || fail "/usr/bin/python3 is missing; see docs/migration/offline-kit.md"
 command -v sqv >/dev/null || fail "sqv is missing (apt depends on it on Debian 13)"
 audit=$(dpkg --audit 2>&1 || true)
 if [ -n "$audit" ]; then
@@ -73,41 +74,40 @@ if [ -n "$audit" ]; then
     fail "dpkg reports unfinished packages. Recover with: dpkg --configure -a, then re-run this script"
 fi
 
-# --- 1. verify ------------------------------------------------------------
-python3 -I "$here/verify_kit.py" --kit "$kit" --expect-root "$root" --require-anchor \
-    --json "$logdir/verify-$stamp.json" || fail "kit verification failed; nothing was changed"
+# --- 1. private snapshot of the whole kit, then verify THAT copy -----------
+base=/var/local/industry-cam-offline-kit
+install -d -o root -g root -m 0700 "$base"
+need=$(du -sk "$kit" | cut -f1)
+free=$(df -Pk "$base" | awk 'NR==2{print $4}')
+[ "$free" -gt $((need + 1048576)) ] || fail "not enough space in $base: need ${need} KiB + 1 GiB, have ${free} KiB"
+snap=$(mktemp -d "$base/run-$stamp-XXXXXX")
+tmp=""
+keep_snap=0
+cleanup() { [ "$keep_snap" = 1 ] || rm -rf "$snap"; [ -z "$tmp" ] || rm -rf "$tmp"; }
+trap cleanup EXIT
+mkdir "$snap/kit"
+cp -a --no-preserve=ownership "$kit/." "$snap/kit/"
+chown -R root:root "$snap"
+python3 -I "$here/verify_kit.py" --kit "$snap/kit" --expect-root "$root" --require-anchor \
+    --json "$logdir/verify-$stamp.json" || fail "the private copy of the kit failed verification; nothing was changed"
+K="$snap/kit"   # from here on, only the verified snapshot is read
 
 if [ -z "$groups" ]; then
-    groups=$(python3 -I -c 'import json,sys;print(",".join(json.load(open(sys.argv[1]))["default_groups"]))' "$kit/KIT-INFO.json")
+    groups=$(python3 -I -c 'import json,sys;print(",".join(json.load(open(sys.argv[1]))["default_groups"]))' "$K/KIT-INFO.json")
 fi
 pkgs=()
 IFS=, read -r -a glist <<<"$groups"
 for g in "${glist[@]}"; do
-    f="$kit/apt/groups/$g.txt"
-    [ -f "$f" ] || fail "unknown package group $g"
-    while read -r p; do [ -n "$p" ] && pkgs+=("$p"); done <"$f"
+    { [[ "$g" =~ ^[a-z0-9-]+$ ]] && [ -f "$K/apt/groups/$g.txt" ]; } || fail "unknown package group $g"
+    while read -r p; do [ -n "$p" ] && pkgs+=("$p"); done <"$K/apt/groups/$g.txt"
 done
 echo "install-offline: groups ${groups}: ${#pkgs[@]} requested packages"
 
-# --- 2. stage the repository ----------------------------------------------
-if [ "$apply" = 1 ]; then
-    stage=/var/local/industry-cam-offline-kit/${root:0:16}
-    install -d -o root -g root -m 0755 /var/local/industry-cam-offline-kit "$stage"
-    cp -a --no-preserve=ownership "$kit/apt/repo/." "$stage/"
-    chown -R root:root "$stage"; chmod -R u=rwX,go=rX "$stage"
-    (cd "$kit" && grep '  apt/repo/' SHA256SUMS | sed 's|  apt/repo/|  |') >"$stage.SHA256SUMS"
-    (cd "$stage" && sha256sum --quiet -c "$stage.SHA256SUMS") || fail "staged copy differs from the kit"
-else
-    # Simulation reads the kit in place. apt's sandbox user must be able to
-    # read it; when it cannot (a private mount), run as root without sandbox.
-    stage="$kit/apt/repo"
-fi
-
-# --- apt configured to see ONLY the kit ------------------------------------
-tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+# --- apt sees ONLY the verified snapshot -----------------------------------
+tmp=$(mktemp -d)
 mkdir -p "$tmp/sources.d" "$tmp/lists/partial" "$tmp/prefs.d"
-echo "deb [trusted=yes] file:$stage ./" >"$tmp/sources.d/kit.list"
-cp "$kit/apt/config/00-linuxcnc-pin.pref" "$tmp/prefs.d/"
+echo "deb [trusted=yes] file:$K/apt/repo ./" >"$tmp/sources.d/kit.list"
+cp "$K/apt/config/00-linuxcnc-pin.pref" "$tmp/prefs.d/"
 aptopts=(-o "Dir::Etc::SourceList=/dev/null" -o "Dir::Etc::SourceParts=$tmp/sources.d"
          -o "Dir::State::Lists=$tmp/lists" -o "Dir::Etc::PreferencesParts=$tmp/prefs.d"
          -o "Acquire::Languages=none" -o "APT::Sandbox::User=root")
@@ -115,23 +115,33 @@ export DEBIAN_FRONTEND=noninteractive
 apt-get -q "${aptopts[@]}" update
 apt-cache "${aptopts[@]}" policy linuxcnc-uspace | sed -n '1,6p'
 
+# --- 2. simulate (both modes) ---------------------------------------------
+sim="$logdir/simulate-$stamp.txt"
+set +e
+apt-get "${aptopts[@]}" -s --no-remove install "${pkgs[@]}" >"$sim" 2>&1
+st=$?
+set -e
+grep -E '^(Inst|Remv)' "$sim" | sed -n '1,400p' || true
+python3 -I "$here/apt_check.py" --status "$st" --output "$sim" || fail "simulation rejected; see $sim"
 if [ "$apply" = 0 ]; then
-    apt-get "${aptopts[@]}" -s install "${pkgs[@]}" | tee "$logdir/simulate-$stamp.txt" | grep -E '^(Inst|Conf|Remv)|newly installed' || true
-    if grep -q '^Remv' "$logdir/simulate-$stamp.txt"; then
-        echo "install-offline: WARNING the simulated transaction REMOVES packages; review the list above"
-    fi
     echo "install-offline: SIMULATION ONLY. Nothing installed. Re-run with --apply."
     exit 0
 fi
 
 # --- 3. permanent apt configuration for later online use ------------------
 install -d -m 0755 /etc/apt/keyrings
-for k in "$kit"/apt/keyrings/*; do install -o root -g root -m 0644 "$k" /etc/apt/keyrings/; done
-install -o root -g root -m 0644 "$kit/apt/config/00-linuxcnc-pin.pref" /etc/apt/preferences.d/00-linuxcnc-pin.pref
-for s in "$kit"/apt/config/*.sources; do install -o root -g root -m 0644 "$s" /etc/apt/sources.list.d/; done
+for k in "$K"/apt/keyrings/*; do install -o root -g root -m 0644 "$k" /etc/apt/keyrings/; done
+install -o root -g root -m 0644 "$K/apt/config/00-linuxcnc-pin.pref" /etc/apt/preferences.d/00-linuxcnc-pin.pref
+for s in "$K"/apt/config/*.sources; do install -o root -g root -m 0644 "$s" /etc/apt/sources.list.d/; done
 
 # --- 4. install ------------------------------------------------------------
-apt-get -q -y "${aptopts[@]}" install "${pkgs[@]}"
+keep_snap=1   # kept as evidence until the post-checks pass
+real="$logdir/apply-$stamp.txt"
+set +e
+apt-get -q -y "${aptopts[@]}" --no-remove install "${pkgs[@]}" 2>&1 | tee "$real"
+st=${PIPESTATUS[0]}
+set -e
+python3 -I "$here/apt_check.py" --status "$st" --output "$real" || fail "apt-get install failed; snapshot kept at $snap"
 
 # --- 5. check --------------------------------------------------------------
 bad=0
@@ -144,8 +154,8 @@ for p in "${pkgs[@]}"; do
     st=$(dpkg-query -W -f='${Status}' "$name" 2>/dev/null || true)
     [ "$st" = "install ok installed" ] || { echo "FAIL $name: '${st:-not installed}'"; bad=1; }
 done
-v=$(dpkg-query -W -f='${Status} ${Version}' linuxcnc-uspace 2>/dev/null || true)
 if printf '%s\n' "${pkgs[@]}" | grep -q '^linuxcnc-uspace='; then
+    v=$(dpkg-query -W -f='${Status} ${Version}' linuxcnc-uspace 2>/dev/null || true)
     [ "$v" = "install ok installed 1:2.9.10" ] || { echo "FAIL linuxcnc-uspace: '$v'"; bad=1; }
     /usr/bin/python3 -I - <<'PY' || bad=1
 import importlib, pathlib, sys
@@ -157,7 +167,6 @@ for name in ("linuxcnc", "hal", "_hal", "PyQt5.QtCore"):
         sys.exit(f"FAIL {name} is not from {base}")
 PY
 fi
-if [ "$bad" != 0 ]; then
-    fail "post-install checks failed; log $log"
-fi
+[ "$bad" = 0 ] || fail "post-install checks failed; snapshot kept at $snap; log $log"
+keep_snap=0
 echo "install-offline: PASS. Log $log. Next: install-venv-offline.sh as the operator."

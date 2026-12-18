@@ -83,14 +83,22 @@ def stanza(pkg: str, ver: str, arch: str, data: bytes, filename: str, extra: str
             f"Filename: {filename}\nSize: {len(data)}\nSHA256: {sha(data)}\n")
 
 
-def inrelease_text(origin: str, packages: bytes) -> str:
-    return (f"Origin: {origin}\nSuite: trixie\nDate: Thu, 17 Dec 2026 00:00:00 UTC\nSHA256:\n"
+def inrelease_text(origin: str, packages: bytes, codename: str = "trixie") -> str:
+    return (f"Origin: {origin}\nSuite: {codename}\nCodename: {codename}\n"
+            f"Date: Thu, 17 Dec 2026 00:00:00 UTC\nSHA256:\n"
             f" {sha(packages)} {len(packages)} main/binary-amd64/Packages\n")
 
 
 @pytest.fixture(scope="module")
 def keys(tmp_path_factory):
     return Keys(tmp_path_factory.mktemp("gnupg") / "home")
+
+
+def _resign(env, signer: str, origin: str, codename: str = "trixie") -> None:
+    lists = env.kit / "provenance/apt-lists"
+    pk = next(lists.glob(f"example_{signer}_*_Packages"))
+    env.keys.clearsign(signer, inrelease_text(origin, pk.read_bytes(), codename),
+                       lists / f"example_{signer}_dists_trixie_InRelease")
 
 
 @pytest.fixture
@@ -105,8 +113,11 @@ def env(tmp_path, keys):
     wheels = {"alpha-1.0-py3-none-any.whl": b"wheel alpha", "beta_pkg-2.0-py3-none-any.whl": b"wheel beta"}
     spec = {
         "spec_version": 1,
+        "debian": {"codename": "trixie", "suites": ["trixie", "trixie-updates", "trixie-security"]},
         "third_party": {
             "linuxcnc": {
+                "packages": ["linuxcnc-uspace"],
+                "suite": "trixie",
                 "keyring": "linuxcnc.gpg",
                 "fingerprints": [keys.fpr["linuxcnc"]],
                 "expected_debs": {"linuxcnc-uspace_1:2.9.10_amd64": sha(b"deb lcnc")},
@@ -341,6 +352,48 @@ def test_json_report_written(env):
     assert rep["anchored"] and not rep["failures"]
 
 
+def test_debian_package_from_trusted_third_party_key_fails(env, keys):
+    # The LinuxCNC key is trusted, but only for LinuxCNC's packages.
+    lists = env.kit / "provenance/apt-lists"
+    deb_pk = next(lists.glob("example_debian_*_Packages"))
+    lc_pk = next(lists.glob("example_linuxcnc_*_Packages"))
+    merged = lc_pk.read_bytes() + b"\n" + deb_pk.read_bytes()
+    lc_pk.write_bytes(merged)
+    deb_pk.unlink()
+    (lists / "example_debian_dists_trixie_InRelease").unlink()
+    keys.clearsign("linuxcnc", inrelease_text("LinuxCNC", merged), lists / "example_linuxcnc_dists_trixie_InRelease")
+    assert env.run(env.reseal()) == 1
+
+
+def test_debian_index_for_another_release_fails(env):
+    _resign(env, "debian", "Debian", codename="bookworm")
+    assert env.run(env.reseal()) == 1
+
+
+def test_third_party_index_for_another_suite_fails(env):
+    _resign(env, "linuxcnc", "LinuxCNC", codename="bookworm")
+    assert env.run(env.reseal()) == 1
+
+
+def test_resigned_valid_index_still_passes(env):
+    # Control for the two tests above: re-signing with the right release passes.
+    _resign(env, "debian", "Debian")
+    assert env.run(env.reseal()) == 0
+
+
+@pytest.mark.parametrize("bad", [
+    "alpha==1.0 \\\n    --hash=sha256:{a}\n",                       # duplicate row
+    "--extra-index-url https://example.invalid/simple\n",             # pip option
+    "alpha==1.0 --hash=sha256:{a} --no-binary=:all:\n",                # option on a row
+    "-e ./local\n",                                                     # editable
+    "gamma>=1\n",                                                       # not an exact pin
+])
+def test_hashed_lock_rejects_extra_rows_and_options(env, bad):
+    h = env.kit / "python/requirements-lathe-trixie.hashes.txt"
+    h.write_text(h.read_text() + bad.format(a=sha(b"wheel alpha")))
+    assert env.run(env.reseal()) == 1
+
+
 def test_real_spec_is_consistent():
     spec = json.loads((KIT_DIR / "kit-spec.json").read_text())
     lock = verify_kit.read_pins((ROOT / spec["python"]["lock"]).read_text())
@@ -350,6 +403,9 @@ def test_real_spec_is_consistent():
     files = lc["mill_repo"]["files"]
     assert files["commissioning/pc/linuxcnc-2.9.10/linuxcnc-uspace_2.9.10_amd64.deb"] == \
         lc["expected_debs"]["linuxcnc-uspace_1:2.9.10_amd64"]
+    owners = [p for src in spec["third_party"].values() for p in src["packages"]]
+    assert len(owners) == len(set(owners))
+    assert spec["debian"]["codename"] == spec["target"]["codename"]
     # Dropped by owner decisions D4 and D5: never in the kit.
     every = [p for g in spec["package_groups"].values() for p in g["packages"]]
     assert not {"mesact", "code"} & {p.split("=")[0] for p in every}

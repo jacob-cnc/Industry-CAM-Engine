@@ -377,16 +377,32 @@ def check_python(kit: Path, spec: dict, lock_path: Path, rep: Report) -> None:
     except OSError as exc:
         rep.fail(f"{HASHED_LOCK} unreadable: {exc}")
         return
+    # Strict: pip would act on any option or extra requirement token here, so
+    # only "name==version" followed by --hash=sha256:<64 hex> is accepted.
     for line in text.splitlines():
-        line = line.split("#", 1)[0].strip()
-        if not line:
+        if line.lstrip().startswith("#"):
             continue
         parts = line.split()
-        name, _, version = parts[0].partition("==")
-        hashes = [p.split(":", 1)[1] for p in parts[1:] if p.startswith("--hash=sha256:")]
-        if not hashes or any(not SHA256_RE.match(h) for h in hashes):
-            rep.fail(f"hashed lock: {parts[0]} has no valid sha256")
-        hashed[norm_pkg(name)] = (version, hashes)
+        if not parts:
+            continue
+        m = re.fullmatch(r"([A-Za-z0-9][A-Za-z0-9._-]*)==([A-Za-z0-9][A-Za-z0-9.+!_-]*)", parts[0])
+        if not m:
+            rep.fail(f"hashed lock: {parts[0]!r} is not a plain name==version requirement")
+            continue
+        name, version = m.groups()
+        hashes = []
+        for tok in parts[1:]:
+            hm = re.fullmatch(r"--hash=sha256:([0-9a-f]{64})", tok)
+            if not hm:
+                rep.fail(f"hashed lock: unexpected token {tok!r} on {parts[0]}")
+            else:
+                hashes.append(hm.group(1))
+        if not hashes:
+            rep.fail(f"hashed lock: {parts[0]} has no sha256")
+        key = norm_pkg(name)
+        if key in hashed:
+            rep.fail(f"hashed lock: {key} appears more than once")
+        hashed[key] = (version, hashes)
     if {k: v[0] for k, v in hashed.items()} != pins:
         rep.fail("hashed lock does not pin exactly the lock's names and versions")
     wheels = {p.name: p for p in (kit / WHEELS).glob("*")} if (kit / WHEELS).is_dir() else {}
@@ -431,9 +447,14 @@ def check_apt(kit: Path, spec: dict, debian_keyring: Path, rep: Report) -> None:
         rep.fail(f"Debian keyring {debian_keyring} not found on this system")
         return
 
-    # 2. InRelease signatures and the authenticated Packages digests
+    # 2. InRelease signatures and the authenticated Packages digests. Each
+    # index is bound to the archive whose key signed it, and that archive must
+    # be the one the spec expects: Debian with Origin "Debian", the target
+    # codename and an expected suite; a third-party archive with its own suite.
     lists = kit / LISTS
-    authenticated: dict[str, tuple[str, str]] = {}  # packages sha256 -> (origin, inrelease)
+    deb = spec["debian"]
+    # packages sha256 -> (archive, release label, size)
+    authenticated: dict[str, tuple[str, str, int]] = {}
     inreleases = sorted(lists.glob("*InRelease")) if lists.is_dir() else []
     if not inreleases:
         rep.fail("no InRelease files in the kit's provenance")
@@ -449,34 +470,50 @@ def check_apt(kit: Path, spec: dict, debian_keyring: Path, rep: Report) -> None:
             rep.fail(f"{ir.name}: no trusted key verifies this InRelease")
             continue
         fields = parse_deb822(text)[0]
-        origin = fields.get("Origin", "?")
-        if signer == "debian" and origin != "Debian":
-            rep.fail(f"{ir.name}: Debian key signed a non-Debian origin {origin!r}")
-        sha = fields.get("SHA256", "")
-        for row in sha.splitlines():
+        origin, suite, codename = (fields.get(k, "?") for k in ("Origin", "Suite", "Codename"))
+        if signer == "debian":
+            if origin != "Debian":
+                rep.fail(f"{ir.name}: Debian key signed a non-Debian origin {origin!r}")
+                continue
+            if codename != deb["codename"] or suite not in deb["suites"]:
+                rep.fail(f"{ir.name}: Debian release {suite!r}/{codename!r} is not "
+                         f"{deb['codename']} ({', '.join(deb['suites'])})")
+                continue
+        elif third[signer]["suite"] not in (suite, codename):
+            rep.fail(f"{ir.name}: {signer} release {suite!r}/{codename!r} is not {third[signer]['suite']!r}")
+            continue
+        label = f"{signer} {suite}"
+        for row in fields.get("SHA256", "").splitlines():
             row = row.split()
-            if len(row) == 3 and SHA256_RE.match(row[0]):
-                authenticated[row[0]] = (signer, f"{ir.name}:{row[2]}:{row[1]}")
-        rep.ok(f"{ir.name}: signed by the {signer} key, Date {fields.get('Date', '?')}")
+            if len(row) == 3 and SHA256_RE.match(row[0]) and row[1].isdigit():
+                authenticated[row[0]] = (signer, label, int(row[1]))
+        rep.ok(f"{ir.name}: signed by the {signer} key ({suite}/{codename}), Date {fields.get('Date', '?')}")
 
-    upstream: dict[str, tuple[dict[str, str], str]] = {}  # deb sha256 -> (stanza, signer)
+    # deb sha256 -> every authenticated (stanza, archive, release) carrying it
+    upstream: dict[str, list[tuple[dict[str, str], str, str]]] = {}
     for pk in sorted(lists.glob("*_Packages")):
         digest = sha256_file(pk)
         if digest not in authenticated:
             rep.fail(f"{pk.name}: digest not listed in any verified InRelease")
             continue
-        signer, where = authenticated[digest]
-        _, _, size = where.rpartition(":")
-        if int(size) != pk.stat().st_size:
+        signer, label, size = authenticated[digest]
+        if size != pk.stat().st_size:
             rep.fail(f"{pk.name}: size differs from the InRelease entry")
             continue
         for st in parse_deb822(pk.read_text()):
             if "SHA256" in st:
-                upstream[st["SHA256"]] = (st, signer)
+                upstream.setdefault(st["SHA256"], []).append((st, signer, label))
     if not upstream:
         rep.fail("no verified upstream Packages index")
         return
-    rep.ok(f"{len(upstream)} upstream package entries authenticated")
+    rep.ok(f"{len(upstream)} upstream package files authenticated")
+
+    # Which archive may supply which package: third-party archives only their
+    # listed packages; everything else only Debian.
+    owner = {pkg: name for name, src in third.items() for pkg in src.get("packages", [])}
+
+    def admissible(pkg: str, signer: str) -> bool:
+        return signer == owner.get(pkg, "debian")
 
     # 3. the kit's local index, stanza by stanza, and the pool files
     try:
@@ -491,12 +528,21 @@ def check_apt(kit: Path, spec: dict, debian_keyring: Path, rep: Report) -> None:
     for st in local:
         digest = st.get("SHA256", "")
         ident = f"{st.get('Package')}_{st.get('Version')}_{st.get('Architecture')}"
+        if st.get("Package") in index:
+            rep.fail(f"local index lists {st.get('Package')} more than once")
         if digest not in upstream:
             rep.fail(f"local index entry {ident} has no authenticated upstream entry")
             continue
-        up, signer = upstream[digest]
-        if {k: v for k, v in st.items() if k != "Filename"} != {k: v for k, v in up.items() if k != "Filename"}:
+        body = {k: v for k, v in st.items() if k != "Filename"}
+        same = [(up, signer, label) for up, signer, label in upstream[digest]
+                if {k: v for k, v in up.items() if k != "Filename"} == body]
+        if not same:
             rep.fail(f"local index entry {ident} differs from the signed upstream entry")
+            continue
+        allowed = [label for _, signer, label in same if admissible(st["Package"], signer)]
+        if not allowed:
+            rep.fail(f"{ident} is signed only by {sorted({s for _, s, _ in same})}, "
+                     f"but may come only from {owner.get(st['Package'], 'debian')}")
         fn = st.get("Filename", "")
         if not fn.startswith("pool/") or "/" in fn[5:] or fn[5:] not in pool_files:
             rep.fail(f"local index entry {ident}: bad or missing file {fn!r}")
@@ -504,8 +550,6 @@ def check_apt(kit: Path, spec: dict, debian_keyring: Path, rep: Report) -> None:
         path = kit / POOL / fn[5:]
         if path.stat().st_size != int(st["Size"]) or sha256_file(path) != digest:
             rep.fail(f"{fn}: size or digest differs from the index")
-        if st["Package"].startswith("linuxcnc") and signer != "linuxcnc":
-            rep.fail(f"{ident} is not from the LinuxCNC archive (signed by {signer})")
         if ident in expected_lcnc and expected_lcnc[ident] != digest:
             rep.fail(f"{ident}: digest differs from the vetted mill copy")
         seen.add(fn[5:])
