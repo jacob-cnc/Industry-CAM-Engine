@@ -113,19 +113,77 @@ is found here or at the worst possible moment.
     sync -f disk.img.gz.partial
     gzip -dc disk.img.gz.partial | sudo cmp - "$SOURCE"
     mv -- disk.img.gz.partial disk.img.gz
-    sha256sum disk.img.gz > SHA256SUMS
+    sudo blockdev --getsize64 "$SOURCE" > SOURCE-BYTES
+    sha256sum disk.img.gz SOURCE-BYTES > SHA256SUMS
     sync -f SHA256SUMS
     sha256sum -c SHA256SUMS
     printf 'Verified raw image in %s\n' "$dest"
 )
 ~~~
 
-Require exit 0, the verification message and a subsequent checksum check after safely remounting the external media. A partial image, missing manifest or failed comparison blocks installation. Record the disk IDs, evidence location and commit. Disconnect the backup medium before installing Debian. Use the matching recovery method for the image format.
+Require exit 0, the verification message and a subsequent checksum check after safely remounting the external media. A partial image, missing manifest or failed comparison blocks installation. Record the disk IDs, evidence location and commit. Disconnect the backup medium before installing Debian. `SOURCE-BYTES` is the
+source disk's exact size; the restore below compares exactly that many bytes.
 
 On failure, keep motion inhibited and preserve logs separately. With owner
 authorization, boot recovery media, recheck identities and restore the verified
 original whole-disk image to the confirmed internal disk. Recheck boot, network,
 live state and safety controls before any separate return-to-service decision.
+
+### 1.4 Restoring the image (rollback, and the spare-disk rehearsal)
+
+Use the recovery method that matches the image. A Clonezilla image is restored
+with Clonezilla's own disk restore, with its image check enabled, following the
+same guide. A raw-fallback image (`disk.img.gz`, `SOURCE-BYTES`, `SHA256SUMS`) is
+restored with the block below.
+
+Boot the separate Debian live environment. Mount the external medium read-only and
+set `IMAGE_DIR` to the image's directory. Identify `TARGET` by model, serial and
+size, as in 1.3. For a rollback it is the lathe's internal disk; for the timed
+rehearsal that `readiness.md` and `inventory-and-rollback.md` §3 recommend, it is
+a **spare** disk at least as large as `SOURCE-BYTES`. The direction is the reverse
+of 1.3: the external medium is read, `TARGET` is overwritten.
+
+~~~bash
+lsblk -o NAME,TYPE,SIZE,MODEL,SERIAL,MOUNTPOINTS
+swapon --show
+findmnt --mountpoint "${IMAGE_DIR:?}" || findmnt --target "$IMAGE_DIR"
+~~~
+
+After the owner confirms the target, run from a local terminal in Bash. It
+overwrites every byte of `TARGET` up to the image size, then reads the image a
+second time and compares it with what was written.
+
+~~~bash
+(
+    set -euo pipefail
+    : "${TARGET:?verified whole disk to overwrite}" "${IMAGE_DIR:?verified image directory}"
+    [[ -b "$TARGET" && "$(lsblk -dnro TYPE "$TARGET")" == disk ]] || exit 1
+    if lsblk -nro MOUNTPOINTS "$TARGET" | grep -q .; then echo "TARGET HAS MOUNTED FILESYSTEMS - STOP"; exit 1; fi
+    if swapon --show=NAME --noheadings --raw | grep -Fxf <(lsblk -nrpo NAME "$TARGET"); then echo "TARGET HAS ACTIVE SWAP - STOP"; exit 1; fi
+    cd "$IMAGE_DIR"
+    sha256sum -c SHA256SUMS
+    bytes=$(<SOURCE-BYTES)
+    [[ "$bytes" =~ ^[0-9]+$ ]] || exit 1
+    target_bytes=$(sudo blockdev --getsize64 "$TARGET")
+    if (( target_bytes < bytes )); then echo "TARGET SMALLER THAN IMAGE - STOP"; exit 1; fi
+    gzip -dc disk.img.gz | sudo dd of="$TARGET" bs=64M iflag=fullblock conv=fsync status=progress
+    sync
+    gzip -dc disk.img.gz | sudo cmp -n "$bytes" - "$TARGET"
+    printf 'Restored and compared %s bytes to %s\n' "$bytes" "$TARGET"
+)
+~~~
+
+Require exit 0 and the final message. The comparison is limited to `SOURCE-BYTES`
+because a larger spare disk has trailing bytes the image never held; on the
+original internal disk the two sizes are equal. Here `dd` writes to a block
+device, so `conv=fsync` is valid, unlike the pipe case in
+`../context/machine-facts.md` §9, and `pipefail` makes a failed `gzip` or `dd`
+fail the block. Record the start and end times: on the spare disk they are the
+measured restore time the two-day window needs.
+
+Then remove the live medium, boot the restored disk and run the checks in
+`qualification/inventory-and-rollback.md` §3. Return to service stays a separate,
+written owner decision.
 
 ---
 
@@ -184,7 +242,74 @@ mill's EliteDesk. Reason and evidence: [machine-state.md](machine-state.md).
 
 ### 3.3 Stage the checkout and restore the two network roles
 
-Install git, ca-certificates, gnupg, iproute2, procps and util-linux. Restore the reviewed source from the offline copy into `~/linuxcnc/configs/industry-cam`. From that directory verify `git rev-parse HEAD` equals D2 and `git status --porcelain` is empty. Confirm the service, script, component and reviewed Python lock are available. Stop if anything differs.
+**A fresh Debian 13 netinst has no `git`** (it has `python3` and `sqv`; WP6
+rehearsal, `rehearsal.md` R2). `git` arrives with the offline kit, and the kit
+installer runs from the checkout. So the checkout is staged as a verified tarball
+first, and the `git` checks run immediately after the kit is installed. See
+[offline-kit.md](offline-kit.md) for the kit itself.
+
+**Before migration day, on a trusted networked machine** (phase 0, not the lathe).
+Build the tarball from a clean clone at D2, never from the live checkout: the live
+directory carries a modified `tool.tbl` and untracked files, which come back from
+the phase 1 archive instead.
+
+~~~bash
+(
+    set -euo pipefail
+    : "${D2:?full 40-character deployment SHA}" "${OUT:?output directory}"
+    [[ "$D2" =~ ^[0-9a-f]{40}$ ]] || exit 1
+    stage=$(mktemp -d)
+    git clone --no-checkout https://github.com/jacob-cnc/Industry-CAM-Engine "$stage/industry-cam"
+    git -C "$stage/industry-cam" checkout --detach "$D2"
+    test "$(git -C "$stage/industry-cam" rev-parse HEAD)" = "$D2"
+    test -z "$(git -C "$stage/industry-cam" status --porcelain --untracked-files=all)"
+    git -C "$stage/industry-cam" fsck --full --no-dangling
+    tar -C "$stage" -czf "$OUT/industry-cam-$D2.tar.gz" industry-cam
+    (cd "$OUT" && sha256sum "industry-cam-$D2.tar.gz")
+)
+~~~
+
+Record the printed SHA-256 out of band, next to D2 and the kit's root digest, in
+the readiness sign-off record. Copy the tarball to the kit medium. The recorded
+digest, not the medium, is what authenticates it.
+
+**On the new install, as jacob, LinuxCNC not installed yet:**
+
+~~~bash
+(
+    set -euo pipefail
+    : "${D2:?}" "${TARBALL:?path on the kit medium}" "${TARBALL_SHA256:?recorded digest}"
+    dest="$HOME/linuxcnc/configs/industry-cam"
+    test ! -e "$dest" && test ! -L "$dest" || { echo "CHECKOUT PATH EXISTS - STOP"; exit 1; }
+    echo "$TARBALL_SHA256  $TARBALL" | sha256sum -c -
+    mkdir -p "$HOME/linuxcnc/configs"
+    tar -C "$HOME/linuxcnc/configs" -xzf "$TARBALL"
+)
+~~~
+
+Until `git` exists, that digest is the only thing that authenticates the checkout,
+and therefore the kit installer inside it. Run nothing else from the checkout
+before the kit. Next, install the kit from the checkout exactly as
+[offline-kit.md](offline-kit.md) gives it (`install-offline.sh` simulate, then
+`--apply`, against the recorded root digest). In this offline flow that one apply
+also performs the package installs that 3.1, 4 and 5 show as online `apt` commands;
+a single ordered offline runbook is still open (`rehearsal.md` R3).
+
+**Immediately after the kit apply passes**, before anything else uses the checkout:
+
+~~~bash
+(
+    set -euo pipefail
+    cd "$HOME/linuxcnc/configs/industry-cam"
+    test "$(git rev-parse HEAD)" = "${D2:?}"
+    test -z "$(git status --porcelain --untracked-files=all)"
+    git fsck --full --no-dangling
+    echo "OK: checkout at $D2, clean, objects intact"
+)
+~~~
+
+Stop if anything differs. Then confirm the service, script, component and reviewed
+Python lock are present in the checkout.
 
 Follow the [profile restoration and route checks](network.md) with LinuxCNC stopped. Resolve stale or duplicate profiles before enabling the tuning service.
 
