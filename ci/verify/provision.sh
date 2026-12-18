@@ -25,11 +25,12 @@ field() { /usr/bin/python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])
 for k in sys.argv[2].split("."): d=d[k]
 print("\n".join(d) if isinstance(d,list) else d)' "$PLATFORM" "$1"; }
 
-NAME=$(field name)
+PLAT=$(field name)
 DEBIAN=$(field debian)
-. /etc/os-release
-if [[ "$VERSION_CODENAME" != "$DEBIAN" ]]; then
-    echo "FAIL: container is $VERSION_CODENAME, platform $NAME wants $DEBIAN" >&2; exit 1
+# Read the codename without sourcing os-release (it defines NAME, VERSION, ...).
+CODENAME=$(sed -n 's/^VERSION_CODENAME=//p' /etc/os-release | tr -d '"')
+if [[ "$CODENAME" != "$DEBIAN" ]]; then
+    echo "FAIL: container is $CODENAME, platform $PLAT wants $DEBIAN" >&2; exit 1
 fi
 
 mapfile -t PKGS < <(field apt_install)
@@ -76,4 +77,4 @@ case "$(field install_mode)" in
         ;;
     *) echo "FAIL: unknown install_mode" >&2; exit 1 ;;
 esac
-echo "provisioned $NAME"
+echo "provisioned $PLAT"

@@ -194,7 +194,43 @@ def check_lock(platform: dict, repo: Path, r: Report) -> dict[str, str]:
         if dist.version != version or not loc.is_relative_to(where):
             wrong.append(f"{name} {dist.version} at {loc}")
     r.check(f"every locked distribution resolves from {where}", not wrong, "; ".join(wrong[:8]))
+    check_closure(platform, expected, r)
     return expected
+
+
+def check_closure(platform: dict, expected: dict[str, str], r: Report) -> None:
+    """Every runtime requirement of a locked distribution must itself be locked.
+    `pip check` accepts a requirement met by a Debian package outside the venv
+    (e.g. trixie's python3-packaging for matplotlib and pytest), so a lock can
+    pass the freeze comparison while the runtime depends on an apt package nobody
+    pinned. Markers are evaluated with pip's vendored `packaging`."""
+    try:
+        from pip._vendor.packaging.requirements import Requirement
+    except ImportError as e:
+        r.check("lock closure", False, f"cannot evaluate requirements: {e}")
+        return
+    outside: dict[str, set[str]] = {}
+    for name in expected:
+        try:
+            reqs = metadata.distribution(name).requires or []
+        except metadata.PackageNotFoundError:
+            continue
+        for spec in reqs:
+            req = Requirement(spec)
+            if req.marker is not None and not req.marker.evaluate({"extra": ""}):
+                continue
+            dep = norm(req.name)
+            if dep not in expected:
+                try:
+                    loc = Path(metadata.distribution(dep).locate_file("")).resolve()
+                except metadata.PackageNotFoundError:
+                    loc = Path("NOT INSTALLED")
+                outside.setdefault(f"{dep} ({loc})", set()).add(name)
+    detail = "; ".join(f"{d} needed by {', '.join(sorted(n))}" for d, n in sorted(outside.items()))
+    if platform.get("lock_closed", True):
+        r.check("lock is closed (every requirement of a locked package is locked)", not outside, detail)
+    else:
+        r.info("lock closure (not required on this platform; met outside the lock)", detail or "closed")
 
 
 def module_file(name: str) -> Path:
