@@ -135,5 +135,56 @@ if su - kitop -c "bash $tools/install-venv-offline.sh --kit $kit --venv ~/.venvs
 fi
 report "step8 PASS: failed self-test set aside; production path refused"
 
+step "9. recovery from an interrupted install, offline (--recover)"
+# Reproduces the dpkg state the WP6 VM rehearsal saw after killing dpkg during
+# --apply: git half-installed with its md5sums gone (reinstreq), and packages
+# left unpacked but not configured. Written into dpkg's status file directly so
+# the test is deterministic; the recovery itself runs the real installer.
+cp -a /var/lib/dpkg/status /tmp/dpkg-status.good
+set_status() {  # PACKAGE NEW_STATUS [NEW_VERSION]
+    python3 -I - "$@" <<'PY'
+import sys
+pkg, status = sys.argv[1], sys.argv[2]
+ver = sys.argv[3] if len(sys.argv) > 3 else None
+path = "/var/lib/dpkg/status"
+out, hit = [], False
+for stanza in open(path, encoding="utf-8").read().rstrip("\n").split("\n\n"):
+    lines = stanza.split("\n")
+    if f"Package: {pkg}" in lines:
+        hit = True
+        lines = [f"Status: {status}" if l.startswith("Status: ") else
+                 (f"Version: {ver}" if ver and l.startswith("Version: ") else l) for l in lines]
+    out.append("\n".join(lines))
+assert hit, pkg
+open(path, "w", encoding="utf-8").write("\n\n".join(out) + "\n")
+PY
+}
+set_status git "install reinstreq half-installed"
+rm -f /var/lib/dpkg/info/git.md5sums
+set_status mesaflash "install ok unpacked"
+set_status gh "install ok unpacked"
+dpkg --audit | head -20 || true
+test -n "$(dpkg --audit 2>&1)" || { echo "could not reproduce an interrupted state"; exit 1; }
+if bash "$tools/install-offline.sh" --kit "$kit" --expect-root "$root" --groups "$groups" --apply >/tmp/r1.log 2>&1; then
+    report "step9 FAIL: a normal run accepted an interrupted dpkg state"; exit 1
+fi
+grep -F -- '--recover --apply' /tmp/r1.log
+bash "$tools/install-offline.sh" --kit "$kit" --expect-root "$root" --groups "$groups" --apply --recover >/tmp/r2.log 2>&1 \
+    || { tail -60 /tmp/r2.log; report "step9 FAIL: --recover did not repair the state"; exit 1; }
+grep -E 'install-offline: --recover:|install-offline: PASS' /tmp/r2.log
+test -z "$(dpkg --audit 2>&1)" || { dpkg --audit; report "step9 FAIL: dpkg --audit not empty after --recover"; exit 1; }
+test -s /var/lib/dpkg/info/git.md5sums || { report "step9 FAIL: git md5sums not restored"; exit 1; }
+for p in git mesaflash gh; do
+    test "$(dpkg-query -W -f='${Status}' "$p")" = "install ok installed" || { report "step9 FAIL: $p not installed"; exit 1; }
+done
+# A broken package the kit does not hold is refused, not guessed at.
+set_status git "install reinstreq half-installed" "1:9.9.9-notinkit"
+if bash "$tools/install-offline.sh" --kit "$kit" --expect-root "$root" --groups "$groups" --apply --recover >/tmp/r3.log 2>&1; then
+    report "step9 FAIL: --recover accepted a package version the kit does not hold"; exit 1
+fi
+grep -F 'is not in the kit' /tmp/r3.log
+cp -a /tmp/dpkg-status.good /var/lib/dpkg/status
+report "step9 PASS: interrupted install refused, repaired offline by --recover; unknown version refused"
+
 echo
 report "ci-offline-proof: PASS ($mode mode; container evidence only; no realtime, HAL or machine claim)"

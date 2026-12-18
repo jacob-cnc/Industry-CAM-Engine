@@ -56,8 +56,27 @@ index's `Date`.
 
 ## Using it on the migrated PC
 
-From the approved checkout, after phase 3.3 has restored it. The scripts
-inside the kit are reading copies.
+From the approved checkout. The scripts inside the kit are reading copies.
+
+**The checkout comes before git.** A fresh netinst has `python3` and `sqv` but
+**not `git`** (WP6 VM rehearsal, run 50398634520). Git is in the kit's `core`
+group, so phase 3.3's `git rev-parse HEAD` check cannot run before the kit has
+installed it. Bring the checkout on the kit medium as a tarball that includes
+`.git`, and record its SHA-256 out of band next to the kit's root digest:
+
+~~~sh
+# before migration day, on a trusted machine
+tar -C ~/linuxcnc/configs -czf industry-cam-checkout.tar.gz industry-cam
+sha256sum industry-cam-checkout.tar.gz      # record this with the root digest
+# on the new install: check the tarball, unpack, run the kit from it
+echo "<recorded sha256>  industry-cam-checkout.tar.gz" | sha256sum -c -
+mkdir -p ~/linuxcnc/configs && tar -C ~/linuxcnc/configs -xzf industry-cam-checkout.tar.gz
+~~~
+
+Until git is installed, the tarball digest is what authenticates the checkout,
+and so the verifier inside it. Run phase 3.3's `git rev-parse HEAD` and
+`git status --porcelain` checks right after `install-offline.sh --apply`
+passes, before anything else uses the checkout.
 
 ~~~sh
 KIT=/media/jacob/KIT/kit
@@ -65,6 +84,7 @@ ROOT=0000000000000000000000000000000000000000000000000000000000000000   # replac
 EVIDENCE="$HOME/migration-evidence"; mkdir -p "$EVIDENCE"
 sudo scripts/migration/offline-kit/install-offline.sh --kit "$KIT" --expect-root "$ROOT"           # verify + simulate
 sudo scripts/migration/offline-kit/install-offline.sh --kit "$KIT" --expect-root "$ROOT" --apply   # install
+git rev-parse HEAD; git status --porcelain                                                         # phase 3.3 checks, now git exists
 # phase 6.2, as jacob: work package 2's reviewed builder, from the kit (PR #71)
 scripts/runtime/build-venv.sh --target "$HOME/.venvs/industry-cam" \
     --wheelhouse "$KIT/python/wheels" --hashes "$KIT/python/requirements-lathe-trixie.hashes.txt"
@@ -91,6 +111,29 @@ status. It then checks:
 It does not touch GRUB, NetworkManager, the tuning service, the checkout or
 machine data. Re-running it is safe.
 
+**If the install is interrupted** (power, a killed terminal), `dpkg --audit` is
+not empty and a normal run refuses. `dpkg --configure -a` alone is not enough
+when a package was cut off mid-unpack: dpkg marks it half-installed and needs it
+reinstalled, which normally needs the network. The WP6 rehearsal reproduced this
+with `git`. Re-run the same command with `--recover --apply`:
+
+~~~sh
+sudo scripts/migration/offline-kit/install-offline.sh --kit "$KIT" --expect-root "$ROOT" --apply --recover
+~~~
+
+It verifies a fresh snapshot as usual, then works from that snapshot only:
+
+1. It runs `dpkg --configure -a`.
+2. It reinstalls every half-installed or reinstreq package with `dpkg -i`, from
+   the kit's pool, at exactly the Package, Version and Architecture dpkg recorded.
+   A package the kit does not hold stops the run.
+3. It runs `dpkg --configure -a` and `apt-get -f install --no-remove` against the
+   kit, judged like the install.
+4. It requires `dpkg --audit` to be empty.
+
+It then continues with the normal simulation, install and checks. On failure
+the snapshot is kept.
+
 **Phase 6.2 has one path: `build-venv.sh`.** It writes the runtime marker the
 launchers require, runs the launcher preflight and refuses an existing target.
 `install-venv-offline.sh` is a **kit self-test only**: it needs `--venv` and
@@ -112,7 +155,11 @@ skips the builder and says so in the report. A WP2 ref that cannot be fetched
 fails the run.
 It also shows that a wrong root digest is refused, that a kit with one stray
 file is refused and leaves no snapshot, that a re-run changes zero packages,
-and that a failed venv build is set aside. Synthetic-fixture tests cover kits
+and that a failed venv build is set aside. It reproduces the dpkg state of an
+interrupted install: `git` half-installed with its md5sums gone, and packages
+left unpacked. It shows that a normal run refuses that state and that
+`--recover` repairs it offline, and that a broken package at a version the kit
+does not hold is refused. Synthetic-fixture tests cover kits
 that are missing, damaged, unreadable, incomplete, resealed after tampering, or
 signed by the wrong key.
 
@@ -120,9 +167,11 @@ A container shares the runner's kernel. **The proof says nothing about the
 6.12 PREEMPT_RT kernel booting, latency, HAL, the Mesa link, the display or the
 machine.** It is not machine qualification. One step exists only in the
 container: `debian:trixie` has no `python3`, so the proof installs it from the
-kit after the root-digest check. **So the container cannot show that a fresh
-netinst target has the prerequisites** (`python3`, `sqv`). That, and a minimal
-offline install with the `desktop` group, belong to the WP6 VM rehearsal.
+kit after the root-digest check. The WP6 VM
+rehearsal (run 50398634520, Debian 13.8.0 netinst with the standard, Xfce and
+ssh tasks) confirmed that `python3` and `sqv` are present on a fresh netinst and
+`git` is not. On 4 vCPU with NVMe, simulate took 10 s, apply took 87 s for the
+default groups, and the re-run was a no-op.
 
 ## Open points
 

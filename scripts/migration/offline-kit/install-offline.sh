@@ -2,7 +2,7 @@
 # Install the lathe's Debian packages from the offline kit, with no network.
 #
 #   sudo scripts/migration/offline-kit/install-offline.sh --kit DIR --expect-root SHA256 \
-#        [--groups core,third-party] [--apply]
+#        [--groups core,third-party] [--apply] [--recover]
 #
 # Run from the APPROVED CHECKOUT (procedure.md phase 3.3), as root, on the
 # freshly installed Debian 13 system, with LinuxCNC not running.
@@ -25,23 +25,33 @@
 #
 # It does not touch GRUB arguments, NetworkManager, the tuning service, the
 # checkout, tool.tbl, industry-cam.var or any user data. It does not create the
-# Python venv. Re-running is safe; an interrupted dpkg state stops it with the
-# recovery command.
+# Python venv. Re-running is safe. An interrupted dpkg state (dpkg --audit not
+# empty) stops a normal run; re-run with --recover --apply, which repairs it
+# from the verified copy only, with no network:
+#   1. dpkg --configure -a (finishes unpacked packages);
+#   2. each package dpkg marks half-installed or reinstreq is reinstalled with
+#      dpkg -i from the verified kit pool - the exact Package, Version and
+#      Architecture dpkg recorded; a package the kit does not hold fails;
+#   3. dpkg --configure -a again, then apt-get -f install --no-remove against
+#      the kit (no removal allowed), and dpkg --audit must be empty;
+# then it continues with the normal simulate, install and checks.
 set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-kit="" root="" groups="" apply=0
+kit="" root="" groups="" apply=0 recover=0
 while [ $# -gt 0 ]; do
     case "$1" in
         --kit) kit=${2:?}; shift 2 ;;
         --expect-root) root=${2:?}; shift 2 ;;
         --groups) groups=${2:?}; shift 2 ;;
         --apply) apply=1; shift ;;
-        -h|--help) sed -n '2,30p' "$0"; exit 0 ;;
+        --recover) recover=1; shift ;;
+        -h|--help) sed -n '2,39p' "$0"; exit 0 ;;
         *) echo "unknown argument $1" >&2; exit 2 ;;
     esac
 done
 [ -n "$kit" ] && [ -n "$root" ] || { echo "usage: $0 --kit DIR --expect-root SHA256 [--groups a,b] [--apply]" >&2; exit 2; }
+[ "$recover" = 0 ] || [ "$apply" = 1 ] || { echo "--recover changes the system; it needs --apply" >&2; exit 2; }
 [[ "$root" =~ ^[0-9a-f]{64}$ ]] || { echo "--expect-root must be 64 lowercase hex digits" >&2; exit 2; }
 kit=$(cd "$kit" && pwd)
 
@@ -54,7 +64,7 @@ umask 022
 mkdir -p "$logdir"
 log="$logdir/install-$stamp.log"
 exec > >(tee -a "$log") 2>&1
-echo "install-offline: $stamp kit=$kit root=$root apply=$apply"
+echo "install-offline: $stamp kit=$kit root=$root apply=$apply recover=$recover"
 
 # --- preconditions --------------------------------------------------------
 # /proc directly: procps (pgrep) is not guaranteed on a fresh system.
@@ -71,7 +81,10 @@ command -v sqv >/dev/null || fail "sqv is missing (apt depends on it on Debian 1
 audit=$(dpkg --audit 2>&1 || true)
 if [ -n "$audit" ]; then
     echo "$audit"
-    fail "dpkg reports unfinished packages. Recover with: dpkg --configure -a, then re-run this script"
+    [ "$recover" = 1 ] || fail "dpkg reports unfinished packages (an interrupted install). Re-run this same command with --recover --apply; it repairs them from the verified kit, offline"
+    echo "install-offline: --recover: repairing the dpkg state above from the verified kit"
+elif [ "$recover" = 1 ]; then
+    echo "install-offline: --recover: dpkg --audit is clean; nothing to repair"
 fi
 
 # --- 1. private snapshot of the whole kit, then verify THAT copy -----------
@@ -114,6 +127,41 @@ aptopts=(-o "Dir::Etc::SourceList=/dev/null" -o "Dir::Etc::SourceParts=$tmp/sour
 export DEBIAN_FRONTEND=noninteractive
 apt-get -q "${aptopts[@]}" update
 apt-cache "${aptopts[@]}" policy linuxcnc-uspace | sed -n '1,6p'
+
+# --- 1b. --recover: repair an interrupted dpkg run from the verified copy ---
+if [ "$recover" = 1 ] && [ -n "$audit" ]; then
+    keep_snap=1
+    dpkg --configure -a || echo "install-offline: dpkg --configure -a reported errors; continuing with reinstalls"
+    # Package, Architecture, Version of every package dpkg wants reinstalled.
+    broken=$(dpkg-query -W -f='${db:Status-Status} ${db:Status-Eflag} ${Package} ${Architecture} ${Version}\n' |
+             awk '$1=="half-installed" || $2=="reinstreq" {print $3, $4, $5}')
+    while read -r name arch ver; do
+        [ -n "$name" ] || continue
+        deb=$(python3 -I - "$K/apt/repo/Packages" "$name" "$arch" "$ver" <<'PY'
+import sys
+index, name, arch, ver = sys.argv[1:]
+for stanza in open(index, encoding="utf-8").read().split("\n\n"):
+    f = dict(l.split(": ", 1) for l in stanza.splitlines() if ": " in l and not l.startswith(" "))
+    if (f.get("Package"), f.get("Architecture"), f.get("Version")) == (name, arch, ver):
+        print(f["Filename"]); break
+PY
+)
+        [ -n "$deb" ] || fail "--recover: $name $arch $ver is not in the kit; snapshot kept at $snap"
+        echo "install-offline: --recover: reinstalling $name $ver from $deb"
+        dpkg -i "$K/apt/repo/$deb" || echo "install-offline: dpkg -i $name reported errors; continuing"
+    done <<<"$broken"
+    dpkg --configure -a || true
+    fix="$logdir/recover-$stamp.txt"
+    set +e
+    apt-get -q -y "${aptopts[@]}" --no-remove -f install 2>&1 | tee "$fix"
+    st=${PIPESTATUS[0]}
+    set -e
+    python3 -I "$here/apt_check.py" --status "$st" --output "$fix" || fail "--recover: apt-get -f install failed; snapshot kept at $snap"
+    audit=$(dpkg --audit 2>&1 || true)
+    [ -z "$audit" ] || { echo "$audit"; fail "--recover: dpkg --audit is still not empty; snapshot kept at $snap"; }
+    echo "install-offline: --recover: dpkg state repaired; continuing with the normal install"
+    keep_snap=0
+fi
 
 # --- 2. simulate (both modes) ---------------------------------------------
 sim="$logdir/simulate-$stamp.txt"
