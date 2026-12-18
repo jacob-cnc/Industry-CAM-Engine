@@ -67,6 +67,23 @@ jobs:
         run: |
           $PY $PYFLAGS ci/verify/check_env.py "$PLATFORM" --summary "$GITHUB_STEP_SUMMARY" --json "$REPORTS/env.json"
 
+      - name: Required test subsets, each its own process and verdict
+        if: always() && steps.interp.outcome == 'success'
+        shell: bash
+        run: |
+          rc=0
+          while IFS=$'\t' read -r name paths; do
+            [ -n "$name" ] || continue
+            echo "::group::subset $name: $paths"
+            # shellcheck disable=SC2086
+            ci/verify/run_suite.sh "$PLATFORM" "$REPORTS/subset-$name-junit.xml" $paths || rc=1
+            /usr/bin/python3 -I ci/verify/check_junit.py "$PLATFORM" "$REPORTS/subset-$name-junit.xml" \
+              --subset "$name" --summary "$GITHUB_STEP_SUMMARY" || rc=1
+            echo "::endgroup::"
+          done < <(/usr/bin/python3 -I -c 'import json,sys
+          for k,v in json.load(open(sys.argv[1])).get("required_subsets",{}).items(): print(k+"\t"+" ".join(v["paths"]))' "$PLATFORM")
+          exit $rc
+
       - name: Test suite
         id: suite
         if: always() && steps.interp.outcome == 'success'

@@ -287,3 +287,10 @@ def test_tracebacks_are_stripped_but_the_refusal_message_is_not():
     b = "X | T1 is a boring bar | Traceback (most recent call last):   File \"/b/x.py\", line 9 ValueError: T1 (rejected, headless)"
     assert regr.strip_tracebacks(a) == regr.strip_tracebacks(b)
     assert regr.strip_tracebacks(a.replace("T1 is", "T2 is")) != regr.strip_tracebacks(b)
+
+
+def test_subset_run_ignores_allowlist_entries_it_never_collected_but_checks_its_count(tmp_path):
+    rep = _junit(tmp_path, [PASS])
+    assert junit.evaluate(rep, {"tests.other::x": "elsewhere"}, subset=True) == ([], junit.evaluate(rep, {})[1])
+    problems, _ = junit.evaluate(rep, {}, subset=True, expect_tests=2)
+    assert any("requires exactly 2" in p for p in problems)
