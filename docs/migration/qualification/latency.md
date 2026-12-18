@@ -88,6 +88,16 @@ finishing sooner is expected on a faster stack and is valid; the histogram cover
 the whole job either way. A job ended by the `timeout` is **incomplete**, not a
 result.
 
+**L3 completeness.** The job counts only with evidence that all 14 × K cases ran:
+one `.ngc` and one `.result.json` per case per pass (each pass in its own scratch
+directory), and in every pass exactly the expected refusals and no others. The exit
+status cannot show this: `regen.py` returns 1 whenever any case refuses
+(`scripts/regression/regen.py`, `return 1 if bad else 0`), and the four corpus
+refusals are expected, so a completed run and a crash both exit nonzero. Fewer
+results, an unexpected refusal, or a changed program list or K make the run
+INCOMPLETE. A shorter Trixie job counts as faster only when its results are
+complete.
+
 L1–L3 use `latency-histogram` because it reports the servo thread alone at the real
 period and keeps the distribution, not just one maximum. Save a screenshot of the
 histogram window at the end of each run and copy the max/min/sdev figures into the
@@ -120,14 +130,16 @@ in the cycle that saw an error, and `packet-error-level` decays in error-free
 cycles. So start and end samples **cannot** establish that no transient packet loss
 occurred in between, and L5 does not claim that. What L5 can establish:
 
-- no persistent error state at the end (`packet-error-exceeded` false, io-error
-  false, level read and recorded);
+- no error observed at either sample: `packet-error` false, `packet-error-level`
+  **zero**, `packet-error-exceeded` false, io-error false. A nonzero level or a true
+  `packet-error` in a sample is a directly observed error and REJECTs, even though a
+  zero reading could not have proved the absence of transients;
 - no hm2 error message (for example `error finishing read`) in logs that were
   readable and covered the whole interval;
 - no watchdog bite or controller fault.
 
-A missing, unreadable or incomplete log makes L5 **incomplete**. It is never read as
-zero errors. Proving zero transient loss would need a HAL counter latched over the
+A missing, unreadable or incomplete log, or a required pin that cannot be read at
+either sample, makes L5 **INCOMPLETE**. Neither is ever read as zero errors. Proving zero transient loss would need a HAL counter latched over the
 interval, which this protocol does not add (and which would be a HAL change); the
 no-polling rule stands.
 
@@ -146,9 +158,9 @@ the **final verdict** is taken over L1–L5 before 7.9.
 
 | Verdict | Condition | Action |
 |---|---|---|
-| **REJECT** | Any of L1–L4 `T ≥ 200 µs` (the DPLL margin, §2); or in L5 any logged hm2 error in the interval, `packet-error-exceeded` or io-error at the end, a watchdog bite or controller fault; or the machine freezes; or §3 shows the RT thread not on CPU 2–3 | Stop (at 7.6 for L1–L4, before 7.9 for L5). Rollback per [inventory-and-rollback.md](inventory-and-rollback.md) |
+| **REJECT** | Any of L1–L4 `T ≥ 200 µs` (the DPLL margin, §2); or in L5, at either sample, `packet-error` true, `packet-error-level` nonzero, `packet-error-exceeded` or io-error true, or any logged hm2 error in the interval, a watchdog bite or controller fault; or the machine freezes; or §3 shows the RT thread not on CPU 2–3 | Stop (at 7.6 for L1–L4, before 7.9 for L5). Rollback per [inventory-and-rollback.md](inventory-and-rollback.md) |
 | **REVIEW** | No REJECT, and some run has `T > 1.25 × B` **and** `T − B > 15 µs` | Owner decides with the histograms. Default is rollback unless the owner accepts in writing |
-| **INCOMPLETE** | A run ended by its timeout, L5 logs missing or unreadable, or §3 conditions not matched | Not a PASS. Repeat that run once; still incomplete means stop |
+| **INCOMPLETE** | A run ended by its timeout; L3 without 14 × K completed case results; an L5 pin or log missing or unreadable; or §3 conditions not matched | Not a PASS. Repeat that run once; still incomplete means stop |
 | **PASS** | No REJECT, REVIEW or INCOMPLETE | Continue (7.7 after the preliminary verdict; 7.9 after the final) |
 
 Reasoning, for the owner to accept or change:

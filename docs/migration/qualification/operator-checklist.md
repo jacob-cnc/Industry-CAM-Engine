@@ -80,7 +80,7 @@ on the evidence medium and put the path here.
 ```
 Item:            (e.g. C8 / 7.6 L3)
 Date / time:     (local)
-Operator / Gate: 
+Operator / Gate:
 Source SHA:      (checkout HEAD)       Target SHA (if deploying):
 Platform:        (uname -r; debian_version; linuxcnc-uspace version)
 Preconditions:   (drives isolated? LinuxCNC up/down? tuning state recorded at: path)
@@ -88,7 +88,7 @@ Command(s):      (exactly as typed)
 Result:          PASS | FAIL | SKIP
 Evidence:        (paths and SHA-256 of raw output)
 Raw error text:  (verbatim, if any)
-Exception / owner decision: 
+Exception / owner decision:
 ```
 
 Session summary, once per session: sessions run, lines PASS/FAIL/SKIP, image ID and
