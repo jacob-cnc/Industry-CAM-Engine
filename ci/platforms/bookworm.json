@@ -33,7 +33,8 @@
   "libc6-dev",
   "python3-matplotlib",
   "python3-shapely",
-  "python3-pyqtgraph"
+  "python3-pyqtgraph",
+  "python3-venv"
  ],
  "apt_versions": {
   "linuxcnc-uspace": "1:2.9.6",
