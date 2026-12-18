@@ -98,7 +98,7 @@ fqdn: lathe
 manage_etc_hosts: true
 users:
   - name: jacob
-    groups: [sudo, dialout, audio, video, plugdev, netdev]
+    groups: [sudo, dialout, audio, video, plugdev]
     shell: /bin/bash
     sudo: "ALL=(ALL) NOPASSWD:ALL"
     ssh_authorized_keys: ["$(cat "$SSHKEY.pub")"]
@@ -119,7 +119,7 @@ EOF
     cp /usr/share/OVMF/OVMF_VARS_4M.fd before-vars.fd
     boot_before() { vm_start before-1 before-vars.fd online lathe.qcow2 seed.img external.raw && vm_wait_ssh 900 \
         && { vssh 'cloud-init status --wait >/dev/null; cloud-init status' || true; } \
-        && vssh 'sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q network-manager >/dev/null 2>&1 || sudo dpkg --configure -a; dpkg-query -W network-manager git python3-pyqt5'; }
+        && vssh 'sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q network-manager >/dev/null && sudo adduser -q jacob netdev && systemctl is-active NetworkManager && dpkg-query -W network-manager git python3-pyqt5'; }
     timed before-boot boot_before
     vscp -q -r "$HERE" jacob@127.0.0.1:/home/jacob/rehearsal
     vssh "sudo mkdir -p /media/external && sudo mount LABEL=EXTERNAL /media/external && sudo chown jacob: /media/external/capture"
