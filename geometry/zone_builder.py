@@ -272,6 +272,18 @@ def _compute_closure_coords(profile: ClosedProfile, stock: StockDef,
             # touch the arc there and pinch the face (kernel: not a face). The
             # strip is part material too (the part continues behind the dip).
             z_close = z_deep - _DIP_CLOSURE_MARGIN
+    # Nor may it stop short of the OPERATION depth (stock.z_end). build_zones
+    # protects the stock behind the operation from stock.z_end back; a closure
+    # above it leaves a band between the two that is neither part nor retained
+    # stock, and roughing cuts it. That happens when tool reach has bridged a
+    # dip (geometry/tool_reach.make_reachable: the dip is LEFT UNCUT) - the
+    # bridged contour ends at the end vertex, the operation depth is still the
+    # dip's - and roughing fed .013 into the uncut dip (test_arc_dip_closure).
+    # build123d 0.10 hid the band behind a doubled closure span that it built
+    # into a face anyway; the 0.11 fix that collapses that span exposed it.
+    # Closing at the operation depth makes part and retained stock meet.
+    if stock.z_end < z_close - 1e-10 and stock.z_end < profile_end_z - 1e-10:
+        z_close = stock.z_end
     if z_close < profile_end_z - 1e-10:
         # Segment 0: straight down from the end vertex to the deepest Z
         closure.append({
