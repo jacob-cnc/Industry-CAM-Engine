@@ -62,21 +62,45 @@ Keep the outputs on the external evidence medium, not only on the controller.
 
 ## 4. Difference classes and what each means
 
-`compare.py` prints one verdict per program. Its exit status is **not** the
-acceptance test for R2: it exits 0 for `COMMENTS` and `MOTION/PART-OK`, and it only
-sees cases that left an `.ngc` in at least one directory. Classify every case by
-hand against this table.
+`compare.py` prints one verdict per program. Neither its verdict nor its exit status
+is the acceptance test for R2:
 
-| Class | How it is recognised | R1 (source change) | R2 (platform change) |
+- It exits 0 for `COMMENTS` and `MOTION/PART-OK`, and only sees cases that left an
+  `.ngc` in at least one directory.
+- **`SAME` cannot prove timing-only.** `_norm` (compare.py:41–51) strips every N-number
+  and drops *any* line containing `Generation time`. Codex showed on `b8b5381` that
+  `N1 G1 …` vs `N2 G1 …`, and `G1 X1 ; Generation time` vs `G1 X2 ; Generation time`,
+  both normalise equal (PR #70 review).
+- On `SAME` it stops (compare.py:109–112) without looking at diagnostics, rapid
+  checks or section results.
+- `BOTH-REFUSE` (compare.py:99–103) also matches two **empty** dialog lists.
+
+So for R2 every case is classified by these rules, applied to the raw files.
+
+**Byte rule.** Compare the two `.ngc` files byte for byte. The one permitted
+difference is the numeric value inside the writer's standalone summary line
+`; Generation time: <n> ms` (`outputs/gcode_writer.py:187`): the same number of
+such lines on both sides, at the same line index, each matching
+`^; Generation time: [0-9]+\.[0-9] ms$`, with every other byte of the file identical,
+line endings included. Anything else is a difference.
+
+**Diagnostic rule.** Even when the bytes pass, compare `result.json` field by field:
+`generated`, `status`, `dialogs`, `notes`, `rapids` (including any rapid-collision
+errors), and the section results `areas` and `wkt`. Only `seconds` and `program`
+(the input path) may differ. Section results are compared exactly; a tolerance is a
+review item, not a pass.
+
+| Class | Recognised by | R1 (source change) | R2 (platform change) |
 |---|---|---|---|
-| **Timing only** | Raw bytes differ; after removing the line containing `Generation time` (and N-numbers) the text is identical. `compare.py` says `SAME` | Accept | Accept, and record the raw hashes and the one differing line |
-| **Other comment change** | `compare.py` says `COMMENTS`; every motion line identical | Accept if the PR explains it | **Block until explained.** A platform must not change text the engine writes. A library version string, if one is ever added, is the only acceptable kind, and it is named |
-| **Matching refusal** | `BOTH-REFUSE`, same dialog text (traceback stripped) | Accept | Accept, and confirm it is one of the expected refusals |
-| **Refusal mismatch** | One side generates and one refuses, or both refuse with different text (`MISSING/FAILED`) | Block until explained | **Block** |
-| **Warning difference** | Both generate but the `dialogs` or `notes` lists in `result.json` differ. `compare.py` does **not** check this | Review | **Block until explained.** Compare the lists directly |
-| **Motion difference, part unchanged** | `MOTION/PART-OK`: a motion line differs, the finished part is within tolerance, no new gouge or left material | Review the motion diff like a machinist; accept only if the PR predicts it | **Block.** Same source on two platforms must give the same moves. Even a last-digit change in a coordinate means a library changed a number |
-| **Material-result difference** | `PART-CHANGED`: finished part, gouge or left material changed | Stop. Owner review | **Block and reject the platform** until the cause is found |
-| **Missing case** | Fewer than 23 cases in either directory, or an input whose hash differs | Block | Block |
+| **Byte-identical** | Byte rule with no difference at all; diagnostic rule passes | Accept | Accept |
+| **Timing-only** | Byte rule passes using its one permitted difference; diagnostic rule passes. Reported separately from byte-identical, with both raw hashes and the two values | Accept | Accept. Byte equality for that case stays **open** in the record, as `procedure.md` 7.14 requires, closed only by this explicit timing-only finding |
+| **Expected refusal** | Both sides `generated: false`, **non-empty** dialog text, identical after the traceback is stripped, and equal to the refusal recorded for that case on Bookworm | Accept | Accept |
+| **Other comment change** | A comment line other than the timing line differs; motion identical | Accept if the PR explains it | **Block** |
+| **Diagnostic difference** | Bytes pass but any compared `result.json` field differs | Review | **Block** |
+| **Refusal mismatch** | One side generates and one refuses; both refuse with different or empty text; or a refusal not in the expected set | Block until explained | **Block** |
+| **Motion difference, part unchanged** | `MOTION/PART-OK` | Review the motion diff like a machinist; accept only if the PR predicts it | **Block.** Even a last-digit coordinate change means a library changed a number |
+| **Material-result difference** | `PART-CHANGED` | Stop. Owner review | **Block and reject the platform** until the cause is found |
+| **Missing case** | Fewer than 23 cases on either side, or an input or table hash differs | Block | Block |
 
 "Block" means 7.14 is FAIL, the migration does not proceed past phase 7, and the
 rollback criteria apply.
@@ -86,22 +110,32 @@ rollback criteria apply.
 All of:
 
 1. 23 of 23 cases attempted on both sides, with matching input and table hashes.
-2. For R2: every case is **Timing only** or **Matching refusal**. Nothing else.
-3. The refusal set equals the expected set recorded on Bookworm, case by case.
-4. Raw hashes, the per-case class and the R2 table are in the evidence record.
+2. For R2: every case is **Byte-identical**, **Timing-only** or **Expected refusal**
+   under the rules above. Nothing else.
+3. The expected-refusal set is positive evidence: for each such case the Bookworm
+   record holds its non-empty refusal text, and Trixie reproduces it exactly.
+4. Interpreter results compared as `procedure.md` 7.14 and 7.15 require (the
+   `rs274`-derived sections above, plus the offline interpreter comparisons).
+5. Raw hashes, the per-case class, and every timing-only value pair are in the
+   evidence record.
 
 ## 6. Gaps in the tooling (for work package 3)
 
-Found reading `compare.py` and `regen.py` on `main`. Recorded here so the dual-
-platform CI can close them; the machine procedure above works around each by hand.
+Found reading `compare.py` and `regen.py` on `main`, extended by the Codex review on
+PR #70. The machine procedure above works around each by hand.
 
 1. `compare.py` derives the case list from the `.ngc` files present, so a case
    missing on both sides is invisible. It needs the expected manifest and a count.
-2. Its exit code passes `COMMENTS` and `MOTION/PART-OK`. A `--platform` (strict)
-   mode should fail on both.
-3. It does not compare `dialogs` or `notes` for programs that generate.
-4. `result.json` carries `seconds` (wall time) and no provenance (commit, table
+2. Its exit code passes `COMMENTS` and `MOTION/PART-OK`. A strict platform mode
+   should fail on both.
+3. `_norm` strips N-numbers and drops any line containing `Generation time`, so
+   `SAME` can hide a motion change. A strict mode needs the byte rule in §4.
+4. It skips diagnostics on `SAME` and never compares `dialogs`, `notes`, `rapids`
+   or section results for programs that generate.
+5. `BOTH-REFUSE` accepts two empty dialog lists. A strict mode needs the expected
+   refusal text per case.
+6. `result.json` carries `seconds` (wall time) and no provenance (commit, table
    hash, interpreter, packages).
-5. `regen.py` answers every dialog with its default. That is right for a refusal
-   record, but a new confirmation dialog on one platform would be answered silently;
-   item 3 is what catches it.
+7. `regen.py` answers every dialog with its default. Right for a refusal record,
+   but a new confirmation dialog on one platform would be answered silently; item 4
+   is what catches it.

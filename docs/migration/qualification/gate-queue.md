@@ -102,10 +102,15 @@ differs**, so the machine behaviour under test is the same. Recommendation: depl
 three packets, `claude-machine-test-2026-12-09.md` §1 does `git switch
 claude/debug-campaign` with no SHA check (a stale local branch would deploy
 silently), backs up `tool.tbl` but not `industry-cam.var`, and has no dirty-tree
-refusal. Recommendation: at the machine, use the packets' pinned deploy pattern
-with `d229465`, and the packets' rollback. This is a proposed change to how Z1 is
-run, not an edit to the guide. Codex: is there a reason the Z1 block was left
-weaker that this misses?
+refusal. Codex found no documented reason (PR #70 review, 18 Dec). Recommendation: at the
+machine, a pinned deploy that (a) checks out the owner-selected **full** SHA and
+refuses any other HEAD, (b) backs up both `tool.tbl` and `industry-cam.var`, (c)
+records the original branch and SHA, and (d) verifies the rollback lands on that SHA.
+Do **not** copy the packets' dirty check literally: its `grep ... || true` pipeline
+also swallows a failing `git status`. Collect `git status --porcelain` on its own,
+stop if that command fails, and only then filter the expected `tool.tbl` /
+`industry-cam.var` modifications. This is a proposed change to how Z1 is run, not an
+edit to the guide; Jacob keeps the SHA choice (Q1).
 
 **Q3 · Deploying the packets after Z1 goes sideways, not forward (Verified).**
 `gate/2026-12-09` contains `b7a7a1c` and `cca4831` but **not** `0796119` or
@@ -149,15 +154,28 @@ Overlap (Verified with `git log origin/main..origin/gate/2026-12-16 -- <file>`):
 
 | Migration PR | File | Gate commits on the same file | Gate steps to repeat on the candidate |
 |---|---|---|---|
-| #58 `fb77df6` | `geometry/tool_outline.py` | 5 after `main`: Q-aware tool body (#40), F6 pilot / groove blade (#29, #36), hand-math flags (#43), Tools-tab drill support (#20) | 40.1–40.6 (tier and envelope, no motion); 39.10–39.11 (pilot depth, no motion); 48.4–48.6 (dome cleanup, air cut); 20.1–20.8 (drill tool entry, one drilling air cut) |
+| #58 `fb77df6` | `geometry/tool_outline.py` | 5 after `main`: Q-aware tool body (#40), F6 pilot / groove blade (#29, #36), hand-math flags (#43), Tools-tab drill support (#20) | 40.1–40.6 (tier and envelope, no motion); 39.10–39.11 (pilot depth, no motion); 48.4–48.6 (dome cleanup, air cut); 20.1–20.8 (drill tool entry, one drilling air cut) with 20.13–20.14 (record, rollback) |
 | #60 `df01007` | `geometry/corner_breaks_od.py`, `zone_builder.py` | 0 on `corner_breaks_od.py`; 3 on `zone_builder.py` | No packet step exercises corner breaks. Requires the four NX corner-break Desktop programs and `Corner Break Test (T4)` in the corpus, plus one air cut of `Corner Break Test (T4)` |
-| #62 `a6f4898` | `geometry/zone_builder.py` | 3: material model (#41), facing clearances, deepest-Z closure | 33.2–33.12 (facing in profile blocks); 48.1–48.3 (material model, no motion); 55.1–55.5 (face inside unfaced centre, no motion) |
-| #63 `956cd8a` | `planners/comp_contour.py` | **12** after `main`, including one-pass (#21), the chamfer-entry work of #30/#32 and #49/#55 | 30.1–30.16 and 32.1–32.24 in full, with the live T4 corrections; 21.1–21.14 (one-pass post and air cut); 55.1–55.5. This is the substantive conflict WP1 is resolving: its machine test is these steps, not a new one |
+| #62 `a6f4898` | `geometry/zone_builder.py` | 3: material model (#41), facing clearances, deepest-Z closure | 33.1–33.11 and 33.13 (setup, facing in profile blocks, record); 33.12 (a real part) only if Jacob chooses it; 48.1–48.3 (material model, no motion); 55.1–55.5 (face inside unfaced centre, no motion) |
+| #63 `956cd8a` | `planners/comp_contour.py` | **12** after `main`, including one-pass (#21), the chamfer-entry work of #30/#32 and #49/#55 | 30.1–30.16 and 32.1–32.24 in full, with the live T4 corrections; 21.1–21.14 (one-pass post and air cut) with 21.18 (record, rollback); 55.1–55.5. This is the substantive conflict WP1 is resolving: its machine test is these steps, not a new one |
 
 Packet 12-09 is in the table because two of its PRs touch these files (#20
 `tool_outline.py`, #21 `comp_contour.py`; checked per PR with `git diff --name-only
 $(git merge-base <head> origin/kiro/lathe-twin) <head> -- <files>`). #18, #19 and #27
 touch none of them.
+
+**These ranges are a minimum coverage list, not the candidate's packet.** The
+separate candidate packet must carry, for every section it draws on, that section's
+setup, abort conditions, recording and rollback provisions, even where only part of
+the section is re-run. The signed packets stay untouched; the candidate packet is a
+new file.
+
+**The #30/#32 steps cover the comp-contour conflict only once WP1 shows it offline.**
+Before those steps are claimed as the conflict's machine test, WP1 must produce
+offline evidence (generated G-code and `rs274` output) on a case that combines the
+collinear chamfer entry with a zero-length straight move, on the live table, and
+show which step would expose a regression there. Until then the steps are
+necessary but not shown to be sufficient.
 
 What the migration stack does **not** need: Z1 §A–C (HAL, E-stop, jogging,
 buttons), threading, or grooving cuts. HAL and I/O are re-checked by the

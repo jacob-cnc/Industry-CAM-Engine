@@ -11,7 +11,7 @@ line stops the sequence there.
 
 | # | Item | Owner of the work | Done when |
 |---|---|---|---|
-| A1 | Combined integration candidate built, comp-contour conflict resolved with regression cases | WP1 | Draft PR with SHA, CI evidence, Codex review |
+| A1 | Combined integration candidate built, comp-contour conflict resolved with regression cases, including offline evidence on a collinear chamfer entry combined with a zero-length move | WP1 | Draft PR with SHA, CI evidence, Codex review |
 | A2 | Launchers and test runner select the approved interpreter on both platforms | WP2 | PR reviewed; Bookworm launch check queued for the Gate |
 | A3 | Dual-platform CI is required and green on the candidate | WP3 | Workflow run links |
 | A4 | Capture, manifest, verifier and dry-run restore tools reviewed | WP4 | PR reviewed; synthetic-fixture tests pass |
@@ -24,11 +24,11 @@ line stops the sequence there.
 
 | # | Session | Steps | Notes |
 |---|---|---|---|
-| B1 | **Z1** `claude/debug-campaign` | `claude-machine-test-2026-12-09.md` on `agent-sync` | Use the pinned deploy pattern (gate-queue Q2). Stop the queue on a safety FAIL |
+| B1 | **Z1** `claude/debug-campaign` | `claude-machine-test-2026-12-09.md` on `agent-sync` | Use a pinned deploy at the owner-selected full SHA (gate-queue Q2). Stop the queue on a safety FAIL |
 | B2 | `gate/2026-12-09` @ `1412915` | `kiro-gate-packet-2026-12-09.md` | Verdict on each of #18–21, #27 |
 | B3 | `gate/2026-12-14` @ `bfb6b23` | `kiro-gate-packet-2026-12-14.md`, **as corrected** | Live T4 values; verdict on all 18 PRs, folded ones included |
 | B4 | `gate/2026-12-16` @ `6a22c79` | `kiro-gate-packet-2026-12-16.md`, **as corrected** | 50.8 settled first (A7) |
-| B5 | Combined candidate (A1) | Steps listed in [gate-queue.md](gate-queue.md) §5 | New packet, written for the candidate. Requires owner approval |
+| B5 | Combined candidate (A1) | Steps listed in [gate-queue.md](gate-queue.md) §5, as a minimum | New packet for the candidate, carrying each drawn-on section's setup, aborts, recording and rollback. Requires owner approval. **OWNER DECISION REQUIRED:** whether B5 includes 33.12's real part or stays air cuts and no-motion checks |
 | B6 | Baselines, no motion | Latency L1–L5 ([latency.md](latency.md)); R1 and the Bookworm half of R2 ([regression-evidence.md](regression-evidence.md)) | LinuxCNC down except L5; drives isolated for L5 |
 | B7 | D2 recorded | Owner | Full SHA; tool table decision (`procedure.md` 1.2) written down |
 
