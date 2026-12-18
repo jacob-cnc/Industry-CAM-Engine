@@ -1190,7 +1190,26 @@ def _target_for(item: dict, f: dict, roots: dict[str, Path], operator_home: str,
     return roots[root] / f["path"][len(prefix):]
 
 
+def _linked_component(target: Path) -> Path | None:
+    """The first symlink among target's directory components, from the
+    filesystem root down. A restore through a linked directory would land on
+    whatever disk the link points at, so a match there proves nothing."""
+    p = Path(os.path.abspath(target))
+    for q in reversed(p.parents):
+        try:
+            if stat.S_ISLNK(os.lstat(q).st_mode):
+                return q
+        except FileNotFoundError:
+            return None
+        except OSError:
+            return q
+    return None
+
+
 def _compare(target: Path, want_sha: str) -> tuple[str, str | None]:
+    link = _linked_component(target)
+    if link is not None:
+        return "conflict-symlink-parent", None
     try:
         st = os.lstat(target)
     except FileNotFoundError:
@@ -1202,7 +1221,8 @@ def _compare(target: Path, want_sha: str) -> tuple[str, str | None]:
     if not stat.S_ISREG(st.st_mode):
         return "conflict-not-file", None
     try:
-        with open(target, "rb") as fh:
+        fd = os.open(target, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+        with os.fdopen(fd, "rb") as fh:
             got, _ = sha256_stream(fh)
     except OSError:
         return "unreadable", None
@@ -1277,10 +1297,15 @@ def restore_plan(path: Path, inventory: dict, inv_sha: str, roots: dict[str, Pat
                                 "archive_sha256": f["sha256"], "target_sha256": got})
         if r is None:
             continue
+        # Semantic diffs read the target only when it is a verified regular
+        # file reached through no linked directory.
+        readable = target if action in ("identical", "differs") else None
         if f["path"].endswith("tool.tbl") and item["id"] == "config.tool-table":
-            plan["tool_table"] = _tool_diff(r.content(f["path"]), target)
+            plan["tool_table"] = _tool_diff(r.content(f["path"]), readable)
+            plan["tool_table"]["target_action"] = action
         if f["path"].endswith(".var") and item["id"] == "config.var":
-            plan["var"] = _var_diff(r.content(f["path"]), target)
+            plan["var"] = _var_diff(r.content(f["path"]), readable)
+            plan["var"]["target_action"] = action
     for item in m.get("items", []):
         for link in item.get("symlinks") or []:
             plan["entries"].append({"item": item["id"], "restore": item.get("restore"),
@@ -1301,9 +1326,9 @@ def _read_text(p: Path) -> str | None:
         return None
 
 
-def _tool_diff(archived: bytes | None, target: Path) -> dict:
+def _tool_diff(archived: bytes | None, target: Path | None) -> dict:
     a = tool_rows((archived or b"").decode("utf-8", "replace"))
-    t_text = _read_text(target)
+    t_text = _read_text(target) if target is not None else None
     t = tool_rows(t_text) if t_text is not None else {}
     changes = []
     for n in sorted(set(a) | set(t)):
@@ -1313,9 +1338,9 @@ def _tool_diff(archived: bytes | None, target: Path) -> dict:
             "target_present": t_text is not None}
 
 
-def _var_diff(archived: bytes | None, target: Path) -> dict:
+def _var_diff(archived: bytes | None, target: Path | None) -> dict:
     a = var_params((archived or b"").decode("utf-8", "replace"))
-    t_text = _read_text(target)
+    t_text = _read_text(target) if target is not None else None
     t = var_params(t_text) if t_text is not None else {}
     changed = sorted((k for k in set(a) | set(t) if a.get(k) != t.get(k)), key=int)
     return {"archive_params": len(a), "target_params": len(t), "changed": changed[:200],
@@ -1343,13 +1368,18 @@ def _print_plan(p: dict):
             print(f"  {e['action']:<18} [{e['restore']}]{flag} {e['target']}")
     print("Summary: " + ", ".join(f"{k} {v}" for k, v in sorted(counts.items())))
     tt = p.get("tool_table")
-    if tt:
+    if tt and tt.get("target_action") not in ("identical", "differs"):
+        print(f"Tool table: target NOT compared ({tt.get('target_action')}); "
+              f"archive holds tools {tt['archive_tools']}")
+    elif tt:
         if not tt["changed"]:
             print("Tool table: every tool row identical.")
         for c in tt["changed"]:
             print(f"  tool T{c['tool']}: archive {c['archive']!r}  target {c['target']!r}")
     var = p.get("var")
-    if var and var["changed_count"]:
+    if var and var.get("target_action") not in ("identical", "differs"):
+        print(f"Parameter file: target NOT compared ({var.get('target_action')})")
+    elif var and var["changed_count"]:
         print(f"Parameter file: {var['changed_count']} parameter(s) differ: "
               f"{', '.join(var['changed'][:20])}{' ...' if var['changed_count'] > 20 else ''}")
     g = p.get("git")

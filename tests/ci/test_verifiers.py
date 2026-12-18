@@ -248,9 +248,17 @@ def test_regen_crash_on_a_case_fails(fake_repo):
     assert any("no result" in p for p in regr.compare(fake_repo / "out", fake_repo))
 
 
+def test_refusal_named_in_the_status_line_counts(fake_repo):
+    exp = fake_repo / "ci" / "regression" / "expected" / "B.meta.json"
+    rec = {**json.loads(exp.read_text()), "dialogs": [], "status": "Error (block_1): T1 is a boring bar"}
+    exp.write_text(json.dumps(rec))
+    (fake_repo / "out" / "B.result.json").write_text(json.dumps(rec))
+    assert regr.compare(fake_repo / "out", fake_repo) == []
+
+
 def test_refusal_with_empty_dialogs_fails(fake_repo):
     p = fake_repo / "out" / "B.result.json"
-    p.write_text(json.dumps({"generated": False, "dialogs": []}))
+    p.write_text(json.dumps({"generated": False, "dialogs": [], "status": ""}))
     assert any("does not name" in x for x in regr.compare(fake_repo / "out", fake_repo))
 
 
@@ -277,8 +285,10 @@ def test_real_manifest_covers_the_real_corpus():
 def test_bless_refuses_to_record_an_empty_program(fake_repo):
     out = fake_repo / "out"
     (out / "A.result.json").write_text(json.dumps({"generated": False}))
+    before = sorted(p.name for p in (fake_repo / "ci" / "regression" / "expected").iterdir())
     with pytest.raises(SystemExit):
         regr.bless(out, fake_repo)
+    assert sorted(p.name for p in (fake_repo / "ci" / "regression" / "expected").iterdir()) == before
     shutil.rmtree(out)
 
 

@@ -73,6 +73,7 @@
    "paths": [
     "tests/ci"
    ],
+<<<<<<< .merge_file_8nhgJ7
    "tests": 38
   },
   "migration-backup": {
@@ -80,6 +81,9 @@
     "tests/migration"
    ],
    "tests": 102
+=======
+   "tests": 39
+>>>>>>> .merge_file_oYyqhB
   }
  },
  "_required_subsets_note": "Each entry also runs as its own pytest process with its own JUnit and verdict, so a native crash elsewhere in the full suite (seen on Trixie: GUI teardown abort) cannot hide it. 'tests' is the exact count required."

@@ -920,6 +920,54 @@ class TestRestorePlan:
                       "--expect-identical"])
         assert rc == lb.EXIT_DIFF
 
+    def test_linked_target_directory_is_a_conflict_not_identical(self, tmp_path, machine, good):
+        """A restore root whose directory is a symlink to an OLD copy with the
+        same bytes must not pass as restored."""
+        nc = machine["home"] / "linuxcnc/nc_files"
+        old = tmp_path / "old-disk/nc_files"
+        shutil.copytree(nc, old)
+        shutil.rmtree(nc)
+        nc.symlink_to(old)
+        p = plan(good, machine)
+        e = [e for e in p["entries"] if e["item"] == "home.nc-files"]
+        assert e and all(x["action"] == "conflict-symlink-parent" for x in e)
+        rc = lb.main(["restore-plan", str(good), "--config", str(machine["config"]),
+                      "--home", str(machine["home"]), "--system-root", str(machine["system"]),
+                      "--expect-identical"])
+        assert rc == lb.EXIT_DIFF
+
+    def test_linked_restore_root_is_a_conflict(self, tmp_path, machine, good):
+        real = tmp_path / "real-home"
+        shutil.copytree(machine["home"], real, symlinks=True)
+        linked = tmp_path / "linked-home"
+        linked.symlink_to(real)
+        p = plan(good, {**machine, "home": linked})
+        e = next(e for e in p["entries"] if e["item"] == "home.firmware")
+        assert e["action"] == "conflict-symlink-parent"
+
+    @pytest.mark.parametrize("how", ["leaf", "parent"])
+    def test_conflicting_tables_are_never_opened(self, tmp_path, machine, good, monkeypatch, how):
+        cfg = machine["config"]
+        if how == "leaf":
+            for n in ("tool.tbl", "industry-cam.var"):
+                (tmp_path / n).write_bytes((cfg / n).read_bytes())
+                (cfg / n).unlink()
+                (cfg / n).symlink_to(tmp_path / n)
+            roots = machine
+        else:
+            linked = tmp_path / "cfg-link"
+            linked.symlink_to(cfg)
+            roots = {**machine, "config": linked}
+        opened = []
+        real = lb._read_text
+        monkeypatch.setattr(lb, "_read_text", lambda q: opened.append(q) or real(q))
+        p = plan(good, roots)
+        tool = next(e for e in p["entries"] if e["item"] == "config.tool-table")
+        assert tool["action"].startswith("conflict-symlink")
+        assert opened == []
+        assert p["tool_table"]["target_present"] is False and p["var"]["target_present"] is False
+        assert p["tool_table"]["target_action"] == tool["action"]
+
     def test_incomplete_archive_yields_no_plan(self, tmp_path, machine):
         (machine["config"] / "tool.tbl").unlink()
         rc, dest = capture(tmp_path, machine)
