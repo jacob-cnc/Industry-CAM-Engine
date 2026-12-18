@@ -19,7 +19,7 @@ the bottom.
 | LinuxCNC | `linuxcnc-uspace` 1:2.9.6 | **1:2.9.10** | **Yes** — see below |
 | Interpreter | `/usr/bin/python3` 3.11.2 | 3.13.5 | **Yes**, trixie's |
 | PyQt5 / Qt | 5.15.9 / apt | 5.15.11 / Qt 5.15.15, apt | **Yes**, trixie's |
-| numpy | 2.4.5 (pip `--user`) | newest ≥ 2.4.5 (pip `--user`) | **Yes** — and see the trap below |
+| numpy | 2.4.5 (pip `--user`) | 2.5.5 (Industry CAM venv) | **Yes** — and see the trap below |
 | scipy, matplotlib, shapely, pyqtgraph, ezdxf, pytest, hypothesis | pinned 2026-11-11 | PyPI latest | **Yes**, the loose candidate set already resolves to latest |
 | **Geometry kernel** | build123d 0.10.0 / OCCT 7.8 | **build123d 0.11.1 / OCCT 7.9** | **No — deliberately.** 0.14.0 / OCCT 8.0 exists. See below. |
 | Fonts | jetbrains-mono 2.242, inter 4.0~beta7 | 2.304, 4.1, apt | **Yes**, trixie's |
@@ -40,16 +40,13 @@ A bare `numpy>=2` in the candidate set resolved to **trixie's apt
 `python3-numpy` 2.2.4**, because that satisfies the requirement and pip then
 installs nothing. Two problems at once:
 
-1. The committed lock is `pip freeze --user`, so an apt-supplied numpy is
+1. The original probe used `pip freeze --user`, so an apt-supplied numpy is
    **invisible to it and unpinned**.
 2. 2.2.4 is a **downgrade** — the lathe runs 2.4.5 today. "Update as much as
    possible" would have quietly gone backwards on the package the geometry and
    validation code leans on hardest.
 
-Fixed with a floor of `numpy>=2.4.5`, which forces numpy into `~/.local` where
-the lock records it. This is why the probe now prints where every runtime module
-resolves from, apt or pip. On bookworm the question never arose: Debian 12
-shipped numpy 1.x, so pip always had to install 2.x.
+The original probe used a floor of `numpy>=2.4.5`. D3 installs `numpy==2.5.5` in the venv and checks its actual origin. Use `pip freeze --local` inside that venv to compare the local distribution set to the lock. Check Debian modules separately.
 
 ## The geometry kernel stops at 0.11 / OCCT 7.9 on purpose
 

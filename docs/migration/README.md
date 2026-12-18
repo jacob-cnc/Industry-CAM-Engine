@@ -8,16 +8,17 @@ is stale — say so by fixing it, not by working around it.
 
 **HOLD · 17 December 2026.** The controller remains on Bookworm according to the latest machine record. No migration or hardware verification has taken place. Start with the [readiness review](readiness.md) and the [LinuxCNC changes](upstream.md).
 
-The owner chose 2.9.10, retained Chrome, gh and mesaflash, and dropped VS Code and mesact. The deployment commit (D2) waits for the Bookworm queue. Python isolation (D3) stays open. Keep the existing rollback installation intact.
+The owner chose 2.9.10, retained Chrome, gh and mesaflash, and dropped VS Code and mesact. The deployment commit (D2) waits for the Bookworm queue. **D3 is closed.** Industry CAM gets its own Python 3.13 venv with Debian system packages visible and the user site disabled. See the [venv qualification record](venv.md). Keep the existing rollback installation intact.
 
 | Document | What it covers |
 |---|---|
 | [procedure.md](procedure.md) | The ordered runbook, phase 0 to phase 8, with the commands |
 | [blockers.md](blockers.md) | What must be cleared first, and every open decision |
 | [versions.md](versions.md) | How far each layer goes, where the ceiling is, and the one place the newest version was measured and refused |
+| [D3 venv evidence](venv.md) | Runtime checks, regression comparison and remaining deployment requirements |
 | [Network backup and restore](network.md) | Capture both Ethernet profiles, verify the archive and match the NICs before restoring |
 | [machine-state.md](machine-state.md) | What this PC holds that a reinstall destroys, and what has to be rebuilt |
-| [`requirements-lathe-trixie.txt`](../../requirements-lathe-trixie.txt) | Candidate lock from CI, pending a clean installation check |
+| [`requirements-lathe-trixie.txt`](../../requirements-lathe-trixie.txt) | Reviewed D3 input for the dedicated venv |
 
 ## This is a migration, not a commissioning
 
@@ -41,7 +42,7 @@ exists on that disk.
 |---|---|
 | `bios-elitedesk.md` | Different machine. The lathe is an Intel N150 mini PC. |
 | `rt-tuning.md`'s core choice | `isolcpus=2,3` is correct for the N150's four cores and **wrong** for the EliteDesk. The lathe's values are already derived and validated — see [machine-state.md](machine-state.md). |
-| `runtime-deps.md` / `.venv-mill` | The mill runtime agreement forbids `pip --user`. The lathe reached its set with `pip --user` and the probe proved that path on 3.13. Changing it is a decision, not a default — [blockers.md](blockers.md) D3. |
+| `runtime-deps.md` / `.venv-mill` | Industry CAM uses its own venv, lock and acceptance checks. Keep it separate from both other applications. |
 | `checklist.md`, `check-pc-setup.sh`, `check_mill_runtime.py` | Written against the mill's packages, GUI and venv. |
 | `install-guide.md` §9 Network | The mill's 7I95T, not the lathe's 7i96s at 192.168.1.121. |
 | `lathe-pc-survey.md` | A **read-only as-found record from 16 December 2026**, taken to derive the mill build. It is evidence, not a plan, and it describes the lathe *before* this migration. |
@@ -66,12 +67,12 @@ lathe — different hardware, different Mesa cards, different machine config.
 | LinuxCNC | `linuxcnc-uspace` 1:2.9.6 (bookworm suite) | 1:2.9.10 (trixie suite) — the **newest that exists for trixie**, and the mill's pin |
 | PyQt5 | 5.15.9+dfsg-1 (apt) | 5.15.11 / Qt 5.15.15 (apt) |
 | Geometry | build123d 0.10.0, cadquery-ocp 7.8.1.1.post1, vtk 9.3.1 | build123d 0.11.1, cadquery-ocp-novtk 7.9.3.1.1, **no vtk** |
-| Python set | `requirements-lathe.txt`, 47 packages in `~/.local/lib/python3.11` | `requirements-lathe-trixie.txt` in `~/.local/lib/python3.13` — PyPI latest for everything except the geometry kernel ([versions.md](versions.md)) |
+| Python set | `requirements-lathe.txt`, 47 packages in `~/.local/lib/python3.11` | `requirements-lathe-trixie.txt` in `~/.venvs/industry-cam` with 61 pinned packages ([versions.md](versions.md)) |
 | GPU | Intel `8086:46d4`, unsupported by 6.1's i915 — no DRM connectors, monitor must be on at POST | Supported from 6.12. The migration is the fix. |
 
 ## What is proven, and where
 
-Two CI runs of `trixie-twin` on 2026-12-17, both on Debian 13 with LinuxCNC
+The [D3 probe](venv.md) passed on the four-fix stack with 61 local pins, 1,502 suite passes, 13 skips, 67 runtime passes and 36 layout passes. Ten generated programs differed only in timing comments and four matching refusals were confirmed. The full live-table comparison remains open. These earlier user-site runs established the comparison baseline. Two CI runs of `trixie-twin` on 2026-12-17, both on Debian 13 with LinuxCNC
 **2.9.10** installed from the trixie suite and its `linuxcnc` and `hal` modules
 importing on Python 3.13.5:
 
@@ -80,7 +81,7 @@ importing on Python 3.13.5:
 | [50183262841](https://github.com/jacob-cnc/Industry-CAM-Engine/actions/runs/50183262841) | `claude/debian13-probe-2910` (platform only, no fixes) | 1690 passed, **54 failed** | 36 / 0 | 15 = baseline |
 | [50184193012](https://github.com/jacob-cnc/Industry-CAM-Engine/actions/runs/50184193012) | `claude/debian13-verify-stack` (the four-PR fix stack) | **1502 passed, 0 failed**, 13 skipped | 36 / 0 | 15 = baseline |
 
-The second run tested the fixes at `8692e5b`. Its workflow excludes `tests/test_runtime_env.py` and allows some steps to fail. Read the counts and logs. The candidate set produced the lock. A clean install from that lock and a full run on the eventual D2 commit remain outstanding.
+The second run tested the fixes at `8692e5b`. Its workflow excludes `tests/test_runtime_env.py` and allows some steps to fail. Read the counts and logs. The candidate set produced the lock. Repeat the clean install and full suite on the eventual D2 commit.
 
 Those two supersede the first pair (50174026885 / 50174179287), which resolved
 numpy from apt at 2.2.4 before the lock pinned it at 2.5.5. Same result, 0

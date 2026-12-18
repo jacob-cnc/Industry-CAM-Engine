@@ -35,15 +35,11 @@
 #   migration: it needs PRs #58, #60, #62 and #63, which are prerequisites, not
 #   optional. OCCT 7.8 -> 7.9 and Python 3.11 -> 3.13 were both proved innocent.
 #
-# Install on the migrated PC (same mechanism as the lathe uses today):
-#   /usr/bin/python3 -m pip install --user --break-system-packages \
-#       -r requirements-lathe-trixie.txt
-# Then regenerate it from the machine itself and commit the result, so the lock
-# records what the PC actually has rather than what CI resolved:
-#   /usr/bin/python3 -m pip freeze --user
-#
-# On the day this becomes the lathe's runtime, this file replaces
-# requirements-lathe.txt and tests/test_runtime_env.py is repinned to it.
+# D3 (owner, 2026-12-17): use a dedicated Industry CAM venv.
+# Follow docs/migration/procedure.md phase 6 and docs/migration/venv.md.
+# Create it with Debian /usr/bin/python3 -m venv --system-site-packages.
+# Set PYTHONNOUSERSITE=1 for setup, both GUI entry points and tests.
+# Compare pip freeze --local and origins with this file. Keep the pins intact.
 anytree==2.13.0
 asttokens==3.0.2
 build123d==0.11.1

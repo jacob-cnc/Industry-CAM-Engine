@@ -30,7 +30,7 @@ is cleared. In short:
 4. **A full-disk image tool is on hand.** The Debian 13 netinst USB cannot image
    a disk; see phase 1.
 
-Complete [readiness.md](readiness.md). Record the full D2 SHA, D3 disposition and the B4 CI decision. Test a clean install with the reviewed lock. Stage the reviewed capture script separately because the live branch can predate it. Preserve an offline copy of the approved source, reviewed mill assets and installer verification files before phase 1.
+Complete [readiness.md](readiness.md). Record the full D2 SHA, D3 venv evidence and the B4 CI decision. Test a clean install with the reviewed lock. Stage the reviewed capture script separately because the live branch can predate it. Preserve an offline copy of the approved source, reviewed mill assets and installer verification files before phase 1.
 
 ---
 
@@ -188,7 +188,7 @@ sudo apt install linuxcnc-uspace=1:2.9.10 linuxcnc-uspace-dev=1:2.9.10
 
 ~~~sh
 dpkg-query -W -f='${Status} ${Version}\n' linuxcnc-uspace   # install ok installed 1:2.9.10
-/usr/bin/python3 -c 'import linuxcnc, hal; print(linuxcnc.__file__, hal.__file__)'
+/usr/bin/python3 -I -c 'import linuxcnc, hal; print(linuxcnc.__file__, hal.__file__)'
 ~~~
 
 Both modules must come from `/usr/lib/python3/dist-packages`. CI has already
@@ -259,52 +259,36 @@ shop-hygiene items (`~/.linuxcncrc`, `~/.axis_preferences`, `~/.axisrc`). Do
 
 With LinuxCNC down, verify D2 again. Restore the captured `industry-cam.var` and **live** `tool.tbl`. Compare their hashes before first launch. Reconcile INI, HAL, commissioning state and local programs against [the inventory](readiness.md). Record and review every difference. Restore the nine Desktop inputs at their original paths. Keep x-vernier disabled. Review [deployment safeguards](../DEPLOYMENT.md) before any launch.
 
-### 6.2 Python packages
+### 6.2 Create the Industry CAM venv
 
-Proceed with this command only if D3 selects the user site. If a venv is chosen, first qualify the launcher, runner, bindings and environment checks there. Run from the approved checkout.
+D3 was decided on 17 December. Use a clean directory as jacob from the approved checkout, after phase 5. The following subshell stops on failure. Keep any previous qualified environment intact. If the target already exists, stop and review it before proceeding.
 
-~~~sh
-/usr/bin/python3 -m pip install --user --break-system-packages \
-    -r requirements-lathe-trixie.txt
+~~~bash
+(
+    set -eu
+    unset PYTHONHOME PYTHONPATH
+    export PYTHONNOUSERSITE=1
+    V="$HOME/.venvs/industry-cam"
+    test ! -e "$V" && test ! -L "$V" || exit 1
+    /usr/bin/python3 -m venv --system-site-packages "$V"
+    "$V/bin/python" -s -m pip install -r requirements-lathe-trixie.txt
+    "$V/bin/python" -s -m pip check
+    "$V/bin/python" -s -m pip freeze --local
+)
 ~~~
 
-`~/.local/lib/python3.11` does not carry over — the path is interpreter-versioned
-and becomes `python3.13`. All 61 packages are reinstalled; none are copied. The
-lock was resolved and proven by two CI runs that produced it byte for byte.
+### 6.3 Verify provenance and launch paths
 
-**Check that numpy came from pip, not apt.** Trixie's `python3-numpy` is 2.2.4 and
-satisfies a bare `>=2`, which would leave numpy unpinned by the lock *and* a
-downgrade from today's 2.4.5. The lock pins 2.5.5; confirm where it resolved from:
-
-~~~sh
-/usr/bin/python3 -c 'import numpy; print(numpy.__version__, numpy.__file__)'
-# expect 2.5.5 under ~/.local/lib/python3.13/site-packages, NOT /usr/lib/python3/dist-packages
-~~~
-
-PyQt5 comes from apt, never pip. Confirm:
-
-~~~sh
-/usr/bin/python3 -c 'from PyQt5.QtCore import PYQT_VERSION_STR, QT_VERSION_STR; print(PYQT_VERSION_STR, QT_VERSION_STR)'
-/usr/bin/python3 -c 'import build123d, OCP, shapely, pyqtgraph; print("geometry stack ok")'
-~~~
-
-### 6.3 Check the prepared environment tests
-
-Keep the reviewed lock intact. Save `/usr/bin/python3 -m pip freeze --user` outside the checkout and compare normalized names, versions and module origins to the lock and apt inventory. Investigate every difference. Verify the approved environment tests already target Python 3.13, apt Qt and fonts, the Trixie lock and the selected D3 path. Do not regenerate expected values from the machine under test.
+Run the [D3 acceptance checks](venv.md) before starting any GUI. Preserve the local freeze outside the checkout and check all 61 versions and origins. Investigate drift before proceeding. Keep the reviewed lock intact. Both launch paths and the runner must already use the approved interpreter. Stop if any still relies on PATH or a user-site install.
 
 ### 6.4 Run the suite
 
 ~~~sh
 scripts/run_tests.sh                       # refuses while LinuxCNC is up
-/usr/bin/python3 -m validation.architecture_check
+PYTHONNOUSERSITE=1 "$HOME/.venvs/industry-cam/bin/python" -s -m validation.architecture_check
 ~~~
 
-Expect the suite green and the architecture check at **15 errors** — the same
-baseline as bookworm, confirmed on trixie by both CI runs. CI with the fix stack
-on this platform was **1502 passed, 0 failed, 13 skipped**
-([run 50184193012](https://github.com/jacob-cnc/Industry-CAM-Engine/actions/runs/50184193012));
-the machine's own count differs because machine-bound tests skip differently.
-Any *failure* is a finding; investigate it, do not loosen an assertion.
+Require zero test failures and account for every skip. Compare individual architecture findings with the 15 existing findings. The checker returns a nonzero status for existing errors. Inspect its report and stop on any regression. See the [D3 evidence](venv.md) for comparable suite, layout and runtime counts.
 
 ---
 
@@ -328,7 +312,7 @@ raw output for each line.
 | 7.11 | Inspect spindle encoder assignment | Channel 04, compare scale with the reconciled INI. |
 | 7.12 | Trace cycle input routing statically | No button presses, queued commands or program starts. |
 | 7.13 | Stop LinuxCNC and run the full suite including environment checks | No failures. Account for skips and compare architecture findings individually. |
-| 7.14 | Compare all 23 cases with identical inputs and tool table | Byte-identical G-code, reviewed interpreter results, no missing cases. Investigate any change. |
+| 7.14 | Compare all 23 cases with identical inputs and tool table | Record raw hashes and review every difference, including timing comments. Keep the byte-equality requirement open on any mismatch. Compare interpreter results and refusal reasons. Account for all 23 cases. See the [D3 probe](venv.md). |
 | 7.15 | Run the [offline interpreter comparisons](upstream.md) in isolation | Record offset, tool parsing and applicable cycle results. |
 | 7.16 | Review the [HAL and jog changes](upstream.md) | Account for all differences and list deferred functional tests. |
 
@@ -344,7 +328,7 @@ A failed or skipped required check blocks progression. Store the evidence and ta
 3. Update, in the same PR:
    - `CLAUDE.md` — the platform line (currently "LinuxCNC 2.9.6 … Debian 12
      bookworm, kernel 6.1.0-30-rt-amd64");
-   - `requirements-lathe.txt` → replaced by the trixie lock;
+   - record the deployed `requirements-lathe-trixie.txt` digest and interpreter path, retaining the Bookworm lock for rollback,
    - `docs/CURRENT_STATE.md` and `docs/RISK_REGISTER.md`;
    - this folder — mark the status, and strike the display workaround if 3.4
      cleared it;

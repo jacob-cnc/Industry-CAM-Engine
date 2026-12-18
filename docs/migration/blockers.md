@@ -1,7 +1,7 @@
 # Standing blockers and open decisions
 
 Read with [README.md](README.md) and [procedure.md](procedure.md). Everything
-below reflects the 17 December review. D1, D4 and D5 are closed. S2 has a source review and still needs verification.
+below reflects the 17 December review. D1, D3, D4 and D5 are closed. D2 remains deferred. S2 has a source review and still needs verification.
 
 ## BLOCKING — the migration does not start until these clear
 
@@ -60,8 +60,7 @@ byte-identical, which is strong, but byte-identical G-code is not a machine test
 ### B4 · `main` runs no CI at all
 
 `main` carries no `.github/workflows`. `lathe-twin.yml` exists only on
-`claude/debug-campaign`; `trixie-twin.yml` only on `claude/trixie-twin` and the
-two `claude/debian13-*` branches. So PRs #58–#63 — the migration's
+`claude/debug-campaign`. The [D3 probe](venv.md) ran on a separate Trixie branch. So PRs #58–#63 — the migration's
 prerequisites — are gated by nothing automatic, and after the migration there is
 no standing check that the new platform stays green.
 
@@ -136,13 +135,13 @@ copy the untracked files (phase 1 does this automatically).
 
 ---
 
-## DECISIONS the owner has to make
+## Owner decisions
 
-| # | Decision | Default if unanswered |
+| # | Decision | Disposition |
 |---|---|---|
 | ~~**D1**~~ | ~~LinuxCNC 2.9.10 or 2.9.6?~~ | **CLOSED 2026-12-17: 2.9.10.** Owner: "2.9.10 has been out long enough now it's worth rolling into." Also the newest available for trixie, so it is the ceiling and not a compromise. See S2 for verification. |
 | **D2** | Which commit does the migrated machine come back on? | **Deferred by the owner, 2026-12-17: settle it after the machine-time queue clears.** Correct order — B1 and B2 change what the answer should be, and the live checkout's `cca4831` may well be in `main` by then. Still must be answered before phase 1. |
-| **D3** | `pip --user` (today's proven path, used by the probe) or a virtual environment (what the mill repo requires of itself)? | **Open — the owner is considering it (2026-12-17).** Nothing else waits on it: the procedure is written for `pip --user`, which is what CI proved on 3.13 and what `scripts/run_tests.sh` and `tests/test_runtime_env.py` assume. A venv means changing the runner, the env tests and the GUI launcher, and is worth a separate look rather than a decision made in passing. |
+| **D3** | Industry CAM Python environment | **CLOSED 2026-12-17 by owner.** Dedicated venv from Debian /usr/bin/python3 with --system-site-packages and PYTHONNOUSERSITE=1. Debian supplies LinuxCNC, HAL and PyQt5. Install all 61 pins in the venv. See [qualification and deployment conditions](venv.md). |
 | ~~**D4**~~ | ~~Keep `mesact`?~~ | **CLOSED 2026-12-17: drop it.** It generated the original config and is not runtime. Its trixie availability no longer needs checking. `~/IO_Map_from_mesact` is still kept as a record (the capture script takes it), and mesact can be reinstalled on the day a config genuinely needs regenerating. **Not to be confused with `mesaflash`, which stays** — that is the Debian package phase 7.7 uses to talk to the 7i96s. |
 | ~~**D5**~~ | ~~Keep VS Code and Chrome?~~ | **CLOSED 2026-12-17: drop VS Code, keep Chrome.** So of the eight third-party apt sources, only Chrome and `cli.github.com` (the Gate's `gh`) carry forward. |
 | **D6** | Migrate the mill PC at the same time, or deliberately not at all? | The mill is being built on Debian 13 / 2.9.10 regardless, and with D1 closed both PCs land on the same platform. Nothing further is needed for parity; the question is only whether the two machine sessions share a week. |
@@ -168,9 +167,7 @@ waits on it. Numbers and reasoning: [versions.md](versions.md).
 
 ## Not blockers, but they will be read as migration failures if not fixed first
 
-- **`tests/test_runtime_env.py` fails 30 assertions on the new platform by
-  design.** It pins Python 3.11, PyQt5 5.15.9 and three font versions. Repin it
-  in phase 6.3 or the first post-migration run looks catastrophic.
+- Keep the Bookworm assertions for the working controller. The approved D2 build must include Trixie runtime assertions, matching launchers and the test runner. The probe's CI-only bootstrap is unsuitable for the controller. See [phase 6](procedure.md).
 - **Issue #25**, contour toolpath debug and overhaul, is explicitly labelled
   `after-campaign`. It is unrelated to the migration and must not be folded into it.
 - **`99-logibolt-reset.rules` cannot fire** as written (relative `RUN` path,
