@@ -54,7 +54,7 @@ def _park_refusal(stock, tool, name, end, work, r, at, assumed) -> ValidationRes
     steps at this Park Z) whose rapid to the same point the gate's own
     replay (rapid_collision._replay) passes - so the fix named works."""
     from validation.cut_regions import CanonMove
-    from validation.rapid_collision import _replay, operator_findings
+    from validation.rapid_collision import _replay, hit_words, operator_findings
 
     def clears(x_dia, z):
         mv = CanonMove("park", tool.tool_number, True, [(x_dia / 2.0, z), end], "0")
@@ -77,7 +77,7 @@ def _park_refusal(stock, tool, name, end, work, r, at, assumed) -> ValidationRes
         message=(f"Facing block: the park position (Park X \u00d8{xp:.4f}, Park Z {zp:+.4f}) "
                  + ("is in front of the face but inside the bar's diameter, so " if inside
                     else "is too close to the bar: ")
-                 + f"the first rapid, from park to {at}, runs {name} {r.hit_depth:.4f} into the "
+                 + f"the first rapid, from park to {at}, runs {name} {hit_words(r)} into the "
                  f"bar near X{x0:.4f}-X{x1:.4f} Z{z0:.4f}-Z{z1:.4f}. This is a settings problem."
                  + assumed),
         recommendation=(("S" + " or ".join(fixes)[1:] + ".") if fixes else
@@ -126,8 +126,9 @@ def facing_only_body_check(plan_result, emitted, tool_offsets=None) -> List[Vali
     from models.tool import tool_insert
     from validation.cut_regions import CanonMove
     from validation.material_sweep import FEEDS, run_material
-    from validation.rapid_collision import (HIT_ERROR, _depth, _replay, band_at_start, contact,
-                                            leftover_at_start, leftover_doc_dia,
+    from validation.inscribed_depth import deeper
+    from validation.rapid_collision import (HIT_ERROR, _replay, _verdict, band_at_start, contact,
+                                            hit_words, leftover_at_start, leftover_doc_dia,
                                             material_at_start, operator_findings)
     from validation.tool_body import NOSE, reach_over, tool_body, tool_name
     pr = plan_result
@@ -225,7 +226,7 @@ def facing_only_body_check(plan_result, emitted, tool_offsets=None) -> List[Vali
                     recommendation=fixes,
                     consequence="No program is generated.",
                 )]
-        if cut is not None and _depth(cut.rub) > HIT_ERROR:
+        if cut is not None and deeper(_verdict(cut.rub, HIT_ERROR)):
             b = cut.rub.bounds
             return [ValidationResult(
                 severity=Severity.ERROR, category="planning",
@@ -261,7 +262,7 @@ def facing_only_body_check(plan_result, emitted, tool_offsets=None) -> List[Vali
                 message=(f"Facing block: after G43, T{tool.tool_number}'s tool-table offset "
                          f"(X{offset[0]:+.4f} on the radius, Z{offset[1]:+.4f}) puts the "
                          f"controlled point at X{2 * a0[0]:.4f} Z{a0[1]:.4f}, and the rapid from "
-                         f"there to {at} runs {name} {r.hit_depth:.4f} into material near "
+                         f"there to {at} runs {name} {hit_words(r)} into material near "
                          f"X{x0:.4f}-X{x1:.4f} Z{z0:.4f}-Z{z1:.4f}.{assumed}"),
                 recommendation=(f"Check T{tool.tool_number}'s X / Z offsets in the active tool "
                                 "table (touch the tool off again if they are wrong)."),
@@ -276,7 +277,7 @@ def facing_only_body_check(plan_result, emitted, tool_offsets=None) -> List[Vali
             return [ValidationResult(
                 severity=Severity.ERROR, category="planning",
                 message=(f"Facing block: the program's rapid '{e.comment}' from X{2 * a0[0]:.4f} "
-                         f"Z{a0[1]:.4f} to {at} runs {name} {r.hit_depth:.4f} into material "
+                         f"Z{a0[1]:.4f} to {at} runs {name} {hit_words(r)} into material "
                          f"near X{x0:.4f}-X{x1:.4f} Z{z0:.4f}-Z{z1:.4f}.{left}{assumed}"),
                 recommendation=(
                     (f"Set X end to the {far_name} (\u00d8{far_x:.4f}) so the face passes take "

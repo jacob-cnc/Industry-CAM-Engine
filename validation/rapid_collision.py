@@ -31,6 +31,8 @@ from shapely.geometry import box
 
 from validation.cut_regions import (NOSE_QUAD_SEGS, _translate, nose_offset,
                                     parse_canon, run_rs274)
+from validation.inscribed_depth import (ABOVE, AT_OR_BELOW, UNRESOLVED, VERDICTS, best_depth,
+                                        deeper, depth_verdict)
 from validation.tool_body import ENVELOPE, reach_over, tool_body
 
 HIT_DEPTH = 0.0002       # in: material thinner than this (largest inscribed circle's
@@ -58,10 +60,27 @@ class RapidReport:
                                          # deeper than the rule allows; hit_depth is
                                          # then its thickness normal to the feed
     doc_dia: float = 0.0                 # the DOC it was held to (DIAMETER), feeds only
+    # The verdicts (validation/inscribed_depth): is the hit proven deeper than
+    # HIT_DEPTH (contact) / than the move's error rule (exceeds), proven not,
+    # or unresolved? Decisions use these, never hit_depth (a lower bound,
+    # shown only). Every report must carry both (no default verdict).
+    contact: str = ""
+    exceeds: str = ""
+
+    def __post_init__(self):
+        if self.contact not in VERDICTS or self.exceeds not in VERDICTS:
+            raise ValueError(f"RapidReport needs contact / exceeds verdicts from "
+                             f"{VERDICTS}, got {self.contact!r} / {self.exceeds!r}")
 
     @property
     def collides(self) -> bool:
-        return self.hit_depth > HIT_DEPTH
+        """Touches material (fail closed: an unresolved contact counts)."""
+        return deeper(self.contact)
+
+    @property
+    def error(self) -> bool:
+        """Stops Generate: proven deeper than the rule allows, or unresolved."""
+        return self.collides and deeper(self.exceeds)
 
 
 def _drill_silhouette(tool) -> Polygon:
@@ -102,29 +121,26 @@ def _sweep(tool, pts, body):
 
 
 def _depth(geom) -> float:
-    """Diameter of the largest circle inside geom (0 for empty / slivers)."""
-    import shapely
-    # A piece too small in area to hold a circle of HIT_DEPTH can't be deeper:
-    # skip the (costly) inscribed-circle search for contacts and slivers.
-    floor = math.pi * HIT_DEPTH * HIT_DEPTH / 4.0
-    if geom.is_empty or geom.area < floor:
-        return 0.0
-    parts = getattr(geom, "geoms", [geom])
-    best = 0.0
-    for g in parts:
-        if g.geom_type != "Polygon" or g.area < floor:
-            continue
-        best = max(best, 2.0 * shapely.maximum_inscribed_circle(g, 1e-5).length)
-    return best
+    """Diameter of the largest circle PROVEN to fit inside geom (a lower bound,
+    0 for empty / slivers thinner than HIT_DEPTH): for showing a depth only.
+    Every decision uses _verdict (validation/inscribed_depth)."""
+    return best_depth(geom, HIT_DEPTH)
+
+
+def _verdict(geom, floor: float):
+    """Is geom deeper than floor: ABOVE / AT_OR_BELOW / UNRESOLVED, with the
+    proven depth (inscribed_depth.depth_verdict)."""
+    return depth_verdict(geom, floor, noise=HIT_DEPTH)
 
 
 def contact(region, material, floor: float = HIT_ERROR):
-    """The material in `region` when it is deeper than `floor` (_depth), else
-    empty: the gate's contact rule - a rapid is refused past HIT_ERROR
+    """The material in `region` when it is deeper than `floor`, else empty:
+    the gate's contact rule - a rapid is refused past HIT_ERROR
     (operator_findings). The facing-only check judges its own feed hits by
-    the same rule (audit 1.5), so no second threshold exists."""
+    the same rule (audit 1.5), so no second threshold exists. Fail closed: a
+    depth that can't be proven at or below the floor is a contact."""
     g = region.intersection(material)
-    return g if _depth(g) > floor else Polygon()
+    return g if deeper(_verdict(g, floor)) else Polygon()
 
 
 def material_at_start(pr, mode_id: bool):
@@ -244,9 +260,10 @@ def leftover_feed_refused(cut, band, nose_radius: float, doc_dia: float, pts,
     .020 dia = .010 with a .016 nose). Material thinner than HIT_DEPTH is
     polygon noise. Rapids are not judged here: a rapid into leftover is
     refused past the HIT_ERROR scallop allowance, as into any material."""
-    if _depth(cut) <= HIT_DEPTH:
+    # Fail closed: only a PROVEN at-or-below HIT_DEPTH skips the rule.
+    if _verdict(cut, HIT_DEPTH).verdict == AT_OR_BELOW:
         return False, 0.0
-    if _depth(beyond_face_edge(cut, band, nose_radius)) <= HIT_DEPTH:
+    if _verdict(beyond_face_edge(cut, band, nose_radius), HIT_DEPTH).verdict == AT_OR_BELOW:
         return False, 0.0
     t = cut_thickness(cut, pts, segment_sweep)
     return t > doc_dia / 2.0 + FACE_EDGE_TOL, t
@@ -535,13 +552,16 @@ def _replay(moves, tools, remaining, leftover=None, band=None,
             pending = []
         if mv.rapid:
             hit = sweep.intersection(remaining)
-            area, depth, b = hit.area, _depth(hit), None
-            clear = 0.0 if depth > HIT_DEPTH else sweep.distance(remaining)
+            touch = _verdict(hit, HIT_DEPTH)
+            over = (_verdict(hit, HIT_ERROR) if deeper(touch)
+                    else touch._replace(floor=HIT_ERROR))
+            area, depth, b = hit.area, max(touch.depth, over.depth), None
+            clear = 0.0 if deeper(touch) else sweep.distance(remaining)
             assumed = ""
-            if depth > HIT_DEPTH:
+            if deeper(touch):
                 x0, z0, x1, z1 = hit.bounds
                 b = (2 * x0, 2 * x1, z0, z1)
-            if depth > HIT_ERROR and body.tier == ENVELOPE:
+            if deeper(over) and body.tier == ENVELOPE:
                 # Every tier-2 refusal says what the check assumed (PR #40
                 # review): the whole body - the cut's .25 of edge as much as
                 # the run-out beyond it - is an assumption when the size is
@@ -550,9 +570,10 @@ def _replay(moves, tools, remaining, leftover=None, band=None,
                 assumed = body.note
             out.append(RapidReport(len(out), mv.section, (2 * mv.pts[0][0], mv.pts[0][1]),
                                    (2 * mv.pts[-1][0], mv.pts[-1][1]), area, depth, clear, b,
-                                   hit if depth > HIT_DEPTH else None,
+                                   hit if deeper(touch) else None,
                                    getattr(mv, "block", ""), assumed,
-                                   _leftover_hit(hit, left, leftover) if depth > HIT_ERROR else ""))
+                                   _leftover_hit(hit, left, leftover) if deeper(over) else "",
+                                   contact=touch.verdict, exceeds=over.verdict))
         else:
             pending.append(sweep)
             if not left.is_empty:
@@ -568,7 +589,7 @@ def _replay(moves, tools, remaining, leftover=None, band=None,
                                            0.0, (2 * x0, 2 * x1, z0, z1), cut,
                                            getattr(mv, "block", ""), "",
                                            _leftover_hit(cut, left, leftover, HIT_DEPTH), True,
-                                           doc_dia))
+                                           doc_dia, contact=ABOVE, exceeds=ABOVE))
                 left = left.difference(sweep).buffer(0)
     return out
 
@@ -576,11 +597,21 @@ def _replay(moves, tools, remaining, leftover=None, band=None,
 def _leftover_hit(hit, left, leftover, floor: float = HIT_ERROR) -> str:
     """The leftover face material a move runs into, as operator text (its
     extent), or "" when the hit is not in it."""
-    if left.is_empty or hit.is_empty or _depth(hit.intersection(left)) <= floor:
+    if left.is_empty or hit.is_empty or not deeper(_verdict(hit.intersection(left), floor)):
         return ""
     pieces = [g for g in getattr(leftover, "geoms", [leftover]) if g.intersects(hit)]
     x0, z0, x1, z1 = unary_union(pieces or [leftover]).bounds
     return f"X{2 * x0:.4f}-X{2 * x1:.4f}, Z{z0:.4f} to Z{z1:.4f}"
+
+
+def hit_words(r: RapidReport) -> str:
+    """How deep a refused hit is, in operator words: the proven depth, or for
+    an UNRESOLVED one what is proven and that the rest is not (never a
+    measured exceedance)."""
+    if r.exceeds == UNRESOLVED:
+        return (f"at least {r.hit_depth:.4f} (not proven within the {HIT_ERROR:.4f} "
+                "allowed)")
+    return f"{r.hit_depth:.4f}"
 
 
 def operator_findings(reports: List[RapidReport]):
@@ -594,8 +625,9 @@ def operator_findings(reports: List[RapidReport]):
         where = f"X{x0:.4f}-X{x1:.4f} Z{z1:.4f} to Z{z0:.4f}"
         # A feed is reported only when the leftover-feed rule refuses it
         # (leftover_feed_refused), so every feed report is an error; rapids
-        # keep the HIT_ERROR scallop allowance.
-        if r.hit_depth > (HIT_DEPTH if r.feed else HIT_ERROR):
+        # keep the HIT_ERROR scallop allowance. The verdict decides (r.error),
+        # never hit_depth: an UNRESOLVED depth is an error too, said as such.
+        if r.error:
             where_in = f"{r.block}, {r.section}" if r.block else r.section
             move = "A feed" if r.feed else "A rapid"
             what = ("face material left in front of the face" if r.leftover
@@ -614,7 +646,12 @@ def operator_findings(reports: List[RapidReport]):
                         "start / the profile's first point so the cut stays out of it.")
                 errors.append(text)
                 continue
-            text = f"{ends} runs {r.hit_depth:.4f} into {what}, near {where}."
+            if r.exceeds == UNRESOLVED:
+                text = (f"{ends} runs into {what}, near {where}, and the check could not prove "
+                        f"whether it is deeper than the {HIT_ERROR:.4f} allowed (at least "
+                        f"{r.hit_depth:.4f} is proven). It is not handed on unless proven.")
+            else:
+                text = f"{ends} runs {r.hit_depth:.4f} into {what}, near {where}."
             if r.leftover:
                 text += (f" That face material ({r.leftover}) is outside the block's face "
                          "band, so no face pass removes it; widen the face band (Face limit X, "
@@ -636,8 +673,10 @@ def summary(reports: List[RapidReport]) -> dict:
     feeds = [r for r in reports if r.feed]
     reports = [r for r in reports if not r.feed]
     hits = [r for r in reports if r.collides]
+    unresolved = [r for r in reports if r.collides and r.exceeds == UNRESOLVED]
     clear = [r.clearance for r in reports if not r.collides]
     return {"rapids": len(reports), "collisions": len(hits), "leftover_feeds": len(feeds),
+            "errors": sum(r.error for r in reports), "unresolved": len(unresolved),
             "hit_area": sum(r.hit_area for r in hits),
             "max_depth": max((r.hit_depth for r in hits), default=0.0),
             "min_clearance": min(clear) if clear else None,

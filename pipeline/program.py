@@ -648,7 +648,7 @@ def check_program(r: ProgramResult) -> None:
     picture)."""
     from validation.cut_regions import compute_sections, CutRegionsUnavailable, geom_rings
     from shapely.ops import unary_union
-    from validation.rapid_collision import (HIT_ERROR, band_at_start, check_program_rapids,
+    from validation.rapid_collision import (band_at_start, check_program_rapids,
                                             leftover_at_start, leftover_doc_dia,
                                             operator_findings, program_material)
     from models.tool_policy import reference_tool_findings
@@ -700,7 +700,7 @@ def check_program(r: ProgramResult) -> None:
             r.notes.extend(notes)
             # only the errors are hatched red; harmless brushes are a note
             parts["gouge"].extend(rep.hit_geom for rep in reports
-                                  if rep.hit_geom is not None and rep.hit_depth > HIT_ERROR)
+                                  if rep.hit_geom is not None and rep.error)
     except CutRegionsUnavailable as exc:
         # FAIL CLOSED (campaign A4c): this is the gouge / rapid-collision
         # check on the G-code as LinuxCNC runs it. If it can't run, the

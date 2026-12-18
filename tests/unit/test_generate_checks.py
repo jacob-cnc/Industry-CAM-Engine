@@ -14,13 +14,18 @@ from PyQt5.QtWidgets import QApplication   # noqa: E402
 
 _app = QApplication.instance() or QApplication([])   # kept alive for the module
 
-from validation.rapid_collision import HIT_ERROR, RapidReport, operator_findings
+from validation.inscribed_depth import ABOVE, AT_OR_BELOW  # noqa: E402
+from validation.rapid_collision import HIT_DEPTH, HIT_ERROR, RapidReport, operator_findings
 from tests.fixture_paths import TEST_TOOL_TABLE
 
 
 def _r(depth, section="rough"):
+    """A report as _replay makes it for a hit of this depth: the verdicts are
+    what a hit whose depth is exactly known gets (the replay proves them)."""
     return RapidReport(0, section, (1.0, -0.5), (1.2, -0.5), 1e-5, depth, 0.0,
-                       (1.0, 1.1, -0.51, -0.49))
+                       (1.0, 1.1, -0.51, -0.49),
+                       contact=ABOVE if depth > HIT_DEPTH else AT_OR_BELOW,
+                       exceeds=ABOVE if depth > HIT_ERROR else AT_OR_BELOW)
 
 
 def test_deep_rapid_hit_is_an_error_shallow_ones_one_note():

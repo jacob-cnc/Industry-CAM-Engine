@@ -73,8 +73,13 @@ NOT_HANDED_ON: dict = {
     "Test Cut": _Q3_ON_OD,
     "Test Program Tab": _Q3_ON_OD,
     "thread_then_profile": ("A rapid (threading_od, other) from X1.0500 Z0.0500 to "
-                            "X0.9200 Z0.0500 runs 0.0119 into"),
+                            "X0.9200 Z0.0500 runs 0.0120 into"),
 }
+# Refused rapids whose hit is a triangle, checked against the independent
+# oracle, the exact incircle 4A/P (PR #73 review 2026-12-18: GEOS 3.13.1's
+# 1e-5 search read this one .0119474, GEOS 3.14.1 exactly .0119551). name ->
+# the rapid's (X dia, Z) start / end.
+TRIANGLE_HITS = {"thread_then_profile": ((1.05, 0.05), (0.92, 0.05))}
 # A check that did not run or crashed is not a result: the test fails on it.
 UNCHECKED = ("could not run", "internal error")
 
@@ -179,7 +184,19 @@ def test_saved_program_under_the_tool_body(name, monkeypatch):
         # (the body plays no part there).
         return
     moves = parse_canon(run_rs274(seen["gcode"], seen["tools"].values()))
-    new_errors, _ = rc.operator_findings(rc._replay(moves, seen["tools"], seen["material"]))
+    reports = rc._replay(moves, seen["tools"], seen["material"])
+    new_errors, _ = rc.operator_findings(reports)
+    if key in TRIANGLE_HITS:
+        import shapely
+
+        from validation.inscribed_depth import ABOVE
+        start, end = TRIANGLE_HITS[key]
+        r = next(r for r in reports if r.collides and r.start == pytest.approx(start)
+                 and r.end == pytest.approx(end))
+        tri = shapely.simplify(r.hit_geom, 0.0, preserve_topology=False)
+        assert len(tri.exterior.coords) == 4 and not tri.interiors, tri.wkt
+        assert r.exceeds == ABOVE
+        assert r.hit_depth == pytest.approx(4.0 * tri.area / tri.length, abs=1e-9)
     monkeypatch.setattr(rc, "tool_body", _old_body)
     old_errors, _ = rc.operator_findings(rc._replay(moves, seen["tools"], seen["material"]))
     monkeypatch.undo()
