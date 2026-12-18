@@ -20,7 +20,7 @@ Steps (each fails loudly; nothing falls back to a weaker source):
 4. A flat local repository: each downloaded .deb is matched by SHA-256 to its
    signed upstream stanza, which is copied verbatim with only ``Filename``
    rewritten. The signed InRelease and Packages files are kept as provenance.
-5. Wheels for the 61-pin lock (binary only, no dependency resolution: the lock
+5. Wheels for the locked set (62 pins since #71) (binary only, no dependency resolution: the lock
    is already the closure), each checked against PyPI's published digest; a
    ``--require-hashes`` lock is written from them.
 6. Reference copies of the repo files listed in the spec, the kit tools,
@@ -75,7 +75,7 @@ def run(cmd: list[str], retries: int = 1, **kw) -> None:
         if r.returncode == 0:
             return
         if attempt < retries:
-            wait = 20 * attempt
+            wait = 30 * attempt
             log(f"attempt {attempt} failed (exit {r.returncode}); retrying in {wait}s")
             time.sleep(wait)
     die(f"command failed: {' '.join(cmd)}")
@@ -381,7 +381,10 @@ def main() -> int:
     )
     setup_keyrings(spec, args.mill_dir, kit)
     write_sources(spec, kit)
-    run(["apt-get", "-q", "update"], retries=4)
+    # --error-on=any: a source that fails to download (linuxcnc.org times out
+    # from CI runners) must fail the update, not leave apt with stale or no
+    # lists and a misleading "version not found" later.
+    run(["apt-get", "-q", "--error-on=any", "update"], retries=6)
     archives = resolve_and_download(spec, args.mill_dir, args.work)
     repo = build_repo(archives, kit)
     check_linuxcnc(spec, repo["linuxcnc"])

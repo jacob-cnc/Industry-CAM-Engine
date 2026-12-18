@@ -6,7 +6,7 @@
 #
 # What this proves: the kit's packages and wheels are complete and install from
 # the kit alone; the verifier, installer and venv installer work end to end;
-# LinuxCNC 2.9.10's Python bindings and PyQt5 come from Debian and the 61 pins
+# LinuxCNC 2.9.10's Python bindings and PyQt5 come from Debian and the 62 pins
 # from the venv; halcompile can build the x-vernier component with the kit's
 # toolchain.
 # What it does NOT prove: anything about the realtime kernel (a container runs
@@ -79,6 +79,21 @@ apt-mark showhold
 step "6. operator venv from the wheelhouse"
 id kitop >/dev/null 2>&1 || useradd -m -s /bin/bash kitop
 su - kitop -c "bash $tools/install-venv-offline.sh --kit $kit"
+
+step "6b. work package 2's build-venv.sh from the same wheelhouse, hash-locked (if mounted)"
+if [ -d /wp2/scripts/runtime ]; then
+    cmp /wp2/requirements-lathe-trixie.txt "$kit/python/requirements-lathe-trixie.txt" \
+        || { echo "WP2 checkout's lock differs from the kit's"; exit 1; }
+    id kitop2 >/dev/null 2>&1 || useradd -m -s /bin/bash kitop2
+    su - kitop2 -c "cp -r /wp2 ~/wp2 && cd ~/wp2 && \
+        scripts/runtime/build-venv.sh --target ~/.venvs/industry-cam \
+            --wheelhouse $kit/python/wheels --hashes $kit/python/requirements-lathe-trixie.hashes.txt && \
+        QT_QPA_PLATFORM=offscreen scripts/runtime/verify.sh --json ~/verify.json; st=\$?; \
+        python3 -c 'import json,sys;d=json.load(open(sys.argv[1]));print({k:v for k,v in d.items() if not isinstance(v,(list,dict))})' ~/verify.json || true; \
+        exit \$st"
+else
+    echo "no WP2 checkout mounted; skipped"
+fi
 
 step "7. halcompile builds the x-vernier component with the kit toolchain"
 su - kitop -c "mkdir -p ~/hc && cp /src/rtcomp/xvernier.comp ~/hc/ && cd ~/hc && halcompile --compile xvernier.comp && ls -l xvernier.so"

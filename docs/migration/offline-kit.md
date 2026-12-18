@@ -2,7 +2,7 @@
 
 **Status, 18 December 2026: tooling and CI proof in review. Nothing here has run on the lathe.**
 The kit cuts the network out of phases 3 to 6 of the [procedure](procedure.md):
-the Debian packages, LinuxCNC 2.9.10, Chrome, gh and the 61 Python wheels all
+the Debian packages, LinuxCNC 2.9.10, Chrome, gh and the 62 Python wheels all
 come from one verified directory on external media. It changes no step's
 intent and no owner decision. D2 is still deferred, and nothing here selects a
 deployment commit.
@@ -113,6 +113,11 @@ offline install with the `desktop` group, belong to the WP6 VM rehearsal.
   install.** The installer downloads Xfce as usual and the kit covers everything
   after that. The kit's optional `desktop` group stays as a fallback if the LAN
   is down on the day.
+- **Lock is now 62 pins.** Found by this kit's offline install: matplotlib's and
+  pytest's `packaging` was met silently by Debian's `python3-packaging`. The owner
+  chose to pin it (`packaging==25.0`, PR #71). This branch carries the same lock
+  file so the kit is built from it. The CI proof also runs #71's
+  `build-venv.sh --wheelhouse --hashes` and `verify.sh` against the kit.
 - **GitHub CLI key rotation.** The `2C61…6059` key expired on 5 September 2026
   ([cli/cli#13118](https://github.com/cli/cli/issues/13118)). The kit requires
   `7F38…3325`. Do not restore the Bookworm PC's `githubcli-archive-keyring.gpg`.

@@ -181,7 +181,7 @@
   },
   "python": {
     "lock": "requirements-lathe-trixie.txt",
-    "lock_pin_count": 61,
+    "lock_pin_count": 62,
     "only_binary": true,
     "index": "https://pypi.org"
   },

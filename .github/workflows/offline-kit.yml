@@ -18,6 +18,10 @@ on:
         description: "Upload the whole kit as an artifact (about 2 GB)"
         type: boolean
         default: false
+      wp2_ref:
+        description: "Branch or SHA of the WP2 runtime tooling (scripts/runtime) to cross-check; empty to skip"
+        type: string
+        default: "claude/project-thread-l0kxvb"
       groups:
         description: "Package groups the offline proof installs"
         type: string
@@ -56,6 +60,7 @@ jobs:
     timeout-minutes: 150
     env:
       GROUPS: ${{ inputs.groups || 'core,third-party,linuxcnc-docs,firmware,latency-tools,desktop' }}
+      WP2_REF: ${{ github.event_name == 'workflow_dispatch' && inputs.wp2_ref || 'claude/project-thread-l0kxvb' }}
     steps:
       - uses: actions/checkout@v4
       - name: Free disk space
@@ -69,13 +74,22 @@ jobs:
           git -C "$RUNNER_TEMP/mill" fetch -q --depth 1 https://github.com/jacob-cnc/Mach3-to-LinuxCNC "$commit"
           git -C "$RUNNER_TEMP/mill" checkout -q FETCH_HEAD
           git -C "$RUNNER_TEMP/mill" rev-parse HEAD
+      - name: WP2 runtime tooling to cross-check (PR #71), if the ref exists
+        run: |
+          mkdir -p "$RUNNER_TEMP/wp2"
+          if [ -n "$WP2_REF" ] && git fetch -q --depth 1 origin "$WP2_REF"; then
+            echo "WP2 tooling at $(git rev-parse FETCH_HEAD)"
+            git archive FETCH_HEAD | tar -x -C "$RUNNER_TEMP/wp2"
+          else
+            echo "WP2 ref '$WP2_REF' not available; the cross-check is skipped"
+          fi
       - name: Build the kit (disposable debian:trixie container, network on)
         run: scripts/migration/offline-kit/build-kit.sh "$RUNNER_TEMP/out" "$RUNNER_TEMP/mill"
       - name: Offline proof (clean debian:trixie, --network none)
         run: |
           root=$(cat "$RUNNER_TEMP/out/kit.ROOT-DIGEST")
           docker run --rm --network none \
-            -v "$RUNNER_TEMP/out/kit:/kit:ro" -v "$GITHUB_WORKSPACE:/src:ro" \
+            -v "$RUNNER_TEMP/out/kit:/kit:ro" -v "$GITHUB_WORKSPACE:/src:ro" -v "$RUNNER_TEMP/wp2:/wp2:ro" \
             debian:trixie bash /src/scripts/migration/offline-kit/ci-offline-proof.sh "$root" "$GROUPS" \
             2>&1 | tee "$RUNNER_TEMP/out/offline-proof.log"
           test "${PIPESTATUS[0]}" = 0
