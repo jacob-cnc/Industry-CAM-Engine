@@ -56,8 +56,8 @@ bash "$tools/install-offline.sh" --kit "$kit" --expect-root "$root" --groups "$g
     || { tail -40 /tmp/rerun.log; exit 1; }
 apply_log=$(ls -t /var/log/industry-cam-offline-kit/apply-*.txt | head -1)
 python3 -I "$tools/apt_check.py" --status 0 --output "$apply_log" --expect-noop
-grep -c '^Inst ' "/var/log/industry-cam-offline-kit/$(ls -t /var/log/industry-cam-offline-kit | grep '^simulate-' | head -1)" \
-    | grep -qx 0 || { echo "re-run simulation still wanted to install something"; exit 1; }
+sim_log=$(ls -t /var/log/industry-cam-offline-kit/simulate-*.txt | head -1)
+python3 -I "$tools/apt_check.py" --status 0 --output "$sim_log" --expect-noop
 tail -1 /tmp/rerun.log
 
 step "4b. a kit with one stray file is refused before anything is read from it"
