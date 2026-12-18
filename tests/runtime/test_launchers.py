@@ -604,3 +604,23 @@ def test_build_activate_relative_target_and_rollback(tmp_path):
     r = rig.display()
     assert r.returncode == 5 and rig.started() is None
     assert fails(r, rig, "venv.lock-digest")
+
+
+def test_lock_must_be_closed_inside_the_venv(tmp_path):
+    """WP5 finding: pip check and freeze --local both pass when a locked
+    package's dependency is met from Debian's dist-packages."""
+    rig = Rig(tmp_path).build_venv()
+    meta = next(rig.site.glob("icam_stub_alpha-*.dist-info")) / "METADATA"
+    meta.write_text(meta.read_text() + "Requires-Dist: icam-outside>=1.0\n"
+                    "Requires-Dist: icam-never; extra == 'docs'\n")
+    _dist(rig.debian, "icam-outside", "1.2")          # satisfied, but from "Debian"
+    r = rig.preflight("tests")
+    assert r.returncode == 5
+    assert "FAIL lock.closure.icam-outside: icam-stub-alpha requires icam-outside>=1.0" in r.stdout
+    assert "icam-never" not in r.stdout               # extras are not runtime requirements
+    shutil.rmtree(next(rig.debian.glob("icam_outside-*.dist-info")))
+    _dist(rig.site, "icam-outside", "1.2")            # now inside the venv ...
+    rig.write_lock({**PINS, "icam-outside": "1.2"})   # ... and in the lock
+    rig.write_record(LOCK_COUNT="3")
+    rig.write_marker()
+    assert rig.preflight("tests").returncode == 0

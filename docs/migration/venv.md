@@ -56,6 +56,8 @@ Bookworm keeps its runtime exactly; the only change there is that the interprete
 
 **Finding, first rehearsal (18 December).** Without `--ignore-installed`, pip skips any pin that a system-site package already satisfies at the same version. That package then imports from outside the venv, owned by apt or a root pip install. The rehearsal caught three (`pygments`, `requests`, `typing-extensions`) through `lock.origin.*`. A `pip freeze --local` comparison does not see it, because freeze lists only the venv. Codex's probe checked every origin and passed, so its CI image held no same-version copy; the lathe, with a desktop's worth of apt Python packages, is not guaranteed to be the same, and the rehearsal host was not.
 
+**Finding, offline-kit build (18 December, WP5).** The 61-pin lock is not closed. `matplotlib` (and `pytest`) require `packaging`, which is not in the lock. pip reports it "already satisfied" from Debian's `python3-packaging` in `/usr/lib/python3/dist-packages`, which arrives with `python3-pip`. `pip check` and `freeze --local` both pass. The preflight now checks the closure (`lock.closure.*`), so a Trixie build fails until the lock gains a `packaging` pin or the owner accepts it as a Debian-provided dependency. The 2049d5e CI evidence carried the same gap. **OWNER DECISION REQUIRED** (with Codex), raised on PR #74 and PR #71.
+
 ### Rebuild and rollback
 
 A venv is never moved. Build each one where it will live:
