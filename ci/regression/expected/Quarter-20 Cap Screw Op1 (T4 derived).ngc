@@ -1,4 +1,5 @@
 %
+; === BLOCK 1: Turn thread OD + undercut [od_profile] ===
 
 ; Industry CAM Engine - Generated Program
 ; Units: inch
@@ -52,7 +53,8 @@
 ; Seg 5: LINE X0.5000 Z-1.0000
 ;
 ; Passes: 12 total, Moves: 68
-; Generation time: 85.3 ms
+; Generation time: 73.6 ms
+; Engine: claude/wp3-ci-on-candidate@d2413cf, generated 2026-12-18 07:31
 
 N10 G20 G7 G18 G40 G49 G80  ; Safety line - inch, diameter mode, ZX plane, comp off
 N20 G90 G95  ; Absolute positioning, feed per revolution
@@ -136,47 +138,56 @@ N640 G00 X0.5100 Z0.0020  ; Diagonal retract after cleanup
 N650 M1  ; Optional stop - before the finish pass - measure, adjust wear
 ; === FINISH PASS (profile contour) ===
 ; Finish cutting pass 1
-N660 G00 X0.5100 Z0.0920  ; Contour approach: rise to clearance Z (comp off)
-N670 G00 X0.2648 Z0.0920  ; Contour approach: above entry point, feed-in start (comp off)
-N680 G01 X0.2448 Z0.0920 F0.0030  ; Contour approach: feed in to entry X (comp off)
+N660 G00 X0.5100 Z0.0500  ; Contour approach: rise to clearance Z (comp off)
+N670 G00 X-0.0160 Z0.0500  ; Contour approach: above entry point, feed-in start (comp off)
+N680 G01 X-0.0360 Z0.0500 F0.0030  ; Contour approach: feed in to entry X (comp off)
 N690 G42  ; Cutter comp on (TNR=0.0160)
-N700 G01 X0.2448 Z0.0500  ; Comp entry move (in air)
-N710 G01 X0.2448 Z0.0000  ; Finish cutting pass 1: move 1
-N720 G01 X0.2448 Z-0.7200  ; Finish cutting pass 1: move 2
-N730 G01 X0.2343 Z-0.7800  ; Finish cutting pass 1: move 3
-N740 G01 X0.5000 Z-0.7800  ; Finish cutting pass 1: move 4
-N750 G01 X0.5000 Z-1.0000  ; Finish cutting pass 1: move 5
-N760 G40  ; Cutter comp off - exit
-N770 G00 X0.5100 Z0.0500  ; Finish retract/approach
-N780 G00 X0.2648 Z0.0500  ; Finish retract/approach
-N790 G01 X0.2448 Z0.0500  ; Finish retract/approach
+N700 G01 X-0.0360 Z0.0000  ; Comp entry move (in air)
+N710 G01 X0.0000 Z0.0000  ; Comp entry: onto face start
+N720 G01 X0.2448 Z0.0000  ; Finish cutting pass 1: move 1
+N730 G01 X0.2448 Z-0.7200  ; Finish cutting pass 1: move 2
+N740 G01 X0.2343 Z-0.7800  ; Finish cutting pass 1: move 3
+N750 G01 X0.5000 Z-0.7800  ; Finish cutting pass 1: move 4
+N760 G01 X0.5000 Z-1.0000  ; Finish cutting pass 1: move 5
+N770 G40  ; Cutter comp off - exit
+N780 G00 X0.5100 Z0.0000  ; Finish retract/approach
+N790 G00 X0.5100 Z0.0500  ; Finish retract/approach
+N800 G00 X0.0200 Z0.0500  ; Finish retract/approach
+N810 G01 X0.0000 Z0.0500  ; Finish retract/approach
 ; Spring pass (repeat final contour)
-N800 G00 X0.2448 Z0.0920  ; Contour approach: rise to clearance Z (comp off)
-N810 G42  ; Cutter comp on (TNR=0.0160)
-N820 G01 X0.2448 Z0.0500  ; Comp entry move (in air)
-N830 G01 X0.2448 Z0.0000  ; Spring pass (repeat final contour): move 1
-N840 G01 X0.2448 Z-0.7200  ; Spring pass (repeat final contour): move 2
-N850 G01 X0.2343 Z-0.7800  ; Spring pass (repeat final contour): move 3
-N860 G01 X0.5000 Z-0.7800  ; Spring pass (repeat final contour): move 4
-N870 G01 X0.5000 Z-1.0000  ; Spring pass (repeat final contour): move 5
+N820 G00 X-0.0160 Z0.0500  ; Contour approach: above entry point, feed-in start (comp off)
+N830 G01 X-0.0360 Z0.0500  ; Contour approach: feed in to entry X (comp off)
+N840 G42  ; Cutter comp on (TNR=0.0160)
+N850 G01 X-0.0360 Z0.0000  ; Comp entry move (in air)
+N860 G01 X0.0000 Z0.0000  ; Comp entry: onto face start
+N870 G01 X0.2448 Z0.0000  ; Spring pass (repeat final contour): move 1
+N880 G01 X0.2448 Z-0.7200  ; Spring pass (repeat final contour): move 2
+N890 G01 X0.2343 Z-0.7800  ; Spring pass (repeat final contour): move 3
+N900 G01 X0.5000 Z-0.7800  ; Spring pass (repeat final contour): move 4
+N910 G01 X0.5000 Z-1.0000  ; Spring pass (repeat final contour): move 5
 
-N880 G40  ; Cutter comp off - exit
-N890 G00 X0.5100 Z0.0500  ; Diagonal retract after final finish/spring
-
+N920 G40  ; Cutter comp off - exit
+N930 G00 X0.5100 Z0.0000  ; Diagonal retract after final finish/spring
+; --- block end: return to park ---
+N940 G40  ; Cutter comp cancel
+N950 G00 X0.5500 Z0.0000  ; Return to park (1/3): retract X clear
+N960 G00 X0.5500 Z3.0000  ; Return to park (2/3): traverse Z to park
+N970 G00 X3.0000 Z3.0000  ; Return to park (3/3): X to park
+; === BLOCK 2: 1/4-20 UNC Thread [threading_od] ===
 ; === TOOL CHANGE ===
-N10 G7  ; Diameter mode
-N20 G40  ; Cutter comp off
-N30 G00 X3.0000 Z3.0000  ; Retract to park
-N40 M5  ; Spindle stop
-N50 M0  ; Mandatory stop - change tool
-N60 T2 M6  ; Load T2 - 
-N70 G43  ; Tool length comp on
+N980 G7  ; Diameter mode
+N990 G40  ; Cutter comp off
+N1000 G00 X3.0000 Z3.0000  ; Retract to park
+N1010 M5  ; Spindle stop
+N1020 M0  ; Mandatory stop - change tool
+N1030 T2 M6  ; Load T2 - 
+N1040 G43  ; Tool length comp on
 ; --- tool check: program generated for T2 D0.032000 Q2 ---
-o9001 if [[#5400 NE 2] OR [ABS[#5410 - 0.032000] GT 0.000050] OR [#5413 NE 2]]
+o9002 if [[#5400 NE 2] OR [ABS[#5410 - 0.032000] GT 0.000050] OR [#5413 NE 2]]
   (DEBUG, TOOL MISMATCH: program expects T2 D0.0320 Q2 - LinuxCNC has T#5400 D#5410 Q#5413. Fix tool table and regenerate, or Resume to continue anyway.)
   M0
-o9001 endif
-N80 S400 M3  ; Spindle CW at 400 RPM
+o9002 endif
+N1050 S400 M3  ; Spindle CW at 400 RPM
 
 ; === THREADING (1/4-20 UNC 2A, External) ===
 ; Pitch: 0.0500 (in)
@@ -184,20 +195,22 @@ N80 S400 M3  ; Spindle CW at 400 RPM
 ; Crest 0.2500, root 0.1875, depth 0.0312 per side
 ; Retract at major + .020
 ; Passes: 6 + 2 spring, entry angle 29.5 deg
-N90 M1  ; Optional stop - before threading
+N1060 M1  ; Optional stop - before threading
 
-N100 G7  ; Diameter mode
-N110 S400 M3  ; Threading speed 400 RPM
-N120 G00 X0.2700 Z0.0500  ; Approach: drive line at the thread start
-N130 G76 P0.0500 Z-0.7700 I-0.0200 J0.0256 K0.0625 R2.0 Q29.5 H2 E0.0000 L0  ; Thread cycle: 1/4-20 UNC 2A
-N140 G00 X0.2700 Z0.0500  ; Retract along Z
+N1070 G7  ; Diameter mode
+N1080 S400 M3  ; Threading speed 400 RPM
+N1090 G00 X0.5500 Z3.0000  ; Thread approach (1/3): X to the clear line
+N1100 G00 X0.5500 Z0.0500  ; Thread approach (2/3): along the clear line
+N1110 G00 X0.2700 Z0.0500  ; Thread approach (3/3): to the start
+N1120 G00 X0.2700 Z0.0500  ; Approach: drive line at the thread start
+N1130 G76 P0.0500 Z-0.7700 I-0.0200 J0.0256 K0.0625 R2.0 Q29.5 H2 E0.0000 L0  ; Thread cycle: 1/4-20 UNC 2A
+N1140 G00 X0.2700 Z0.0500  ; Retract along Z
 
 ; === PROGRAM END ===
-N900 G40  ; Cutter comp cancel
-N910 G00 X0.5500 Z0.0500  ; Return to park (1/3): retract X clear
-N920 G00 X0.5500 Z3.0000  ; Return to park (2/3): traverse Z to park
-N930 G00 X3.0000 Z3.0000  ; Return to park (3/3): X to park
-N940 M5  ; Spindle stop
-N950 M2  ; Program end
+N1150 G40  ; Cutter comp cancel
+N1160 G00 X0.5500 Z0.0500  ; Return to park (1/3): X to the clear line
+N1170 G00 X0.5500 Z3.0000  ; Return to park (2/3): along the clear line to park Z
+N1180 G00 X3.0000 Z3.0000  ; Return to park (3/3): X to park
+N1190 M5  ; Spindle stop
+N1200 M2  ; Program end
 %
-

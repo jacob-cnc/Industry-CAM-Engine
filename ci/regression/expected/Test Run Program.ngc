@@ -1,4 +1,6 @@
 %
+; NOTE: T99 is a reference tool - its moves were NOT gouge/rapid-checked
+; === BLOCK 1: OD Profile [od_profile] ===
 
 ; Industry CAM Engine - Generated Program
 ; Units: inch
@@ -42,7 +44,8 @@
 ; Seg 3: LINE X0.5000 Z-1.0000
 ;
 ; Passes: 15 total, Moves: 74
-; Generation time: 62.9 ms
+; Generation time: 51.8 ms
+; Engine: claude/wp3-ci-on-candidate@d2413cf, generated 2026-12-18 07:31
 
 N10 G20 G7 G18 G40 G49 G80  ; Safety line - inch, diameter mode, ZX plane, comp off
 N20 G90 G95  ; Absolute positioning, feed per revolution

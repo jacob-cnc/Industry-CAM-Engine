@@ -1,37 +1,38 @@
 {
  "generated": true,
- "status": "⚠ Program ready — 1 block, 79 moves — ~2:58 + 1 tool change, 2 optional stops — 1 note (hover for details)",
+ "status": "Program ready - 1 block(s), 2 note(s)",
  "dialogs": [],
  "notes": [
-  "Shaded sections not shown: T99 has no nose radius or edge angles in the tool table, so the graph can't tell what it removes",
-  "sections unavailable: T99 has no nose radius or edge angles in the tool table, so the graph can't tell what it removes"
+  "T99 is a reference tool (type 'Reference'): it has no cutting edge, so its moves were NOT checked for gouges or rapids into material. Any other tool in the program was checked, as if T99 had removed nothing. Make sure T99's moves run clear of the part.",
+  "GRAPH CHECK: T99 is a reference tool, so what it removes is not shaded."
  ],
  "rapids": {
-  "rapids": 41,
+  "rapids": 0,
   "collisions": 0,
+  "leftover_feeds": 0,
   "hit_area": 0,
   "max_depth": 0.0,
-  "min_clearance": 0.0,
+  "min_clearance": null,
   "first_collision": null
  },
  "areas": {
-  "face": null,
-  "rough": null,
-  "cleanup": null,
-  "finish": null,
-  "finished": null,
-  "uncut": null,
-  "gouge": null,
-  "not_removed": null
+  "face": 0.0,
+  "rough": 0.0,
+  "cleanup": 0.0,
+  "finish": 0.0,
+  "finished": 0.0,
+  "uncut": 0.0,
+  "gouge": 0.0,
+  "not_removed": 0.0
  },
  "wkt": {
-  "face": null,
-  "rough": null,
-  "cleanup": null,
-  "finish": null,
-  "finished": null,
-  "uncut": null,
-  "gouge": null,
-  "not_removed": null
+  "face": "GEOMETRYCOLLECTION EMPTY",
+  "rough": "GEOMETRYCOLLECTION EMPTY",
+  "cleanup": "GEOMETRYCOLLECTION EMPTY",
+  "finish": "GEOMETRYCOLLECTION EMPTY",
+  "finished": "GEOMETRYCOLLECTION EMPTY",
+  "uncut": "GEOMETRYCOLLECTION EMPTY",
+  "gouge": "GEOMETRYCOLLECTION EMPTY",
+  "not_removed": "GEOMETRYCOLLECTION EMPTY"
  }
 }

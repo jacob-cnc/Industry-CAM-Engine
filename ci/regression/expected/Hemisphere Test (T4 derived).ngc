@@ -1,4 +1,5 @@
 %
+; === BLOCK 1: OD Profile [od_profile] ===
 
 ; Industry CAM Engine - Generated Program
 ; Units: inch
@@ -53,7 +54,8 @@
 ; Seg 5: LINE X1.0000 Z-0.7500
 ;
 ; Passes: 47 total, Moves: 239
-; Generation time: 772.8 ms
+; Generation time: 477.5 ms
+; Engine: claude/wp3-ci-on-candidate@d2413cf, generated 2026-12-18 07:31
 
 N10 G20 G7 G18 G40 G49 G80  ; Safety line - inch, diameter mode, ZX plane, comp off
 N20 G90 G95  ; Absolute positioning, feed per revolution
@@ -300,14 +302,14 @@ N2300 G00 X2.0050 Z0.0025  ; Rough pass 41: 45 deg pull-off to X2.0050
 
 ; === CLEANUP PASS (semi-finish, roughing boundary contour) ===
 N2310 G00 X2.0050 Z0.1000  ; Contour approach: rise to clearance Z (comp off)
-N2320 G00 X0.0250 Z0.1000  ; Contour approach: above entry point, feed-in start (comp off)
-N2330 G01 X0.0050 Z0.1000  ; Contour approach: feed in to entry X (comp off)
+N2320 G00 X-0.0160 Z0.1000  ; Contour approach: above entry point, feed-in start (comp off)
+N2330 G01 X-0.0360 Z0.1000  ; Contour approach: feed in to entry X (comp off)
 N2340 G42  ; Cutter comp on (TNR=0.0160)
-N2350 G01 X0.0050 Z0.0025  ; Comp entry move (in air)
-N2360 G03 X0.5050 Z-0.2500 I0.0000 K-0.2525  ; Cleanup move 1
-N2370 G03 X0.5031 Z-0.2720 I-0.2525 K0.0000  ; Cleanup move 2
-N2380 G01 X0.4199 Z-0.7475  ; Cleanup move 3
-N2390 G01 X1.0000 Z-0.7475  ; Cleanup move 4
+N2350 G01 X-0.0360 Z0.0025  ; Comp entry move (in air)
+N2360 G01 X0.0000 Z0.0025  ; Comp entry: onto face start
+N2370 G03 X0.5031 Z-0.2720 I0.0000 K-0.2525  ; Cleanup move 1
+N2380 G01 X0.4199 Z-0.7475  ; Cleanup move 2
+N2390 G01 X1.0000 Z-0.7475  ; Cleanup move 3
 N2400 G40  ; Cutter comp off - exit
 N2410 G00 X2.0100 Z0.0025  ; Diagonal retract after cleanup
 
