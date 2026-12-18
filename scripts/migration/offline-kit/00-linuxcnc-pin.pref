@@ -1,0 +1,12 @@
+# Lathe PC (Debian 13 trixie): hold LinuxCNC at 1:2.9.10 (owner decision D1,
+# 2026-12-17). Same stanza as the mill's vetted pin (Mach3-to-LinuxCNC
+# commissioning/pc/files/00-linuxcnc-pin.pref); only these comments differ.
+# Install to /etc/apt/preferences.d/00-linuxcnc-pin.pref BEFORE apt update.
+#
+# Priority 1001 selects 2.9.10 over anything newer the upstream trixie suite
+# publishes later (it already carries 2.9.5 through 2.9.10) and permits a
+# downgrade if another version was installed by mistake. Change it only as a
+# reviewed decision, never because "apt is complaining".
+Package: linuxcnc-uspace linuxcnc-uspace-dev linuxcnc-doc-*
+Pin: version 1:2.9.10
+Pin-Priority: 1001
