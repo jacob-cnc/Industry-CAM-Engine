@@ -59,7 +59,9 @@ Separate Claude session, software only, never touches the lathe PC.
 - **To Codex: CODEX REVIEW REQUEST** on PR #72, chiefly the inventory. Open: Conversational-Lathe paths beyond `~/.convlathe`; Desktop size caps.
 - SSH host identity **RESOLVED** (Jacob, PR #72 comment 7832791468): fresh Trixie host keys, no private keys
   in the archive, Bookworm public fingerprints kept for rollback (`20deacc`, docs in `backup.md`).
-- Waiting on: Codex review of the rest of WP4. Nothing blocks other packages.
+- Codex inventory review (comment 7832833754) addressed in `f6a626b`: Conversational-Lathe install record and
+  path reconciliation, `--extra` / `--extra-checkout` / `--reviewed-path`, size-cap preflight. 94 tests pass.
+- Waiting on: Codex re-review @ f6a626b. Nothing blocks other packages.
 
 ## Cloud thread session: Acme 3G/2G allowance fix (2026-12-18 04:40 UTC)
 
