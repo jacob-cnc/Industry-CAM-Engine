@@ -2,11 +2,11 @@
  "_comment": "Architecture findings by identity for ci/verify/check_architecture.py. Errors must match exactly; warnings are informational. Regenerate with --write and review the diff.",
  "error": [
   {
-   "id": "dependency_violation | gui/program_tab.py | Package 'shapely' may only be imported by ['validation'], but found in 'gui'",
+   "id": "dependency_violation | outputs/graph_adapter.py | Module 'outputs' imports 'geometry.adaptive_sampling' but is only allowed to import from: ['models']",
    "count": 1
   },
   {
-   "id": "dependency_violation | outputs/graph_adapter.py | Module 'outputs' imports 'geometry.adaptive_sampling' but is only allowed to import from: ['models']",
+   "id": "dependency_violation | pipeline/program.py | Package 'shapely' may only be imported by ['validation'], but found in 'pipeline'",
    "count": 1
   },
   {
@@ -77,10 +77,6 @@
   },
   {
    "id": "dead_code | geometry/face_ops.py | Unused import: 'annotations'",
-   "count": 1
-  },
-  {
-   "id": "dead_code | geometry/tool_outline.py | Unused import: 'Optional'",
    "count": 1
   },
   {
@@ -372,14 +368,6 @@
    "count": 1
   },
   {
-   "id": "dead_code | outputs/gcode_writer.py | Unused import: 'math'",
-   "count": 1
-  },
-  {
-   "id": "dead_code | outputs/graph_adapter.py | Function 'convert' has zero callers/references",
-   "count": 1
-  },
-  {
    "id": "dead_code | outputs/graph_adapter.py | Unused import: 'annotations'",
    "count": 1
   },
@@ -448,23 +436,23 @@
    "count": 1
   },
   {
-   "id": "dual_implementation | geometry/tool_reach.py | Potential dual implementation: 'contour' operations found in modules ['geometry', 'outputs']. Functions: ['_contour_coords', 'contour_tangents', 'contour_z_end', '_emit_contour_pass']",
-   "count": 1
-  },
-  {
-   "id": "dual_implementation | geometry/tool_reach.py | Potential dual implementation: 'contour' operations found in modules ['geometry', 'planners']. Functions: ['_contour_coords', 'contour_tangents', 'contour_z_end', 'plan_comp_contour']",
-   "count": 1
-  },
-  {
-   "id": "dual_implementation | geometry/zone_query.py | Potential dual implementation: 'boundary' operations found in modules ['geometry', 'outputs']. Functions: ['boundary_polyline', 'boundary_at_x', 'boundary_wire_extraction', 'boundary_to_svg']",
-   "count": 1
-  },
-  {
-   "id": "dual_implementation | geometry/zone_query.py | Potential dual implementation: 'offset' operations found in modules ['geometry', 'planners']. Functions: ['profile_offset_edges', 'offset_face', 'offset_wire', '_build_moves_from_offset', '_do_offset']",
+   "id": "dual_implementation | outputs/gcode_writer.py | Potential dual implementation: 'contour' operations found in modules ['geometry', 'outputs']. Functions: ['_emit_contour_pass', '_contour_coords', 'contour_tangents', 'contour_z_end']",
    "count": 1
   },
   {
    "id": "dual_implementation | outputs/gcode_writer.py | Potential dual implementation: 'contour' operations found in modules ['outputs', 'planners']. Functions: ['_emit_contour_pass', 'plan_comp_contour']",
+   "count": 1
+  },
+  {
+   "id": "dual_implementation | outputs/svg_exporter.py | Potential dual implementation: 'boundary' operations found in modules ['geometry', 'outputs']. Functions: ['boundary_to_svg', 'boundary_polyline', 'boundary_at_x', 'boundary_wire_extraction']",
+   "count": 1
+  },
+  {
+   "id": "dual_implementation | planners/cleanup_planner.py | Potential dual implementation: 'offset' operations found in modules ['geometry', 'planners']. Functions: ['_build_moves_from_offset', '_do_offset', 'profile_offset_edges', 'offset_face', 'offset_wire']",
+   "count": 1
+  },
+  {
+   "id": "dual_implementation | planners/comp_contour.py | Potential dual implementation: 'contour' operations found in modules ['geometry', 'planners']. Functions: ['plan_comp_contour', '_contour_coords', 'contour_tangents', 'contour_z_end']",
    "count": 1
   },
   {
@@ -497,19 +485,19 @@
   },
   {
    "id": "fallback_pattern | geometry/zone_query.py | try/except in 'geometry/' with non-trivial except body — potential fallback pattern",
-   "count": 3
+   "count": 1
   },
   {
    "id": "fallback_pattern | gui/main_window.py | if hasattr(...) pattern — may indicate dual code path selection for the same operation",
-   "count": 2
+   "count": 3
   },
   {
    "id": "fallback_pattern | gui/manual/manual_tab.py | if hasattr(...) pattern — may indicate dual code path selection for the same operation",
    "count": 5
   },
   {
-   "id": "fallback_pattern | planners/contour_roughing_planner.py | try/except in 'planners/' with non-trivial except body — potential fallback pattern",
-   "count": 2
+   "id": "fallback_pattern | outputs/gcode_writer.py | if hasattr(...) pattern — may indicate dual code path selection for the same operation",
+   "count": 1
   },
   {
    "id": "fallback_pattern | validation/cut_regions.py | try/except in 'validation/' with non-trivial except body — potential fallback pattern",
@@ -520,7 +508,11 @@
    "count": 2
   },
   {
-   "id": "fallback_pattern | validation/nose_clearance.py | try/except in 'validation/' with non-trivial except body — potential fallback pattern",
+   "id": "fallback_pattern | validation/facing_only_body.py | try/except in 'validation/' with non-trivial except body — potential fallback pattern",
+   "count": 1
+  },
+  {
+   "id": "fallback_pattern | validation/pre_planning_validator.py | try/except in 'validation/' with non-trivial except body — potential fallback pattern",
    "count": 1
   }
  ]
