@@ -184,7 +184,8 @@ install)   # phase 2: Debian 13 netinst onto the SAME disk, LAN on (owner decisi
     iso=$(grep -o 'debian-13[.0-9]*-amd64-netinst.iso' SHA256SUMS | head -1)
     [ -n "$iso" ] || die "no Debian 13 netinst in $base"
     export GNUPGHOME="$W/gnupg"; mkdir -p -m 700 "$GNUPGHOME"
-    gpg -q --keyserver hkps://keyring.debian.org --recv-keys DF9B9C49EAA9298432589D76DA87E80D6294BE9B
+    gpg -q --keyserver hkps://keyring.debian.org --recv-keys DF9B9C49EAA9298432589D76DA87E80D6294BE9B \
+        || gpg -q --keyserver hkps://keyserver.ubuntu.com --recv-keys DF9B9C49EAA9298432589D76DA87E80D6294BE9B
     gpg --verify SHA256SUMS.sign SHA256SUMS 2>&1 | tee "$EV/iso-verify.txt"
     grep -q 'Good signature' "$EV/iso-verify.txt" && grep -q 'DF9B 9C49 EAA9 2984 3258  9D76 DA87 E80D 6294 BE9B' "$EV/iso-verify.txt"
     curl -fsSLO "$base/$iso"
@@ -194,7 +195,7 @@ install)   # phase 2: Debian 13 netinst onto the SAME disk, LAN on (owner decisi
     cp initrd.gz initrd-preseed.gz && (cd pre && find . | cpio -H newc -o --quiet | gzip) >> initrd-preseed.gz
     cp /usr/share/OVMF/OVMF_VARS_4M.fd trixie-vars.fd
     VM_EXTRA=(-kernel vmlinuz -initrd initrd-preseed.gz -drive "file=$iso,media=cdrom,readonly=on"
-              -append "auto=true priority=critical preseed/file=/preseed.cfg netcfg/choose_interface=enp2s0 console=ttyS0,115200n8 --- console=ttyS0,115200n8")
+              -append "auto=true priority=critical locale=en_US.UTF-8 keymap=us preseed/file=/preseed.cfg netcfg/choose_interface=enp2s0 console=ttyS0,115200n8 --- console=ttyS0,115200n8")
     echo "$iso" > "$EV/iso.txt"
     run_install() { vm_start install trixie-vars.fd online lathe.qcow2 && vm_wait_exit 5400; }
     timed phase2-install run_install
