@@ -1,0 +1,203 @@
+%
+
+; Industry CAM Engine - Generated Program
+; Units: inch
+; Mode: OD
+;
+; === STOCK ===
+; Diameter: 0.5000
+; X Start: 0.0000
+; Z Start: 0.0500
+; Z End: -1.0000
+; Stock Face Z: 0.0500
+; X Park: 3.0000
+; Z Park: 3.0000
+;
+; === TOOL ===
+; Tool Number: T4
+; Description: 
+; Nose Radius: 0.0160
+; Tip Angle: 80.0 deg
+; Edge Length: 0.0000
+; Orientation: 2
+; Direction: R
+; Type: turning
+;
+; === FEEDS & SPEEDS ===
+; Spindle RPM: 1800
+; Roughing Strategy: staircase
+; Roughing DOC (dia): 0.0400
+; Roughing Feed: 0.0060
+; Finish Allowance (dia): 0.0040
+; Finish Passes: 1
+; Spring Pass: 1
+; Finish DOC (dia): 0.0040
+; Finish Feed: 0.0030
+;
+; === UNCUT: THIS TOOL CAN'T REACH (cut in its own block) ===
+; Left uncut: X0.1900-X0.2448, Z-0.7200 to Z-0.7800 - the contour falls toward the chuck at up to 90.0
+; deg, and T4's back edge clears only 5.0 deg. The tool follows a straight line from X0.2448 Z-0.7200
+; to X0.2343 Z-0.7800 instead, leaving up to 0.0273 of material. No single turning insert reaches all
+; of it: use a grooving or form tool in its own block, or cut the falling side with CCMT/CNMG/WNMG
+; (95/175, left-hand) and the rest with this tool.
+; The PROFILE below is the contour this tool follows.
+;
+; === PROFILE (5 segments) ===
+; Z Start: 0.0000
+; Z End: -1.0000
+; Seg 1: LINE X0.2448 Z0.0000
+; Seg 2: LINE X0.2448 Z-0.7200
+; Seg 3: LINE X0.2343 Z-0.7800
+; Seg 4: LINE X0.5000 Z-0.7800
+; Seg 5: LINE X0.5000 Z-1.0000
+;
+; Passes: 12 total, Moves: 68
+; Generation time: 85.3 ms
+
+N10 G20 G7 G18 G40 G49 G80  ; Safety line - inch, diameter mode, ZX plane, comp off
+N20 G90 G95  ; Absolute positioning, feed per revolution
+
+N30 S1800 M3  ; Spindle CW - enables encoder for feed/rev
+N40 G00 X3.0000 Z3.0000  ; Move to park position
+
+N50 T4 M6  ; Load tool T4 - 
+N60 G43  ; Tool length comp on
+; --- tool check: program generated for T4 D0.032000 Q2 ---
+o9001 if [[#5400 NE 4] OR [ABS[#5410 - 0.032000] GT 0.000050] OR [#5413 NE 2]]
+  (DEBUG, TOOL MISMATCH: program expects T4 D0.0320 Q2 - LinuxCNC has T#5400 D#5410 Q#5413. Fix tool table and regenerate, or Resume to continue anyway.)
+  M0
+o9001 endif
+
+N70 G40  ; Cutter comp off - roughing is uncompensated
+N80 M1  ; Optional stop - before cutting (tool at park)
+
+; === FACE PASSES (3 passes) ===
+N90 G00 X0.5100 Z0.0500  ; Approach: Stock OD, Z_start
+N100 G01 X0.5100 Z0.0300 F0.0060  ; Face pass 1: feed Z to 0.0300
+N110 G01 X0.5000 Z0.0300  ; Face pass 1: feed to X_start
+N120 G01 X0.0000 Z0.0300  ; Face pass 1: feed to X_start
+N130 G00 X0.5100 Z0.0500  ; Retract X to stock OD, Z=0.0500 (prev pass)
+N140 G01 X0.5100 Z0.0100  ; Face pass 2: feed Z to 0.0100
+N150 G01 X0.5000 Z0.0100  ; Face pass 2: feed to X_start
+N160 G01 X0.0000 Z0.0100  ; Face pass 2: feed to X_start
+N170 G00 X0.5100 Z0.0300  ; Retract X to stock OD, Z=0.0300 (prev pass)
+N180 G01 X0.5100 Z0.0020  ; Face pass 3: feed Z to 0.0020
+N190 G01 X0.5000 Z0.0020  ; Face pass 3: feed to X_start
+N200 G01 X0.0000 Z0.0020  ; Face pass 3: feed to X_start
+N210 G00 X0.5100 Z0.0100  ; Retract X to stock OD, Z=0.0100 (prev pass)
+
+; === ROUGHING PASSES (6 passes) ===
+N220 G00 X0.5050 Z0.1000  ; Rough pass 1: approach
+N230 G00 X0.5050 Z0.0020  ; Rough pass 1: approach
+N240 G01 X0.4600 Z0.0020  ; Rough pass 1: feed X to DOC level
+N250 G01 X0.4600 Z-0.7780  ; Rough pass 1 cut
+N260 G00 X0.5050 Z-0.7555  ; Rough pass 1: 45 deg pull-off to X0.5050
+N270 G00 X0.5050 Z0.0020  ; Rough pass 2: approach
+N280 G00 X0.4600 Z0.0020  ; Rough pass 2: approach
+N290 G01 X0.4200 Z0.0020  ; Rough pass 2: feed X to DOC level
+N300 G01 X0.4200 Z-0.7780  ; Rough pass 2 cut
+N310 G00 X0.4650 Z-0.7555  ; Rough pass 2: 45 deg pull-off to X0.4650
+N320 G00 X0.4650 Z0.0020  ; Rough pass 3: approach
+N330 G00 X0.4200 Z0.0020  ; Rough pass 3: approach
+N340 G01 X0.3800 Z0.0020  ; Rough pass 3: feed X to DOC level
+N350 G01 X0.3800 Z-0.7780  ; Rough pass 3 cut
+N360 G00 X0.4250 Z-0.7555  ; Rough pass 3: 45 deg pull-off to X0.4250
+N370 G00 X0.4250 Z0.0020  ; Rough pass 4: approach
+N380 G00 X0.3800 Z0.0020  ; Rough pass 4: approach
+N390 G01 X0.3400 Z0.0020  ; Rough pass 4: feed X to DOC level
+N400 G01 X0.3400 Z-0.7780  ; Rough pass 4 cut
+N410 G00 X0.3850 Z-0.7555  ; Rough pass 4: 45 deg pull-off to X0.3850
+N420 G00 X0.3850 Z0.0020  ; Rough pass 5: approach
+N430 G00 X0.3400 Z0.0020  ; Rough pass 5: approach
+N440 G01 X0.3000 Z0.0020  ; Rough pass 5: feed X to DOC level
+N450 G01 X0.3000 Z-0.7780  ; Rough pass 5 cut
+N460 G00 X0.3450 Z-0.7555  ; Rough pass 5: 45 deg pull-off to X0.3450
+N470 G00 X0.3450 Z0.0020  ; Rough pass 6: approach
+N480 G00 X0.3000 Z0.0020  ; Rough pass 6: approach
+N490 G01 X0.2600 Z0.0020  ; Rough pass 6: feed X to DOC level
+N500 G01 X0.2600 Z-0.7780  ; Rough pass 6 cut
+N510 G00 X0.5050 Z-0.6555  ; Rough pass 6: 45 deg pull-off to X0.5050
+
+; === CLEANUP PASS (semi-finish, roughing boundary contour) ===
+N520 G00 X0.5050 Z0.0500  ; Contour approach: rise to clearance Z (comp off)
+N530 G00 X-0.0080 Z0.0500  ; Contour approach: above entry point, feed-in start (comp off)
+N540 G01 X-0.0280 Z0.0500  ; Contour approach: feed in to entry X (comp off)
+N550 G42  ; Cutter comp on (TNR=0.0160)
+N560 G01 X-0.0280 Z0.0020  ; Comp entry move (in air)
+N570 G01 X0.0040 Z0.0020  ; Comp entry: onto face start
+N580 G01 X0.2488 Z0.0020  ; Cleanup move 1
+N590 G01 X0.2488 Z0.0000  ; Cleanup move 2
+N600 G01 X0.2488 Z-0.7201  ; Cleanup move 3
+N610 G01 X0.2387 Z-0.7780  ; Cleanup move 4
+N620 G01 X0.5000 Z-0.7780  ; Cleanup move 5
+N630 G40  ; Cutter comp off - exit
+N640 G00 X0.5100 Z0.0020  ; Diagonal retract after cleanup
+
+N650 M1  ; Optional stop - before the finish pass - measure, adjust wear
+; === FINISH PASS (profile contour) ===
+; Finish cutting pass 1
+N660 G00 X0.5100 Z0.0920  ; Contour approach: rise to clearance Z (comp off)
+N670 G00 X0.2648 Z0.0920  ; Contour approach: above entry point, feed-in start (comp off)
+N680 G01 X0.2448 Z0.0920 F0.0030  ; Contour approach: feed in to entry X (comp off)
+N690 G42  ; Cutter comp on (TNR=0.0160)
+N700 G01 X0.2448 Z0.0500  ; Comp entry move (in air)
+N710 G01 X0.2448 Z0.0000  ; Finish cutting pass 1: move 1
+N720 G01 X0.2448 Z-0.7200  ; Finish cutting pass 1: move 2
+N730 G01 X0.2343 Z-0.7800  ; Finish cutting pass 1: move 3
+N740 G01 X0.5000 Z-0.7800  ; Finish cutting pass 1: move 4
+N750 G01 X0.5000 Z-1.0000  ; Finish cutting pass 1: move 5
+N760 G40  ; Cutter comp off - exit
+N770 G00 X0.5100 Z0.0500  ; Finish retract/approach
+N780 G00 X0.2648 Z0.0500  ; Finish retract/approach
+N790 G01 X0.2448 Z0.0500  ; Finish retract/approach
+; Spring pass (repeat final contour)
+N800 G00 X0.2448 Z0.0920  ; Contour approach: rise to clearance Z (comp off)
+N810 G42  ; Cutter comp on (TNR=0.0160)
+N820 G01 X0.2448 Z0.0500  ; Comp entry move (in air)
+N830 G01 X0.2448 Z0.0000  ; Spring pass (repeat final contour): move 1
+N840 G01 X0.2448 Z-0.7200  ; Spring pass (repeat final contour): move 2
+N850 G01 X0.2343 Z-0.7800  ; Spring pass (repeat final contour): move 3
+N860 G01 X0.5000 Z-0.7800  ; Spring pass (repeat final contour): move 4
+N870 G01 X0.5000 Z-1.0000  ; Spring pass (repeat final contour): move 5
+
+N880 G40  ; Cutter comp off - exit
+N890 G00 X0.5100 Z0.0500  ; Diagonal retract after final finish/spring
+
+; === TOOL CHANGE ===
+N10 G7  ; Diameter mode
+N20 G40  ; Cutter comp off
+N30 G00 X3.0000 Z3.0000  ; Retract to park
+N40 M5  ; Spindle stop
+N50 M0  ; Mandatory stop - change tool
+N60 T2 M6  ; Load T2 - 
+N70 G43  ; Tool length comp on
+; --- tool check: program generated for T2 D0.032000 Q2 ---
+o9001 if [[#5400 NE 2] OR [ABS[#5410 - 0.032000] GT 0.000050] OR [#5413 NE 2]]
+  (DEBUG, TOOL MISMATCH: program expects T2 D0.0320 Q2 - LinuxCNC has T#5400 D#5410 Q#5413. Fix tool table and regenerate, or Resume to continue anyway.)
+  M0
+o9001 endif
+N80 S400 M3  ; Spindle CW at 400 RPM
+
+; === THREADING (1/4-20 UNC 2A, External) ===
+; Pitch: 0.0500 (in)
+; Major X: 0.2500 -> 0.2500
+; Crest 0.2500, root 0.1875, depth 0.0312 per side
+; Retract at major + .020
+; Passes: 6 + 2 spring, entry angle 29.5 deg
+N90 M1  ; Optional stop - before threading
+
+N100 G7  ; Diameter mode
+N110 S400 M3  ; Threading speed 400 RPM
+N120 G00 X0.2700 Z0.0500  ; Approach: drive line at the thread start
+N130 G76 P0.0500 Z-0.7700 I-0.0200 J0.0256 K0.0625 R2.0 Q29.5 H2 E0.0000 L0  ; Thread cycle: 1/4-20 UNC 2A
+N140 G00 X0.2700 Z0.0500  ; Retract along Z
+
+; === PROGRAM END ===
+N900 G40  ; Cutter comp cancel
+N910 G00 X0.5500 Z0.0500  ; Return to park (1/3): retract X clear
+N920 G00 X0.5500 Z3.0000  ; Return to park (2/3): traverse Z to park
+N930 G00 X3.0000 Z3.0000  ; Return to park (3/3): X to park
+N940 M5  ; Spindle stop
+N950 M2  ; Program end
+%
+

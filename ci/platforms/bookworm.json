@@ -1,0 +1,71 @@
+{
+ "_comment": "Production lathe today (CLAUDE.md, requirements-lathe.txt, tests/test_runtime_env.py): Debian 12, Debian's /usr/bin/python3 3.11 with the lock in ~/.local (pip --user), LinuxCNC 2.9.6 from the bookworm 2.9-uspace archive. Change a value here only with the matching machine fact.",
+ "name": "bookworm",
+ "debian": "bookworm",
+ "python": "3.11",
+ "install_mode": "user",
+ "lockfile": "requirements-lathe.txt",
+ "lock_pin_count": 45,
+ "pyqt5": "5.15.9",
+ "linuxcnc": {
+  "version": "1:2.9.6",
+  "source": "deb https://www.linuxcnc.org/ bookworm base 2.9-uspace",
+  "key_fingerprint": "EEDD0D29F81DCAA0D258661F3CB9FD148F374FEF"
+ },
+ "apt_install": [
+  "python3",
+  "python3-pip",
+  "python3-pyqt5",
+  "fonts-jetbrains-mono=2.242+ds-3",
+  "fonts-inter=4.0~beta7+ds-1",
+  "fonts-dejavu-core=2.37-6",
+  "fontconfig",
+  "libgl1",
+  "libegl1",
+  "libglu1-mesa",
+  "libxkbcommon0",
+  "libxrender1",
+  "libxext6",
+  "libsm6",
+  "libice6",
+  "libx11-6",
+  "gcc",
+  "libc6-dev",
+  "python3-matplotlib",
+  "python3-shapely",
+  "python3-pyqtgraph"
+ ],
+ "apt_versions": {
+  "linuxcnc-uspace": "1:2.9.6",
+  "fonts-jetbrains-mono": "2.242+ds-3",
+  "fonts-inter": "4.0~beta7+ds-1",
+  "fonts-dejavu-core": "2.37-6"
+ },
+ "debian_modules": [
+  "linuxcnc",
+  "hal",
+  "_hal",
+  "PyQt5.QtCore",
+  "PyQt5.QtGui",
+  "PyQt5.QtWidgets"
+ ],
+ "locked_modules": [
+  "numpy",
+  "scipy",
+  "shapely",
+  "build123d",
+  "OCP",
+  "pyqtgraph",
+  "ezdxf",
+  "matplotlib",
+  "pytest",
+  "hypothesis"
+ ],
+ "pytest_ignore": [],
+ "expected_skips": {
+  "tests.unit.test_generate_checks::test_generate_refuses_to_hand_on_a_program_with_a_deep_rapid_hit": "needs the lathe's LIVE tool table (~/linuxcnc/configs/industry-cam/tool.tbl); CI must not substitute the repository table for it. Runs on the lathe only."
+ },
+ "_apt_note": "python3-matplotlib, python3-shapely and python3-pyqtgraph are installed because requirements-lathe.txt's header records them on the lathe (shadowed by the ~/.local copies). Their Debian dependencies are what satisfy the packages the 45-pin lock does not list; without them pip installs 9 unlocked packages into ~/.local (first run 50241097663). gcc and libc6-dev let tests/xvernier compile its bench, as the lathe (halcompile) can.",
+ "lock_closed": false,
+ "_lock_closed_note": "The Bookworm lock is the lathe's pip freeze --user; its dependencies on Debian python3-* packages are reported, not failed. Trixie's D3 lock must be closed."
+}

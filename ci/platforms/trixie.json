@@ -1,0 +1,71 @@
+{
+ "_comment": "Approved migration target (docs/migration/, D1 and D3 closed): Debian 13, Debian's /usr/bin/python3 3.13, dedicated venv ~/.venvs/industry-cam with --system-site-packages and PYTHONNOUSERSITE=1, the 61 pins of requirements-lathe-trixie.txt inside it, Debian's PyQt5 and LinuxCNC 2.9.10 bindings outside it. tests/test_runtime_env.py is Bookworm-pinned on main, so it is ignored here and replaced by ci/verify/check_env.py until the production runner (WP2) makes it platform-aware.",
+ "name": "trixie",
+ "debian": "trixie",
+ "python": "3.13",
+ "install_mode": "venv",
+ "venv": "~/.venvs/industry-cam",
+ "lockfile": "requirements-lathe-trixie.txt",
+ "lock_pin_count": 61,
+ "pyqt5": "5.15.11",
+ "linuxcnc": {
+  "version": "1:2.9.10",
+  "source": "deb https://www.linuxcnc.org/ trixie base 2.9-uspace",
+  "key_fingerprint": "0CE3E44425B11F871BBCC6F5E43B5A8E78CC2927"
+ },
+ "apt_install": [
+  "python3",
+  "python3-pip",
+  "python3-venv",
+  "python3-pyqt5",
+  "fonts-jetbrains-mono=2.304+ds-5",
+  "fonts-inter=4.1+ds-1",
+  "fonts-dejavu-core=2.37-8",
+  "fontconfig",
+  "libgl1",
+  "libegl1",
+  "libglu1-mesa",
+  "libxkbcommon0",
+  "libxrender1",
+  "libxext6",
+  "libsm6",
+  "libice6",
+  "libx11-6",
+  "gcc",
+  "libc6-dev"
+ ],
+ "apt_versions": {
+  "linuxcnc-uspace": "1:2.9.10",
+  "fonts-jetbrains-mono": "2.304+ds-5",
+  "fonts-inter": "4.1+ds-1",
+  "fonts-dejavu-core": "2.37-8"
+ },
+ "debian_modules": [
+  "linuxcnc",
+  "hal",
+  "_hal",
+  "PyQt5.QtCore",
+  "PyQt5.QtGui",
+  "PyQt5.QtWidgets"
+ ],
+ "locked_modules": [
+  "numpy",
+  "scipy",
+  "shapely",
+  "build123d",
+  "OCP",
+  "pyqtgraph",
+  "ezdxf",
+  "matplotlib",
+  "pytest",
+  "hypothesis"
+ ],
+ "pytest_ignore": [
+  "tests/test_runtime_env.py"
+ ],
+ "expected_skips": {
+  "tests.unit.test_generate_checks::test_generate_refuses_to_hand_on_a_program_with_a_deep_rapid_hit": "needs the lathe's LIVE tool table (~/linuxcnc/configs/industry-cam/tool.tbl); CI must not substitute the repository table for it. Runs on the lathe only."
+ },
+ "_apt_note": "gcc and libc6-dev let tests/xvernier compile its bench, as the lathe (halcompile) can.",
+ "lock_closed": true
+}
