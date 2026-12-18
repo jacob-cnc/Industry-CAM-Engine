@@ -63,7 +63,10 @@ inside the kit are reading copies.
 KIT=/media/jacob/KIT/kit ROOT=<recorded root digest>
 sudo scripts/migration/offline-kit/install-offline.sh --kit "$KIT" --expect-root "$ROOT"           # verify + simulate
 sudo scripts/migration/offline-kit/install-offline.sh --kit "$KIT" --expect-root "$ROOT" --apply   # install
-scripts/migration/offline-kit/install-venv-offline.sh --kit "$KIT"                                 # as jacob, phase 6.2
+# phase 6.2, as jacob: work package 2's reviewed builder, from the kit (PR #71)
+scripts/runtime/build-venv.sh --target "$HOME/.venvs/industry-cam" \
+    --wheelhouse "$KIT/python/wheels" --hashes "$KIT/python/requirements-lathe-trixie.hashes.txt"
+scripts/runtime/verify.sh --json <evidence file>
 ~~~
 
 `install-offline.sh` refuses to run while LinuxCNC runs, on anything but Debian 13 amd64
@@ -84,15 +87,27 @@ status. It then checks:
 - `linuxcnc`, `hal`, `_hal` and `PyQt5.QtCore` load from `/usr/lib/python3/dist-packages`.
 
 It does not touch GRUB, NetworkManager, the tuning service, the checkout or
-machine data. Re-running it is safe. `install-venv-offline.sh` follows phase
-6.2 with `pip --no-index --require-hashes --only-binary`. It refuses an existing
-venv and renames a failed one to `.failed-<time>`.
+machine data. Re-running it is safe.
+
+**Phase 6.2 has one path: `build-venv.sh`.** It writes the runtime marker the
+launchers require, runs the launcher preflight and refuses an existing target.
+`install-venv-offline.sh` is a **kit self-test only**: it needs `--venv` and
+refuses the production runtime path. It uses the builder's pip flags
+(`--no-index --require-hashes --only-binary --ignore-installed --no-deps`), so a
+pin that Debian also ships, such as `packaging` 25.0, is still installed in the
+venv. It then checks that every pin is in `freeze --local` and resolves on
+import from the venv.
 
 ## What the CI proof establishes, and what it does not
 
 The `offline-kit` workflow builds a kit, then installs it in a fresh
-`debian:trixie` container started with `--network none` by running the
-installer, the venv installer and `halcompile --compile rtcomp/xvernier.comp`.
+`debian:trixie` container started with `--network none`. It runs the installer,
+then #71's `build-venv.sh --wheelhouse --hashes` and `verify.sh --mode full` at a
+recorded WP2 commit, with Debian's `python3-packaging` present, and confirms
+that `packaging` imports from the venv. It then runs the kit self-test venv and
+`halcompile --compile rtcomp/xvernier.comp`. A dispatch with `wp2_ref=kit-only`
+skips the builder and says so in the report. A WP2 ref that cannot be fetched
+fails the run.
 It also shows that a wrong root digest is refused, that a kit with one stray
 file is refused and leaves no snapshot, that a re-run changes zero packages,
 and that a failed venv build is set aside. Synthetic-fixture tests cover kits

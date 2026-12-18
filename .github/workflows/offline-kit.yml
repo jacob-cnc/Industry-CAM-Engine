@@ -19,7 +19,7 @@ on:
         type: boolean
         default: false
       wp2_ref:
-        description: "Branch or SHA of the WP2 runtime tooling (scripts/runtime) to cross-check; empty to skip"
+        description: "Branch or SHA of the WP2 runtime tooling (scripts/runtime) that builds the venv; 'kit-only' to skip it (reported as such)"
         type: string
         default: "claude/project-thread-l0kxvb"
       groups:
@@ -60,7 +60,9 @@ jobs:
     timeout-minutes: 150
     env:
       GROUPS: ${{ inputs.groups || 'core,third-party,linuxcnc-docs,firmware,latency-tools,desktop' }}
-      WP2_REF: ${{ github.event_name == 'workflow_dispatch' && inputs.wp2_ref || 'claude/project-thread-l0kxvb' }}
+      # Push runs always use the WP2 branch. A dispatch must name a ref or say
+      # kit-only; an empty value is an error, not a silent skip.
+      WP2_REF: ${{ github.event_name == 'workflow_dispatch' && inputs.wp2_ref || (github.event_name != 'workflow_dispatch' && 'claude/project-thread-l0kxvb') || '' }}
     steps:
       - uses: actions/checkout@v4
       - name: Free disk space
@@ -74,15 +76,27 @@ jobs:
           git -C "$RUNNER_TEMP/mill" fetch -q --depth 1 https://github.com/jacob-cnc/Mach3-to-LinuxCNC "$commit"
           git -C "$RUNNER_TEMP/mill" checkout -q FETCH_HEAD
           git -C "$RUNNER_TEMP/mill" rev-parse HEAD
-      - name: WP2 runtime tooling to cross-check (PR #71), if the ref exists
+      - name: WP2 runtime tooling (PR #71) that builds the venv in the proof
         run: |
-          mkdir -p "$RUNNER_TEMP/wp2"
-          if [ -n "$WP2_REF" ] && git fetch -q --depth 1 origin "$WP2_REF"; then
-            echo "WP2 tooling at $(git rev-parse FETCH_HEAD)"
-            git archive FETCH_HEAD | tar -x -C "$RUNNER_TEMP/wp2"
-          else
-            echo "WP2 ref '$WP2_REF' not available; the cross-check is skipped"
-          fi
+          mkdir -p "$RUNNER_TEMP/wp2" "$RUNNER_TEMP/out/report"
+          case "$WP2_REF" in
+            "") echo "::error::wp2_ref is empty; name a ref or 'kit-only'"; exit 1 ;;
+            kit-only)
+              echo "PROOF_MODE=kit-only" >> "$GITHUB_ENV"
+              echo "WP2_SHA=none" >> "$GITHUB_ENV"
+              echo "WP2: kit-only mode requested" ;;
+            *)
+              git fetch -q --depth 1 origin "$WP2_REF" || { echo "::error::cannot fetch WP2 ref $WP2_REF"; exit 1; }
+              sha=$(git rev-parse FETCH_HEAD)
+              git archive FETCH_HEAD | tar -x -C "$RUNNER_TEMP/wp2"
+              test -x "$RUNNER_TEMP/wp2/scripts/runtime/build-venv.sh" \
+                || { echo "::error::$WP2_REF @ $sha has no scripts/runtime/build-venv.sh"; exit 1; }
+              echo "PROOF_MODE=wp2" >> "$GITHUB_ENV"
+              echo "WP2_SHA=$sha" >> "$GITHUB_ENV"
+              echo "WP2 tooling: $WP2_REF @ $sha" ;;
+          esac
+          echo "wp2_ref=$WP2_REF wp2_sha=$(grep -h WP2_SHA "$GITHUB_ENV" | tail -1 | cut -d= -f2) source=$GITHUB_SHA" \
+            > "$RUNNER_TEMP/out/report/proof-report.txt"
       - name: Build the kit (disposable debian:trixie container, network on)
         run: scripts/migration/offline-kit/build-kit.sh "$RUNNER_TEMP/out" "$RUNNER_TEMP/mill"
       - name: Offline proof (clean debian:trixie, --network none)
@@ -90,7 +104,8 @@ jobs:
           root=$(cat "$RUNNER_TEMP/out/kit.ROOT-DIGEST")
           docker run --rm --network none \
             -v "$RUNNER_TEMP/out/kit:/kit:ro" -v "$GITHUB_WORKSPACE:/src:ro" -v "$RUNNER_TEMP/wp2:/wp2:ro" \
-            debian:trixie bash /src/scripts/migration/offline-kit/ci-offline-proof.sh "$root" "$GROUPS" \
+            -v "$RUNNER_TEMP/out/report:/report" -e WP2_SHA="$WP2_SHA" \
+            debian:trixie bash /src/scripts/migration/offline-kit/ci-offline-proof.sh "$root" "$GROUPS" "$PROOF_MODE" \
             2>&1 | tee "$RUNNER_TEMP/out/offline-proof.log"
           test "${PIPESTATUS[0]}" = 0
       - name: Summary
@@ -112,7 +127,11 @@ jobs:
               echo "Kit build did not complete."
             fi
             echo
-            echo "Offline proof: $(tail -1 "$out/offline-proof.log" 2>/dev/null || echo 'not run')"
+            echo "Offline proof ($PROOF_MODE mode, WP2 $WP2_SHA):"
+            echo
+            echo '```'
+            cat "$out/report/proof-report.txt" 2>/dev/null || echo 'not run'
+            echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
       - name: Upload manifest and logs
         if: always()
@@ -126,6 +145,7 @@ jobs:
             ${{ runner.temp }}/out/kit/MANIFEST.json
             ${{ runner.temp }}/out/kit/SHA256SUMS
             ${{ runner.temp }}/out/offline-proof.log
+            ${{ runner.temp }}/out/report/
       - name: Upload the kit
         if: ${{ success() && inputs.upload_kit }}
         uses: actions/upload-artifact@v4

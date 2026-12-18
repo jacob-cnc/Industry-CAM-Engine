@@ -13,8 +13,12 @@
 # the host's kernel), latency, HAL, Mesa, the display, or machine behaviour.
 set -euo pipefail
 [ -f /.dockerenv ] || { echo "ci-offline-proof: not in a container, refusing" >&2; exit 1; }
-root=${1:?usage: ci-offline-proof.sh ROOT_DIGEST GROUPS}
-groups=${2:?usage: ci-offline-proof.sh ROOT_DIGEST GROUPS}
+usage="usage: ci-offline-proof.sh ROOT_DIGEST GROUPS wp2|kit-only"
+root=${1:?$usage}
+groups=${2:?$usage}
+mode=${3:?$usage}
+case "$mode" in wp2|kit-only) ;; *) echo "$usage" >&2; exit 2 ;; esac
+mkdir -p /report
 kit=/kit
 tools=/src/scripts/migration/offline-kit
 step() { printf '\n=== %s ===\n' "$*"; }
@@ -76,24 +80,47 @@ dpkg-query -W -f='${Package} ${Version}\n' linuxcnc-uspace linuxcnc-uspace-dev p
 ls /boot | grep -E 'vmlinuz.*rt' || true
 apt-mark showhold
 
-step "6. operator venv from the wheelhouse"
-id kitop >/dev/null 2>&1 || useradd -m -s /bin/bash kitop
-su - kitop -c "bash $tools/install-venv-offline.sh --kit $kit"
+report() { echo "$*" | tee -a /report/proof-report.txt; }
 
-step "6b. work package 2's build-venv.sh from the same wheelhouse, hash-locked (if mounted)"
-if [ -d /wp2/scripts/runtime ]; then
+step "6. phase 6.2: work package 2's build-venv.sh from the kit, then its launcher preflight"
+if [ "$mode" = wp2 ]; then
+    [ -x /wp2/scripts/runtime/build-venv.sh ] && [ -x /wp2/scripts/runtime/verify.sh ] \
+        || { report "step6 FAIL: WP2 tooling missing from the mounted tree"; exit 1; }
     cmp /wp2/requirements-lathe-trixie.txt "$kit/python/requirements-lathe-trixie.txt" \
-        || { echo "WP2 checkout's lock differs from the kit's"; exit 1; }
-    id kitop2 >/dev/null 2>&1 || useradd -m -s /bin/bash kitop2
-    su - kitop2 -c "cp -r /wp2 ~/wp2 && cd ~/wp2 && \
+        || { report "step6 FAIL: WP2 lock differs from the kit's"; exit 1; }
+    # The externally satisfied pin case: Debian ships packaging 25.0 too.
+    dpkg-query -W -f='debian python3-packaging ${Version}\n' python3-packaging | tee -a /report/proof-report.txt
+    id kitop >/dev/null 2>&1 || useradd -m -s /bin/bash kitop
+    su - kitop -c "cp -r /wp2 ~/wp2 && cd ~/wp2 && \
         scripts/runtime/build-venv.sh --target ~/.venvs/industry-cam \
-            --wheelhouse $kit/python/wheels --hashes $kit/python/requirements-lathe-trixie.hashes.txt && \
-        QT_QPA_PLATFORM=offscreen scripts/runtime/verify.sh --json ~/verify.json; st=\$?; \
-        python3 -c 'import json,sys;d=json.load(open(sys.argv[1]));print({k:v for k,v in d.items() if not isinstance(v,(list,dict))})' ~/verify.json || true; \
-        exit \$st"
+            --wheelhouse $kit/python/wheels --hashes $kit/python/requirements-lathe-trixie.hashes.txt" \
+        || { report "step6 FAIL: build-venv.sh"; exit 1; }
+    su - kitop -c "cd ~/wp2 && QT_QPA_PLATFORM=offscreen scripts/runtime/verify.sh --mode full --json ~/verify-full.json" \
+        || { report "step6 FAIL: verify.sh --mode full"; cp /home/kitop/verify-full.json /report/ 2>/dev/null; exit 1; }
+    cp /home/kitop/verify-full.json /report/
+    pkg=$(su - kitop -c "~/.venvs/industry-cam/bin/python -s -c 'import packaging;print(packaging.__file__)'")
+    case "$pkg" in /home/kitop/.venvs/industry-cam/*) ;; *) report "step6 FAIL: packaging imports from $pkg"; exit 1 ;; esac
+    su - kitop -c "~/.venvs/industry-cam/bin/python -I -m pip freeze --local" | grep -qx 'packaging==25.0' \
+        || { report "step6 FAIL: packaging not in freeze --local"; exit 1; }
+    test -f /home/kitop/.venvs/industry-cam/industry-cam-runtime.json || { report "step6 FAIL: no runtime marker"; exit 1; }
+    report "step6 PASS: WP2 build-venv.sh + verify.sh full at ${WP2_SHA:-unknown}; packaging from $pkg"
+
+    step "6c. WP2 failure contract: a bad hash file builds nothing usable"
+    su - kitop -c "mkdir -p ~/bad && grep -v '^numpy' $kit/python/requirements-lathe-trixie.hashes.txt > ~/bad/hashes.txt; \
+        cd ~/wp2 && if scripts/runtime/build-venv.sh --target ~/.venvs/industry-cam-bad \
+            --wheelhouse $kit/python/wheels --hashes ~/bad/hashes.txt; then exit 1; fi; \
+        test ! -e ~/.venvs/industry-cam-bad/industry-cam-runtime.json || test -e ~/.venvs/industry-cam-bad/BUILD-FAILED" \
+        || { report "step6c FAIL: build-venv.sh accepted a bad hash file"; exit 1; }
+    report "step6c PASS: bad hash file refused"
 else
-    echo "no WP2 checkout mounted; skipped"
+    report "step6 SKIPPED (kit-only mode): production venv builder not exercised"
+    id kitop >/dev/null 2>&1 || useradd -m -s /bin/bash kitop
 fi
+
+step "6a. kit self-test venv (disposable path, same pip flags as the builder)"
+su - kitop -c "bash $tools/install-venv-offline.sh --kit $kit --venv ~/selftest-venv" \
+    || { report "step6a FAIL"; exit 1; }
+report "step6a PASS: self-test venv, every pin from the venv"
 
 step "7. halcompile builds the x-vernier component with the kit toolchain"
 su - kitop -c "mkdir -p ~/hc && cp /src/rtcomp/xvernier.comp ~/hc/ && cd ~/hc && halcompile --compile xvernier.comp && ls -l xvernier.so"
@@ -101,8 +128,12 @@ su - kitop -c "mkdir -p ~/hc && cp /src/rtcomp/xvernier.comp ~/hc/ && cd ~/hc &&
 step "8. a failed venv build is kept aside, not left in place"
 su - kitop -c "mkdir -p ~/badkit/python/wheels && cp $kit/python/requirements-lathe-trixie.txt ~/badkit/python/ && \
     grep -v numpy $kit/python/requirements-lathe-trixie.hashes.txt > ~/badkit/python/requirements-lathe-trixie.hashes.txt; \
-    if bash $tools/install-venv-offline.sh --kit ~/badkit --venv ~/.venvs/bad; then exit 1; fi; \
-    test ! -e ~/.venvs/bad && ls -d ~/.venvs/bad.failed-*"
+    if bash $tools/install-venv-offline.sh --kit ~/badkit --venv ~/selftest-bad; then exit 1; fi; \
+    test ! -e ~/selftest-bad && ls -d ~/selftest-bad.failed-*"
+if su - kitop -c "bash $tools/install-venv-offline.sh --kit $kit --venv ~/.venvs/industry-cam-x" >/dev/null 2>&1; then
+    report "step8 FAIL: self-test accepted the production runtime path"; exit 1
+fi
+report "step8 PASS: failed self-test set aside; production path refused"
 
 echo
-echo "ci-offline-proof: PASS (container evidence only; no realtime, HAL or machine claim)"
+report "ci-offline-proof: PASS ($mode mode; container evidence only; no realtime, HAL or machine claim)"

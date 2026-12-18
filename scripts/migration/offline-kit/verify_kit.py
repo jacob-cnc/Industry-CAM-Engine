@@ -449,8 +449,11 @@ def check_apt(kit: Path, spec: dict, debian_keyring: Path, rep: Report) -> None:
 
     # 2. InRelease signatures and the authenticated Packages digests. Each
     # index is bound to the archive whose key signed it, and that archive must
-    # be the one the spec expects: Debian with Origin "Debian", the target
-    # codename and an expected suite; a third-party archive with its own suite.
+    # be the one the spec expects: Debian-signed releases need Origin "Debian"
+    # and a Codename in spec debian.suites (trixie, trixie-updates,
+    # trixie-security); Debian's Suite field (stable, stable-updates, ...) is a
+    # moving alias and is not checked. A third-party release needs its spec
+    # suite as Suite or Codename.
     lists = kit / LISTS
     deb = spec["debian"]
     # packages sha256 -> (archive, release label, size)

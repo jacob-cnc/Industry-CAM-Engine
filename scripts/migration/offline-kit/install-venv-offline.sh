@@ -1,38 +1,48 @@
 #!/bin/bash
-# Create the Industry CAM venv (owner decision D3) from the offline kit's
-# wheelhouse, with no network.
+# KIT SELF-TEST ONLY: build a throwaway venv from the offline kit's wheelhouse
+# and check that every pin installs and loads from it, with no network.
 #
-#   scripts/migration/offline-kit/install-venv-offline.sh --kit DIR [--venv PATH]
+#   scripts/migration/offline-kit/install-venv-offline.sh --kit DIR --venv /tmp/some-new-dir
 #
-# Run as the operator (jacob), NOT root, after install-offline.sh --apply has
-# passed, from the approved checkout. Default venv: ~/.venvs/industry-cam.
+# This is NOT procedure.md phase 6.2. The production venv is built by work
+# package 2's reviewed builder from the same kit, which also writes the
+# industry-cam-runtime.json marker the launchers require and runs the launcher
+# preflight:
 #
-# Same environment as docs/migration/procedure.md phase 6.2, with the network
-# replaced by the kit: Debian /usr/bin/python3, --system-site-packages,
-# PYTHONNOUSERSITE=1, no inherited PYTHONPATH/PYTHONHOME, and pip limited to
-# --no-index --require-hashes --only-binary against the kit's hashed lock.
+#   scripts/runtime/build-venv.sh --target "$HOME/.venvs/industry-cam" \
+#       --wheelhouse <kit>/python/wheels --hashes <kit>/python/requirements-lathe-trixie.hashes.txt
+#   scripts/runtime/verify.sh --json <evidence file>
 #
-# Refuses to touch an existing venv. On failure the half-built directory is
-# renamed to <venv>.failed-<UTC time> (kept as evidence; venvs cannot be
-# moved and used, so it is never renamed back) and the script exits 1.
+# --venv is required and must not be the production runtime path, so this
+# script cannot produce a markerless ~/.venvs/industry-cam that the builder
+# would then refuse to replace.
 #
-# This is the kit's minimal path. The production build/rebuild tool and the
-# launch-path checks belong to work package 2; it can install from the same
-# wheelhouse with the same pip arguments. The full D3 acceptance run is in
-# docs/migration/venv.md.
+# Same pip contract as the builder: Debian /usr/bin/python3, --system-site-
+# packages, PYTHONNOUSERSITE=1, no inherited PYTHONPATH/PYTHONHOME, and
+# pip --no-index --require-hashes --only-binary --ignore-installed --no-deps, so
+# a pin that Debian also ships (python3-packaging 25.0) is still installed in
+# the venv rather than "already satisfied" from /usr/lib/python3/dist-packages.
+# Then every pin must be in freeze --local AND import from the venv.
+#
+# Refuses an existing target. On failure the half-built directory is renamed
+# to <venv>.failed-<UTC time> and the script exits 1.
 set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-kit="" venv="$HOME/.venvs/industry-cam"
+kit="" venv=""
 while [ $# -gt 0 ]; do
     case "$1" in
         --kit) kit=${2:?}; shift 2 ;;
         --venv) venv=${2:?}; shift 2 ;;
-        -h|--help) sed -n '2,25p' "$0"; exit 0 ;;
+        -h|--help) sed -n '2,30p' "$0"; exit 0 ;;
         *) echo "unknown argument $1" >&2; exit 2 ;;
     esac
 done
-[ -n "$kit" ] || { echo "usage: $0 --kit DIR [--venv PATH]" >&2; exit 2; }
+[ -n "$kit" ] && [ -n "$venv" ] || { echo "usage: $0 --kit DIR --venv NEW_DIR (self-test only)" >&2; exit 2; }
+case "$(realpath -m -- "$venv")" in
+    "$(realpath -m -- "$HOME/.venvs/industry-cam")"|"$(realpath -m -- "$HOME/.venvs/industry-cam")"-*)
+        echo "install-venv-offline: $venv is the production runtime path; use scripts/runtime/build-venv.sh" >&2; exit 2 ;;
+esac
 [ "$(id -u)" != 0 ] || { echo "install-venv-offline: run as the operator, not root" >&2; exit 1; }
 kit=$(cd "$kit" && pwd)
 lock="$kit/python/requirements-lathe-trixie.hashes.txt"
@@ -61,11 +71,11 @@ trap 'failed "command failed at line $LINENO"' ERR
 mkdir -p "$(dirname "$venv")"
 /usr/bin/python3 -m venv --system-site-packages "$venv"
 "$venv/bin/python" -s -m pip install --no-index --find-links "$kit/python/wheels" \
-    --require-hashes --only-binary=:all: --no-cache-dir -r "$lock"
+    --require-hashes --only-binary=:all: --ignore-installed --no-deps --no-cache-dir -r "$lock"
 "$venv/bin/python" -s -m pip check
 
 "$venv/bin/python" -I - "$venv" "$kit/python/requirements-lathe-trixie.txt" <<'PY'
-import importlib, re, site, subprocess, sys
+import importlib, importlib.util, re, site, subprocess, sys
 from importlib import metadata
 from pathlib import Path
 
@@ -92,9 +102,29 @@ for name, version in expected.items():
     dist = metadata.distribution(name)
     if dist.version != version or not Path(dist.locate_file("")).resolve().is_relative_to(root):
         sys.exit(f"wrong version or origin for {name}")
+# The distribution metadata can be right while the import still resolves
+# elsewhere; check what Python actually loads for every pin with a package.
+for name in expected:
+    dist = metadata.distribution(name)
+    tops = (dist.read_text("top_level.txt") or "").split()
+    if not tops:
+        tops = sorted({f.parts[0].removesuffix(".py") for f in dist.files or []
+                       if f.parts and not f.parts[0].endswith((".dist-info", ".data")) and f.suffix in (".py", "")
+                       and f.parts[0] not in ("..", "bin")})
+    for top in tops:
+        if not top.isidentifier() or top.startswith("_"):
+            continue
+        # find_spec resolves exactly as import would, without running the module.
+        spec = importlib.util.find_spec(top)
+        if spec is None:
+            sys.exit(f"{name}: top-level module {top} not found")
+        where = spec.origin if spec.origin not in (None, "built-in", "frozen") else \
+            next(iter(spec.submodule_search_locations or []), None)
+        if where and not Path(where).resolve().is_relative_to(root):
+            sys.exit(f"{name}: {top} resolves to {where}, not the venv")
 apt = Path("/usr/lib/python3/dist-packages")
 for base, mods in [(apt, ("linuxcnc", "hal", "_hal", "PyQt5.QtCore")),
-                   (root, ("numpy", "build123d", "OCP", "shapely", "scipy", "pyqtgraph", "matplotlib", "ezdxf"))]:
+                   (root, ("numpy", "build123d", "OCP", "shapely", "scipy", "pyqtgraph", "matplotlib", "ezdxf", "packaging"))]:
     for name in mods:
         path = Path(importlib.import_module(name).__file__).resolve()
         print(f"{name:14} {path}")
