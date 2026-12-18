@@ -1,0 +1,79 @@
+#!/bin/bash
+# CI ONLY: prove the kit installs on a clean Debian 13 with NO network.
+#
+# Runs inside `docker run --network none debian:trixie` with the kit at /kit
+# (read-only) and the checkout at /src (read-only). Never run on the lathe.
+#
+# What this proves: the kit's packages and wheels are complete and install from
+# the kit alone; the verifier, installer and venv installer work end to end;
+# LinuxCNC 2.9.10's Python bindings and PyQt5 come from Debian and the 61 pins
+# from the venv; halcompile can build the x-vernier component with the kit's
+# toolchain.
+# What it does NOT prove: anything about the realtime kernel (a container runs
+# the host's kernel), latency, HAL, Mesa, the display, or machine behaviour.
+set -euo pipefail
+[ -f /.dockerenv ] || { echo "ci-offline-proof: not in a container, refusing" >&2; exit 1; }
+root=${1:?usage: ci-offline-proof.sh ROOT_DIGEST GROUPS}
+groups=${2:?usage: ci-offline-proof.sh ROOT_DIGEST GROUPS}
+kit=/kit
+tools=/src/scripts/migration/offline-kit
+step() { printf '\n=== %s ===\n' "$*"; }
+
+step "0. the container really has no network"
+if (exec 3<>/dev/tcp/deb.debian.org/443) 2>/dev/null; then
+    echo "network reachable - this proof would be meaningless"; exit 1
+fi
+ip_out=$(cat /proc/net/route | awk 'NR>1' | wc -l)
+echo "routes: $ip_out (expected 0); deb.debian.org unreachable"
+
+step "1. bootstrap python3 from the kit (a CONTAINER-ONLY step)"
+# The real target has /usr/bin/python3 from the Debian installer's desktop
+# task; debian:trixie does not. The root digest check below authenticates
+# every file, so installing python3 before the deep verification is safe here.
+(cd "$kit" && test "$(sha256sum SHA256SUMS | cut -d' ' -f1)" = "$root" && sha256sum --quiet -c SHA256SUMS)
+echo "SHA256SUMS matches the root digest and every file"
+tmp=$(mktemp -d)
+mkdir -p "$tmp/s" "$tmp/l/partial"
+echo "deb [trusted=yes] file:$kit/apt/repo ./" >"$tmp/s/kit.list"
+o=(-o "Dir::Etc::SourceList=/dev/null" -o "Dir::Etc::SourceParts=$tmp/s" -o "Dir::State::Lists=$tmp/l"
+   -o "APT::Sandbox::User=root" -o "Acquire::Languages=none")
+rm -f /etc/apt/apt.conf.d/docker-clean
+DEBIAN_FRONTEND=noninteractive apt-get -q "${o[@]}" update
+DEBIAN_FRONTEND=noninteractive apt-get -q -y "${o[@]}" install --no-install-recommends python3
+
+step "2. negative check: a wrong root digest is refused"
+if python3 -I "$tools/verify_kit.py" --kit "$kit" --expect-root "$(printf '0%.0s' {1..64})" >/tmp/neg.txt 2>&1; then
+    echo "verifier accepted a wrong root digest"; exit 1
+fi
+tail -1 /tmp/neg.txt
+
+step "3. install-offline.sh: simulate, then apply ($groups)"
+bash "$tools/install-offline.sh" --kit "$kit" --expect-root "$root" --groups "$groups"
+bash "$tools/install-offline.sh" --kit "$kit" --expect-root "$root" --groups "$groups" --apply
+
+step "4. re-run is idempotent"
+bash "$tools/install-offline.sh" --kit "$kit" --expect-root "$root" --groups "$groups" --apply >/tmp/rerun.log 2>&1 \
+    || { tail -40 /tmp/rerun.log; exit 1; }
+grep -E '0 upgraded, 0 newly installed|install-offline: PASS' /tmp/rerun.log
+
+step "5. installed platform"
+dpkg-query -W -f='${Package} ${Version}\n' linuxcnc-uspace linuxcnc-uspace-dev python3 python3-pyqt5 \
+    fonts-jetbrains-mono fonts-inter fonts-dejavu-core mesaflash linux-image-rt-amd64 gh google-chrome-stable 2>&1
+ls /boot | grep -E 'vmlinuz.*rt' || true
+apt-mark showhold
+
+step "6. operator venv from the wheelhouse"
+id operator >/dev/null 2>&1 || useradd -m -s /bin/bash operator
+su - operator -c "bash $tools/install-venv-offline.sh --kit $kit"
+
+step "7. halcompile builds the x-vernier component with the kit toolchain"
+su - operator -c "mkdir -p ~/hc && cp /src/rtcomp/xvernier.comp ~/hc/ && cd ~/hc && halcompile --compile xvernier.comp && ls -l xvernier.so"
+
+step "8. a failed venv build is kept aside, not left in place"
+su - operator -c "mkdir -p ~/badkit/python/wheels && cp $kit/python/requirements-lathe-trixie.txt ~/badkit/python/ && \
+    grep -v numpy $kit/python/requirements-lathe-trixie.hashes.txt > ~/badkit/python/requirements-lathe-trixie.hashes.txt; \
+    if bash $tools/install-venv-offline.sh --kit ~/badkit --venv ~/.venvs/bad; then exit 1; fi; \
+    test ! -e ~/.venvs/bad && ls -d ~/.venvs/bad.failed-*"
+
+echo
+echo "ci-offline-proof: PASS (container evidence only; no realtime, HAL or machine claim)"

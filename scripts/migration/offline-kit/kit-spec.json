@@ -1,0 +1,134 @@
+{
+  "_comment": [
+    "Offline installation kit for the lathe PC's Debian 13 migration (work package 5).",
+    "This file is the reviewed input. build-kit.sh reads it, verify_kit.py checks a built kit against it.",
+    "Fingerprints and digests here are the trust anchors that do not come from the kit itself.",
+    "See docs/migration/offline-kit.md. Lathe only: nothing here is taken from the mill's hardware, network, BIOS or venv."
+  ],
+  "spec_version": 1,
+  "target": {
+    "distribution": "debian",
+    "codename": "trixie",
+    "architecture": "amd64",
+    "python": "3.13",
+    "linuxcnc_version": "1:2.9.10"
+  },
+  "debian": {
+    "_comment": "Debian indexes are verified against the TARGET's own /usr/share/keyrings/debian-archive-keyring.pgp, not a key shipped in the kit.",
+    "mirror": "https://deb.debian.org/debian",
+    "security_mirror": "https://security.debian.org/debian-security",
+    "suites": ["trixie", "trixie-updates", "trixie-security"],
+    "components": ["main", "contrib", "non-free", "non-free-firmware"]
+  },
+  "third_party": {
+    "linuxcnc": {
+      "_comment": "Key, pin and both 2.9.10 debs are the ones vetted in Mach3-to-LinuxCNC commissioning/pc (added in 599eec4, unchanged at 1e15609). Only these four files are taken from that repository, each by digest.",
+      "uri": "https://www.linuxcnc.org/",
+      "suite": "trixie",
+      "components": ["base", "2.9-uspace"],
+      "keyring": "linuxcnc-archive-2025.gpg",
+      "fingerprints": ["0CE3E44425B11F871BBCC6F5E43B5A8E78CC2927"],
+      "mill_repo": {
+        "url": "https://github.com/jacob-cnc/Mach3-to-LinuxCNC",
+        "commit": "1e15609bfe3d24906d9ae0d87cba065366b9018d",
+        "files": {
+          "commissioning/pc/files/linuxcnc-archive-2025.gpg": "5abf58b88c066b1721ace775b2b240f2ec4877c2894dd9a182d9558555365750",
+          "commissioning/pc/linuxcnc-2.9.10/linuxcnc-uspace_2.9.10_amd64.deb": "8c71102765ca0df4d4e7b0a342848195f51f2d713e434500ff09c1a324f9d771",
+          "commissioning/pc/linuxcnc-2.9.10/linuxcnc-uspace-dev_2.9.10_amd64.deb": "21185f7ce02bf59dfe6ace4b064f6787d41b184f902444c2d96aa89f010af50d"
+        }
+      },
+      "expected_debs": {
+        "linuxcnc-uspace_1:2.9.10_amd64": "8c71102765ca0df4d4e7b0a342848195f51f2d713e434500ff09c1a324f9d771",
+        "linuxcnc-uspace-dev_1:2.9.10_amd64": "21185f7ce02bf59dfe6ace4b064f6787d41b184f902444c2d96aa89f010af50d",
+        "linuxcnc-doc-en_1:2.9.10_all": "d34c81bcafa1588bcb53c94e74f9d9bf00c7121b17c33f420a8707fc73f6f2ad"
+      }
+    },
+    "google-chrome": {
+      "_comment": "Kept by owner decision D5. Fingerprint from https://www.google.com/linuxrepositories/ (EB4C... is the active primary; 4CCA... is listed obsolete and is refused).",
+      "uri": "https://dl.google.com/linux/chrome/deb/",
+      "suite": "stable",
+      "components": ["main"],
+      "key_url": "https://dl.google.com/linux/linux_signing_key.pub",
+      "keyring": "google-chrome.gpg",
+      "fingerprints": ["EB4C1BFD4F042F6DDDCCEC917721F63BD38B4796"]
+    },
+    "github-cli": {
+      "_comment": "Kept (the Gate's gh). The 2C61... key expired 2026-09-05 and 7F38... replaced it (cli/cli#13118). A keyring copied from the Bookworm lathe may hold only the expired key: do not carry it forward.",
+      "uri": "https://cli.github.com/packages",
+      "suite": "stable",
+      "components": ["main"],
+      "key_url": "https://cli.github.com/packages/githubcli-archive-keyring.gpg",
+      "keyring": "githubcli-archive-keyring.gpg",
+      "fingerprints": ["7F38BBB59D064DBCB3D84D725612B36462313325", "2C6106201985B60E6C7AC87323F3D4EA75716059"],
+      "require_fingerprints": ["7F38BBB59D064DBCB3D84D725612B36462313325"]
+    }
+  },
+  "package_groups": {
+    "core": {
+      "_comment": "procedure.md phases 3.1, 3.3, 4 and 5, plus what set-cpu-performance.sh calls (tc: iproute2, chrt: util-linux, pgrep/ps: procps) and sqv for the kit's own verification.",
+      "install_by_default": true,
+      "packages": [
+        "linux-image-rt-amd64", "linux-headers-rt-amd64",
+        "linuxcnc-uspace=1:2.9.10", "linuxcnc-uspace-dev=1:2.9.10",
+        "build-essential",
+        "mesaflash",
+        "python3", "python3-pip", "python3-pyqt5", "python3-venv",
+        "fonts-jetbrains-mono", "fonts-inter", "fonts-dejavu-core",
+        "fontconfig", "libgl1", "libegl1", "libglu1-mesa", "libxkbcommon0", "libxrender1", "libxext6", "libsm6", "libice6", "libx11-6",
+        "openssh-server", "git",
+        "ca-certificates", "gnupg", "iproute2", "procps", "util-linux", "sqv"
+      ]
+    },
+    "third-party": {
+      "_comment": "Owner decisions D5 (Chrome kept, VS Code dropped) and the Gate's gh. mesact is dropped (D4) and is not here.",
+      "install_by_default": true,
+      "packages": ["google-chrome-stable", "gh"]
+    },
+    "linuxcnc-docs": {
+      "install_by_default": false,
+      "packages": ["linuxcnc-doc-en=1:2.9.10"]
+    },
+    "firmware": {
+      "_comment": "Lathe hardware: Intel N150 GPU 8086:46d4 (machine-state.md) and the r8169 Mesa NIC (set-cpu-performance.sh). The Debian 13 installer normally installs what it detects; these are here so a missing one does not need a network.",
+      "install_by_default": false,
+      "packages": ["firmware-realtek", "firmware-intel-graphics", "firmware-misc-nonfree", "intel-microcode"]
+    },
+    "desktop": {
+      "_comment": "A netinst install made WITHOUT a network has no desktop. This group lets the kit add Xfce + LightDM afterwards (procedure.md phase 2 table). Not needed if the installer had the shop LAN.",
+      "install_by_default": false,
+      "packages": ["task-xfce-desktop", "lightdm"]
+    },
+    "latency-tools": {
+      "_comment": "PROPOSAL pending the WP7 latency protocol: cyclictest and a load generator. LinuxCNC's own latency-histogram / latency-test come with linuxcnc-uspace.",
+      "install_by_default": false,
+      "packages": ["rt-tests", "stress-ng"]
+    }
+  },
+  "python": {
+    "lock": "requirements-lathe-trixie.txt",
+    "lock_pin_count": 61,
+    "only_binary": true,
+    "index": "https://pypi.org"
+  },
+  "repo_files": {
+    "_comment": "Copied into the kit as reference material, with digests. The installer still takes the tuning script and unit from the approved D2 checkout (procedure.md 3.3); compare against these.",
+    "files": [
+      "requirements-lathe-trixie.txt",
+      "set-cpu-performance.sh",
+      "cpu-performance.service",
+      "rtcomp/xvernier.comp",
+      "docs/migration/README.md",
+      "docs/migration/procedure.md",
+      "docs/migration/blockers.md",
+      "docs/migration/readiness.md",
+      "docs/migration/versions.md",
+      "docs/migration/venv.md",
+      "docs/migration/network.md",
+      "docs/migration/machine-state.md",
+      "docs/migration/upstream.md",
+      "docs/migration/offline-kit.md",
+      "docs/context/machine-facts.md",
+      "docs/context/pitfalls.md"
+    ]
+  }
+}

@@ -1,0 +1,122 @@
+# offline-kit: builds the lathe's Debian 13 offline installation kit and proves
+# it installs on a clean Debian 13 container with NO network (work package 5).
+#
+# A green run means: every package and wheel needed is in the kit, each traces
+# to a signed upstream index or PyPI's published digest, and the installer,
+# verifier and venv installer work end to end offline. It does NOT mean
+# anything about the realtime kernel, latency, HAL, Mesa or the machine: a
+# container runs the runner's kernel. See docs/migration/offline-kit.md.
+#
+# Run it by hand with upload_kit=true to get a kit for the migration day; the
+# job summary prints the root digest to record with it.
+name: offline-kit
+
+on:
+  workflow_dispatch:
+    inputs:
+      upload_kit:
+        description: "Upload the whole kit as an artifact (about 2 GB)"
+        type: boolean
+        default: false
+      groups:
+        description: "Package groups the offline proof installs"
+        type: string
+        default: "core,third-party,linuxcnc-docs,firmware,latency-tools,desktop"
+  push:
+    branches: ["claude/project-thread-t50w73"]
+    paths:
+      - "scripts/migration/offline-kit/**"
+      - "tests/offline_kit/**"
+      - "requirements-lathe-trixie.txt"
+      - ".github/workflows/offline-kit.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: offline-kit-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verifier-tests:
+    runs-on: ubuntu-latest
+    container: python:3.13-trixie   # Debian 13 userland: sqv and gpg as on the target
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Synthetic-fixture tests (missing, damaged, unreadable, resealed, wrongly signed)
+        run: |
+          python3 -m pip install -q pytest
+          useradd -m tester
+          cp -r "$GITHUB_WORKSPACE" /home/tester/src && chown -R tester /home/tester/src
+          su tester -c "cd /home/tester/src && python3 -m pytest -q -p no:cacheprovider --noconftest tests/offline_kit"
+
+  build-and-prove:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    env:
+      GROUPS: ${{ inputs.groups || 'core,third-party,linuxcnc-docs,firmware,latency-tools,desktop' }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
+      - name: Mill repository at the pinned commit (only the LinuxCNC key and debs are read)
+        run: |
+          commit=$(python3 -c 'import json;print(json.load(open("scripts/migration/offline-kit/kit-spec.json"))["third_party"]["linuxcnc"]["mill_repo"]["commit"])')
+          git init -q "$RUNNER_TEMP/mill"
+          git -C "$RUNNER_TEMP/mill" fetch -q --depth 1 https://github.com/jacob-cnc/Mach3-to-LinuxCNC "$commit"
+          git -C "$RUNNER_TEMP/mill" checkout -q FETCH_HEAD
+          git -C "$RUNNER_TEMP/mill" rev-parse HEAD
+      - name: Build the kit (disposable debian:trixie container, network on)
+        run: scripts/migration/offline-kit/build-kit.sh "$RUNNER_TEMP/out" "$RUNNER_TEMP/mill"
+      - name: Offline proof (clean debian:trixie, --network none)
+        run: |
+          root=$(cat "$RUNNER_TEMP/out/kit.ROOT-DIGEST")
+          docker run --rm --network none \
+            -v "$RUNNER_TEMP/out/kit:/kit:ro" -v "$GITHUB_WORKSPACE:/src:ro" \
+            debian:trixie bash /src/scripts/migration/offline-kit/ci-offline-proof.sh "$root" "$GROUPS" \
+            2>&1 | tee "$RUNNER_TEMP/out/offline-proof.log"
+          test "${PIPESTATUS[0]}" = 0
+      - name: Summary
+        if: always()
+        run: |
+          out="$RUNNER_TEMP/out"
+          {
+            echo "## Offline kit"
+            echo
+            if [ -f "$out/kit.ROOT-DIGEST" ]; then
+              echo "Root digest (sha256 of SHA256SUMS): \`$(cat "$out/kit.ROOT-DIGEST")\`"
+              echo
+              echo "Size: $(du -sh "$out/kit" | cut -f1)"
+              echo
+              echo '```json'
+              python3 -c 'import json,sys;d=json.load(open(sys.argv[1]));[d.pop(k) for k in ("groups","apt_releases")];print(json.dumps(d,indent=1))' "$out/kit/KIT-INFO.json"
+              echo '```'
+            else
+              echo "Kit build did not complete."
+            fi
+            echo
+            echo "Offline proof: $(tail -1 "$out/offline-proof.log" 2>/dev/null || echo 'not run')"
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload manifest and logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: offline-kit-evidence
+          if-no-files-found: warn
+          path: |
+            ${{ runner.temp }}/out/kit.ROOT-DIGEST
+            ${{ runner.temp }}/out/kit/KIT-INFO.json
+            ${{ runner.temp }}/out/kit/MANIFEST.json
+            ${{ runner.temp }}/out/kit/SHA256SUMS
+            ${{ runner.temp }}/out/offline-proof.log
+      - name: Upload the kit
+        if: ${{ success() && inputs.upload_kit }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: offline-kit
+          path: ${{ runner.temp }}/out/kit
+          retention-days: 30
+          compression-level: 0

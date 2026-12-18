@@ -1,0 +1,109 @@
+# Offline installation kit · work package 5
+
+**Status, 18 December 2026: tooling and CI proof in review. Nothing here has run on the lathe.**
+The kit cuts the network out of phases 3 to 6 of the [procedure](procedure.md):
+the Debian packages, LinuxCNC 2.9.10, Chrome, gh and the 61 Python wheels all
+come from one verified directory on external media. It changes no step's
+intent and no owner decision. D2 is still deferred, and nothing here selects a
+deployment commit.
+
+## What is in a kit
+
+| Path | Contents | Provenance checked by `verify_kit.py` |
+|---|---|---|
+| `apt/repo/pool/*.deb`, `apt/repo/Packages` | Full dependency closure of every package group, resolved against an **empty** dpkg status | Each local stanza equals a stanza in a signed upstream `Packages`, except `Filename`; the file's SHA-256 and size match it |
+| `provenance/apt-lists/` | The signed `InRelease` and `Packages` files apt used | `InRelease` verified with `sqv`: Debian's against the **target's own** `debian-archive-keyring.pgp`, third-party ones against keyrings whose fingerprints are in this checkout's spec. `Packages` digest must appear in a verified `InRelease` |
+| `apt/keyrings/` | LinuxCNC 2025, Google, GitHub CLI | Primary-key fingerprints parsed without gpg and compared with [`kit-spec.json`](../../scripts/migration/offline-kit/kit-spec.json). Any extra key fails |
+| `apt/config/` | LinuxCNC 2.9.10 pin, `.sources` for the three third-party archives | Installed for later online use. The offline run does not use them |
+| `python/wheels/`, `python/*.hashes.txt` | One binary wheel per pin, `--require-hashes` lock | Wheel SHA-256 = hashed lock = digest PyPI published for that filename (saved JSON). PyPI signs nothing, so this rests on TLS at build time |
+| `reference/` | Migration docs, tuning script and unit, `xvernier.comp`, the lock | Reading copies only. Install from the approved checkout |
+| `KIT-INFO.json`, `MANIFEST.json`, `SHA256SUMS` | Build metadata, per-file inventory, checksums | **Root digest** = SHA-256 of `SHA256SUMS`, recorded outside the kit |
+
+LinuxCNC 2.9.10 is checked twice. It must be signed by the LinuxCNC key, and
+its digest must equal the copy vetted in Mach3-to-LinuxCNC (`599eec4`, unchanged
+at `1e15609`). Only the key and those two `.deb` files come from the mill
+repository. Its BIOS, network, tuning values and venv stay with the mill.
+
+### Package groups
+
+Defined in [`kit-spec.json`](../../scripts/migration/offline-kit/kit-spec.json). The installer takes `default_groups` unless `--groups` is given.
+
+| Group | Default | Why |
+|---|---|---|
+| `core` | yes | Phases 3.1, 3.3, 4, 5: RT kernel metapackage and headers, LinuxCNC 2.9.10 and `-dev`, `build-essential` for `halcompile`, `mesaflash`, Python 3.13 / PyQt5 / venv, fonts, GL libs, `openssh-server`, `git`, the tools `set-cpu-performance.sh` calls, `sqv` |
+| `third-party` | yes | `google-chrome-stable`, `gh` (D5). No VS Code, no `mesact` (D4) |
+| `linuxcnc-docs` | no | `linuxcnc-doc-en` 2.9.10 |
+| `firmware` | no | Realtek NIC, Intel graphics, microcode, if the installer missed one |
+| `desktop` | no | Xfce + LightDM, for a netinst done **without** a network, which installs no desktop |
+| `latency-tools` | no | `rt-tests`, `stress-ng`. **Proposal** pending the WP7 latency protocol |
+
+## Building a kit
+
+On any Linux host with Docker and network access. **Never on the lathe.**
+
+~~~sh
+git clone https://github.com/jacob-cnc/Mach3-to-LinuxCNC mill
+git -C mill checkout 1e15609bfe3d24906d9ae0d87cba065366b9018d
+scripts/migration/offline-kit/build-kit.sh /path/to/out mill
+cat /path/to/out/kit.ROOT-DIGEST
+~~~
+
+Or run the `offline-kit` workflow by hand with `upload_kit` set. The job
+summary prints the root digest. Record it in the readiness sign-off record and
+on the PR. **That record, not the kit, is the anchor.** Build within a few days
+of the migration so security updates are current. `KIT-INFO.json` keeps each
+index's `Date`.
+
+## Using it on the migrated PC
+
+From the approved checkout, after phase 3.3 has restored it. The scripts
+inside the kit are reading copies.
+
+~~~sh
+KIT=/media/jacob/KIT/kit ROOT=<recorded root digest>
+sudo scripts/migration/offline-kit/install-offline.sh --kit "$KIT" --expect-root "$ROOT"           # verify + simulate
+sudo scripts/migration/offline-kit/install-offline.sh --kit "$KIT" --expect-root "$ROOT" --apply   # install
+scripts/migration/offline-kit/install-venv-offline.sh --kit "$KIT"                                 # as jacob, phase 6.2
+~~~
+
+`install-offline.sh` refuses to run while LinuxCNC runs, on anything but Debian 13 amd64,
+with an unfinished dpkg state, and on a kit that fails anchored verification. It
+points apt at the kit **only**, with its own source list and list directory, then checks:
+
+- `dpkg --audit` is empty;
+- no packages are held;
+- every requested package is `install ok installed`;
+- `linuxcnc-uspace` is exactly `1:2.9.10`;
+- `linuxcnc`, `hal`, `_hal` and `PyQt5.QtCore` load from `/usr/lib/python3/dist-packages`.
+
+It does not touch GRUB, NetworkManager, the tuning service, the checkout or
+machine data. Re-running it is safe. `install-venv-offline.sh` follows phase
+6.2 with `pip --no-index --require-hashes --only-binary`. It refuses an existing
+venv and renames a failed one to `.failed-<time>`.
+
+## What the CI proof establishes, and what it does not
+
+The `offline-kit` workflow builds a kit, then installs it in a fresh
+`debian:trixie` container started with `--network none` by running the
+installer, the venv installer and `halcompile --compile rtcomp/xvernier.comp`.
+It also shows that a wrong root digest is refused, that a re-run is idempotent,
+and that a failed venv build is set aside. Synthetic-fixture tests cover kits
+that are missing, damaged, unreadable, incomplete, resealed after tampering, or
+signed by the wrong key.
+
+A container shares the runner's kernel. **The proof says nothing about the
+6.12 PREEMPT_RT kernel booting, latency, HAL, the Mesa link, the display or the
+machine.** It is not machine qualification. One step exists only in the
+container: `debian:trixie` has no `python3`, so the proof installs it from the
+kit after the root-digest check. A real Debian 13 install has `python3`.
+
+## Open points
+
+- **Netinst needs a network for the desktop.** Without the shop LAN at phase 2,
+  Debian installs no Xfce. Either give the installer the LAN, or install the
+  `desktop` group from the kit afterwards. Owner's choice; the kit supports both.
+- **GitHub CLI key rotation.** The `2C61…6059` key expired on 5 September 2026
+  ([cli/cli#13118](https://github.com/cli/cli/issues/13118)). The kit requires
+  `7F38…3325`. Do not restore the Bookworm PC's `githubcli-archive-keyring.gpg`.
+- **Kit storage.** About 2 GB. Keep it with the rollback image, offline, and
+  never commit it. It contains only public packages, so there is no secret in it.
