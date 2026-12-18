@@ -27,7 +27,9 @@ setup)
         qemu-system-x86 qemu-utils ovmf cloud-image-utils xorriso socat cpio gnupg e2fsprogs netpbm >/dev/null
     echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
         | sudo tee /etc/udev/rules.d/99-kvm4all.rules >/dev/null
-    sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+    sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm && sudo udevadm settle || true
+    { ls -l /dev/kvm; grep -m1 -o -E 'vmx|svm' /proc/cpuinfo; lsmod | grep kvm; } 2>&1 | tee "$EV/kvm.txt" || true
+    [ -e /dev/kvm ] && [ ! -w /dev/kvm ] && sudo chmod 666 /dev/kvm
     test -w /dev/kvm || die "no usable /dev/kvm on this runner"
     sudo modprobe nbd max_part=8
     ssh-keygen -q -t ed25519 -N '' -f "$SSHKEY"
