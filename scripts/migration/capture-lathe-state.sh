@@ -1,9 +1,9 @@
 #!/bin/bash
 # capture-lathe-state.sh - read the lathe PC's state into one tarball.
 #
-# Phase 1 of docs/migration/procedure.md. It READS ONLY: no package, service,
-# file or setting on this machine is changed, and nothing is deleted. Safe to
-# run at any time, with LinuxCNC up or down.
+# Phase 1 of docs/migration/procedure.md. Run as the normal operator after
+# LinuxCNC shutdown. No machine settings are changed. sudo reads only the
+# saved NetworkManager Ethernet profiles. Treat the archive as confidential.
 #
 # It does NOT replace the full-disk image. The image is the rollback; this is the
 # record that tells you what to put back and in what state you found it.
@@ -15,16 +15,21 @@
 # are about to overwrite.
 
 set -u
+umask 077
+if (( EUID == 0 )); then
+    echo "Run as the operator, without sudo on the script." >&2
+    exit 1
+fi
 
 OUT_DIR="${1:-$PWD}"
 STAMP="$(date +%Y-%m-%d-%H%M%S)"
-WORK="$(mktemp -d)"
+WORK="$(mktemp -d)" || exit 1
 DEST="$WORK/lathe-state-$STAMP"
 CONFIG_DIR="${CONFIG_DIR:-$HOME/linuxcnc/configs/industry-cam}"
 
 trap 'rm -rf "$WORK"' EXIT
 
-mkdir -p "$DEST"/{system,config,home,evidence}
+mkdir -p "$DEST"/{system,config,home,evidence} || exit 1
 
 say() { printf '%s\n' "$*"; }
 grab() {  # grab <source> <destination-subdir>  - copies if it exists, notes if not
@@ -39,6 +44,86 @@ grab() {  # grab <source> <destination-subdir>  - copies if it exists, notes if 
 say "Capturing lathe PC state -> $DEST"
 
 # ---------------------------------------------------------------- system facts
+# Capture saved settings even when the Mesa cable is disconnected. NetworkManager
+# may hide secret values in nmcli output, so also preserve the exact wired files.
+capture_network() {
+    local net="$DEST/network" uuid type file name dev method addresses
+    local mesa=0 shop=0 ports=0
+    local LC_ALL=C
+    export LC_ALL
+    mkdir -p "$net/keyfiles" "$net/profiles" "$net/ports" || return 1
+
+    nmcli -t -e no -f UUID,TYPE,FILENAME connection show > "$WORK/connections" || return 1
+    while IFS=: read -r uuid type file; do
+        case "$type" in ethernet|802-3-ethernet) ;; *) continue ;; esac
+        name=${file##*/}
+        if [[ ! "$uuid" =~ ^[[:xdigit:]-]{36}$ || -z "$name" || "$name" == .* ||
+              "$file" != "/etc/NetworkManager/system-connections/$name" ||
+              -e "$net/keyfiles/$name" ]]; then
+            say "Cannot identify a unique persistent Ethernet keyfile for $uuid" >&2
+            return 1
+        fi
+        say "  + Ethernet profile $uuid ($name)"
+        nmcli -m multiline connection show uuid "$uuid" > "$net/profiles/$uuid.txt" || return 1
+        [[ -s "$net/profiles/$uuid.txt" ]] || return 1
+        method=$(nmcli -g ipv4.method connection show uuid "$uuid") || return 1
+        addresses=$(nmcli -g ipv4.addresses connection show uuid "$uuid") || return 1
+        if [[ "$method" == manual && "$addresses" == *192.168.1.1/24* ]]; then
+            mesa=1
+        elif [[ "$method" == auto ]]; then
+            shop=1
+        fi
+        # Only the fixed, validated keyfile read needs privilege. Keep the
+        # caller's HOME, git context, temporary files and output unprivileged.
+        sudo /usr/bin/cat -- "$file" > "$net/keyfiles/$name" || return 1
+        if ! grep -Fxiq -- "uuid=$uuid" "$net/keyfiles/$name"; then
+            say "Missing or mismatched UUID in $name. Compare with NetworkManager." >&2
+            return 1
+        fi
+        printf '%s\t%s\t%s\n' "$uuid" "$method" "$file" >> "$net/profile-map.tsv" || return 1
+    done < "$WORK/connections"
+    if (( !mesa || !shop )); then
+        say "Missing expected Mesa static address or shop DHCP profile. Review saved settings." >&2
+        return 1
+    fi
+
+    nmcli -t -e no -f TYPE,DEVICE device status > "$WORK/devices" || return 1
+    while IFS=: read -r type dev; do
+        [[ "$type" == ethernet ]] || continue
+        [[ "$dev" =~ ^[a-zA-Z0-9_.-]+$ ]] || return 1
+        nmcli device show "$dev" > "$net/ports/$dev.txt" || return 1
+        ip -details link show dev "$dev" >> "$net/ports/$dev.txt" || return 1
+        grep -q 'link/ether ' "$net/ports/$dev.txt" || return 1
+        ports=$((ports + 1))
+        {
+            ethtool -i "$dev" || echo "WARNING: driver query unavailable"
+            ethtool -P "$dev" || echo "WARNING: permanent MAC unavailable"
+            ethtool -k "$dev" || echo "WARNING: offload query unavailable"
+            tc -s qdisc show dev "$dev" || echo "WARNING: qdisc unavailable"
+            echo "Threaded NAPI:"
+            cat "/sys/class/net/$dev/threaded" || echo "WARNING: threaded flag unavailable"
+        } >> "$net/ports/$dev.txt" 2>&1 || return 1
+    done < "$WORK/devices"
+    if (( ports < 2 )); then
+        say "Expected both wired interfaces. Found $ports." >&2
+        return 1
+    fi
+    ps -e -o pid,cls,rtprio,comm | awk 'NR == 1 || $4 ~ /^(napi|irq)[/]/' \
+        > "$net/receive-threads.txt" || return 1
+    ip -br address > "$net/addresses.txt" || return 1
+    ip route show table all > "$net/routes.txt" || return 1
+    (cd "$net" && sha256sum keyfiles/* > SHA256SUMS) || return 1
+    if grep -q 'WARNING:' "$net"/ports/*.txt; then
+        say "WARNING: incomplete optional NIC diagnostics. Review network/ports/ before reinstall." >&2
+    fi
+}
+
+say "Capturing saved Ethernet settings. sudo may prompt for keyfile access."
+if ! capture_network; then
+    say "FAILED network capture. No archive created. Do not proceed with migration." >&2
+    exit 1
+fi
+
 say "[1/5] System facts"
 {
     echo "# Captured $(date -Is) on $(hostname)"
@@ -178,12 +263,13 @@ cp "$0" "$DEST/" 2>/dev/null
 } > "$DEST/MANIFEST.txt"
 
 TARBALL="$OUT_DIR/lathe-state-$STAMP.tar.gz"
-if tar -czf "$TARBALL" -C "$WORK" "lathe-state-$STAMP"; then
+# Do not overwrite an earlier archive or follow an existing output symlink.
+if (set -C; tar -czf - -C "$WORK" "lathe-state-$STAMP" > "$TARBALL"); then
     say
     say "Wrote $TARBALL ($(du -h "$TARBALL" | cut -f1))"
     say "SHA-256: $(sha256sum "$TARBALL" | cut -d' ' -f1)"
     say
-    say "COPY IT OFF THIS MACHINE. It is on the disk you are about to overwrite."
+    say "PRIVATE: contains network keyfiles. Verify the off-machine copy before reinstall."
     say "It is NOT the rollback - the full-disk image is. See docs/migration/procedure.md."
 else
     say "FAILED to write $TARBALL" >&2

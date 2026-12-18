@@ -1,17 +1,13 @@
 # Lathe PC migration procedure
 
 Read [README.md](README.md) and [blockers.md](blockers.md) first. **Nothing here
-has been run.** The commands are written to be executed in order, by the owner
+has been run.** These steps require review and execution by the owner
 at the machine, with the Gate present for the verification phases.
 
 Two standing rules for the whole procedure:
 
-- **Machine startup stays inhibited until phase 7 signs off.** No motion, no
-  program run, no homing, until the machine checks pass and the owner says so.
-- **`sudo` on this PC needs a password and an agent's `!` prefix has no tty.**
-  Root commands an agent issues go through `pkexec` with `DISPLAY=:0.0`, which
-  puts the polkit dialog on the shop monitor. Commands the *owner* types are
-  plain `sudo`. The commands below are written as `sudo`.
+- **Keep physical motion inhibited throughout.** No enabling drives, homing, live program execution or motion during this procedure. Controller software startup in phase 7 requires owner-confirmed independent isolation.
+- The owner reviews privileged commands locally. Set MILL_REPO to the verified local mill source path before phase 4.
 
 ---
 
@@ -27,15 +23,14 @@ is cleared. In short:
 2. **PRs #58 → #60 → #62 → #63 are merged.** build123d 0.11 is not optional:
    the dependency closure forces it, and without those four the suite fails 54
    tests on the new platform. They are software-verified only — no machine test,
-   and no CI until a workflow reaches `main`.
+   and no standing CI on `main`.
 3. **`tests/test_runtime_env.py` and `requirements-lathe.txt` have a plan**, so
    the first post-migration test run is read as signal and not as 30 known
    failures.
 4. **A full-disk image tool is on hand.** The Debian 13 netinst USB cannot image
    a disk; see phase 1.
 
-Record the commit the migrated machine will come back on. It is a deliberate
-choice, not "whatever was checked out".
+Complete [readiness.md](readiness.md). Record the full D2 SHA, D3 disposition and the B4 CI decision. Test a clean install with the reviewed lock. Stage the reviewed capture script separately because the live branch can predate it. Preserve an offline copy of the approved source, reviewed mill assets and installer verification files before phase 1.
 
 ---
 
@@ -43,17 +38,17 @@ choice, not "whatever was checked out".
 
 ### 1.1 Capture the state
 
-~~~sh
-cd ~/linuxcnc/configs/industry-cam
-scripts/migration/capture-lathe-state.sh /media/jacob/<EXTERNAL>
+Read [Network backup and restore](network.md) first. Use a local terminal as jacob. The script calls sudo for each saved wired keyfile. Never run the entire capture under sudo. Use private, encrypted external storage.
+
+After a normal LinuxCNC shutdown, verify the config path and the external mount. Run the staged script as jacob with explicit paths. The variables below refer to verified absolute paths.
+
+~~~bash
+CONFIG_DIR="$HOME/linuxcnc/configs/industry-cam" bash "${CAPTURE_SCRIPT:?}" "${EXTERNAL_DIR:?}"
 ~~~
 
-Read-only. It writes one timestamped tarball with the system facts, package
-state, boot arguments, apt sources, udev rules, enabled units, the unowned HAL
-modules, the `pip --user` freeze, the machine-state files, the live checkout's
-git state **including untracked files**, and the home-directory files. Copy it
-off the machine. See [machine-state.md](machine-state.md) for what it collects
-and why each item matters.
+Extract into an empty directory on separate storage. Check the [backup inventory](readiness.md) against the live files. Stop on omissions, unreadable files, unexplained differences or an incomplete baseline.
+
+Run the [network verification](network.md) on the extracted copy. Require both profile UUIDs, matching keyfile hashes, and two identified Ethernet ports. Investigate warnings before imaging.
 
 ### 1.2 Commit or carry the tool table deliberately
 
@@ -69,25 +64,11 @@ There is **no separate `/home` partition**: `sda2` is root and home together, so
 the install destroys the home directory. The image is what makes a failed
 migration a restore instead of a rebuild.
 
-The Debian 13 netinst USB **is not an imaging tool** and the system cannot image
-its own mounted root. Boot a live environment (Clonezilla, or a Debian live
-image) and write a full-disk image of `sda` to external media.
+Use separate live imaging media and external storage. Follow the [Clonezilla whole-disk guide](https://clonezilla.org/show-live-doc-content.php?topic=clonezilla-live/doc/01_Save_disk_image). Identify source, installer and destination by model, serial and size each boot. The internal KingFast was 476.9 GiB. Device letters can change. Keep its partitions unmounted during imaging.
 
-~~~sh
-# From the live environment, NOT from the installed system.
-lsblk -o NAME,SIZE,MODEL,SERIAL        # confirm which disk is the 476.9G KingFast
-sudo dd if=/dev/sda bs=64M status=progress conv=fsync | gzip -1 \
-    > /media/<external>/lathe-sda-$(date +%F).img.gz
-sha256sum /media/<external>/lathe-sda-*.img.gz | tee /media/<external>/lathe-sda-*.sha256
-~~~
+Save the whole disk including EFI and partition metadata. Check the imaging log and run image verification from external storage. Record checksums, device IDs, recovery media and restore procedure. Confirm the recovery environment can open the image and identify the intended restore target. Prefer a restore rehearsal on a spare disk. Stop before partitioning if recovery is uncertain. Disconnect backup storage during installation.
 
-Verify the image can be read back before going on. Note its date and this
-folder's commit in the session note.
-
-> **Direction matters.** For *writing the installer USB*, `/dev/sda` is the
-> internal disk and must never be the target. For *this* step `sda` is the
-> source. In phase 2 the installer's target **is** the internal disk. Confirm
-> `lsblk` output at each step rather than trusting a remembered letter.
+On failure, keep motion inhibited and preserve logs separately. With owner authorization, boot recovery media, recheck identities and restore the verified original whole-disk image to the confirmed internal disk. Recheck boot, network, live state and safety controls before any separate return-to-service decision.
 
 ---
 
@@ -108,7 +89,7 @@ Match the existing build so nothing else becomes a variable:
 | Partitioning | Guided, whole disk: ~512 MB EFI, root ext4, ~1 GB swap | Same shape as today |
 | Desktop | **Xfce with LightDM.** Not GNOME. | Light enough to stay out of the servo thread |
 | Sources | All components (`main contrib non-free non-free-firmware`) | Intel firmware lives in `non-free-firmware` |
-| Network | Shop LAN on one port; the Mesa port is configured in phase 6 | |
+| Network | Shop LAN on one port; the Mesa port is configured in phase 3.3 | |
 
 Do **not** add any third-party apt source during the install.
 
@@ -144,15 +125,15 @@ These are the lathe's own derived values — `isolcpus=2,3` isolates two of the
 N150's four cores. They are **not** a general setting and are wrong for the
 mill's EliteDesk. Reason and evidence: [machine-state.md](machine-state.md).
 
-### 3.3 CPU governor
+### 3.3 Stage the checkout and restore the two network roles
 
-~~~sh
-sudo install -m 0755 set-cpu-performance.sh /usr/local/bin/set-cpu-performance.sh
-sudo install -m 0644 cpu-performance.service /etc/systemd/system/
-sudo systemctl daemon-reload && sudo systemctl enable --now cpu-performance.service
-~~~
+Install git, ca-certificates, gnupg, iproute2, procps and util-linux. Restore the reviewed source from the offline copy into `~/linuxcnc/configs/industry-cam`. From that directory verify `git rev-parse HEAD` equals D2 and `git status --porcelain` is empty. Confirm the service, script, component and reviewed Python lock are available. Stop if anything differs.
 
-(Both files are in the repository root. Read them before installing.)
+Follow the [profile restoration and route checks](network.md) with LinuxCNC stopped. Resolve stale or duplicate profiles before enabling the tuning service.
+
+Match the physical ports and MAC addresses to the pre-image inventory. The [survey](https://github.com/jacob-cnc/Mach3-to-LinuxCNC/blob/42d9847/commissioning/pc/lathe-pc-survey.md) recorded shop DHCP on enp2s0 and a dedicated Mesa interface on enp1s0 with 192.168.1.1/24, no gateway, IPv6 ignored and autoconnect. Restore those roles in NetworkManager. Check `ip route get 192.168.1.121` for the Mesa interface and source, and confirm only the shop interface supplies the default route.
+
+The tuning script hardcodes enp1s0. Stop for review if the name or role changed. The service invokes the checkout script as root. Review its contents and ownership, including writable parent directories, before enabling any privileged service. Resolve an unsafe execution path through a reviewed service change first. After approval install the reviewed unit, reload systemd and enable it. After reboot inspect the unit log, CPU governors, NIC queue discipline and receive thread priorities. A successful unit exit alone is insufficient.
 
 ### 3.4 Reboot, then check the display
 
@@ -181,7 +162,7 @@ mill repository (`commissioning/pc/files/`), rather than re-deriving them:
 
 ~~~sh
 sudo install -d -m 0755 /etc/apt/keyrings
-sudo install -m 0644 <mill-repo>/commissioning/pc/files/linuxcnc-archive-2025.gpg \
+sudo install -m 0644 "${MILL_REPO:?}"/commissioning/pc/files/linuxcnc-archive-2025.gpg \
     /etc/apt/keyrings/linuxcnc-archive-2025.gpg
 gpg --show-keys --with-fingerprint /etc/apt/keyrings/linuxcnc-archive-2025.gpg
 # Must read 0CE3 E444 25B1 1F87 1BBC  C6F5 E43B 5A8E 78CC 2927
@@ -189,7 +170,7 @@ gpg --show-keys --with-fingerprint /etc/apt/keyrings/linuxcnc-archive-2025.gpg
 
 echo "deb [arch=amd64 signed-by=/etc/apt/keyrings/linuxcnc-archive-2025.gpg] https://www.linuxcnc.org/ trixie base 2.9-uspace" \
     | sudo tee /etc/apt/sources.list.d/linuxcnc-uspace.list
-sudo install -m 0644 <mill-repo>/commissioning/pc/files/00-linuxcnc-pin.pref \
+sudo install -m 0644 "${MILL_REPO:?}"/commissioning/pc/files/00-linuxcnc-pin.pref \
     /etc/apt/preferences.d/00-linuxcnc-pin.pref
 sudo apt update
 ~~~
@@ -200,22 +181,22 @@ the simulated transaction before committing to it:
 ~~~sh
 apt-cache policy linuxcnc-uspace linuxcnc-uspace-dev
 apt-get -s install linuxcnc-uspace=1:2.9.10 linuxcnc-uspace-dev=1:2.9.10
-sudo apt install -y linuxcnc-uspace=1:2.9.10 linuxcnc-uspace-dev=1:2.9.10
+sudo apt install linuxcnc-uspace=1:2.9.10 linuxcnc-uspace-dev=1:2.9.10
 ~~~
 
 **Check:**
 
 ~~~sh
 dpkg-query -W -f='${Status} ${Version}\n' linuxcnc-uspace   # install ok installed 1:2.9.10
-/usr/bin/python3 -c 'import linuxcnc, hal; print(linuxcnc.version)'
+/usr/bin/python3 -c 'import linuxcnc, hal; print(linuxcnc.__file__, hal.__file__)'
 ~~~
 
 Both modules must come from `/usr/lib/python3/dist-packages`. CI has already
 shown this exact combination working: LinuxCNC 1:2.9.10 from the trixie suite
 with `linuxcnc` and `hal` importing on Python 3.13.5
-([run 50174026885](https://github.com/jacob-cnc/Industry-CAM-Engine/actions/runs/50174026885)).
+([run 50183262841](https://github.com/jacob-cnc/Industry-CAM-Engine/actions/runs/50183262841)).
 
-### Only two third-party sources carry forward
+### Additional sources alongside the new LinuxCNC archive
 
 Decided by the owner, 2026-12-17. Add these, and nothing else:
 
@@ -237,6 +218,7 @@ uses it to talk to the 7i96s. Table: [machine-state.md](machine-state.md).
 
 ~~~sh
 cd ~/linuxcnc/configs/industry-cam
+sudo apt install build-essential
 sudo halcompile --install rtcomp/xvernier.comp
 ls -l /usr/lib/linuxcnc/modules/xvernier.so
 ~~~
@@ -252,9 +234,9 @@ the INI, so the module is loaded only when the owner enables them.
 ## Phase 5 — Mesa tools, fonts, desktop
 
 ~~~sh
-sudo apt install mesaflash hostmot2-firmware-all          # NOT mesact - dropped
+sudo apt install mesaflash python3-pip python3-pyqt5 python3-venv
 sudo apt install fonts-jetbrains-mono fonts-inter fonts-dejavu-core
-sudo apt install openssh-server git
+sudo apt install fontconfig libgl1 libegl1 libglu1-mesa libxkbcommon0 libxrender1 libxext6 libsm6 libice6 libx11-6
 ~~~
 
 Chrome and `gh` come from their own sources (phase 4). VS Code does not come
@@ -273,20 +255,13 @@ shop-hygiene items (`~/.linuxcncrc`, `~/.axis_preferences`, `~/.axisrc`). Do
 
 ## Phase 6 — The CAM engine and its runtime
 
-### 6.1 The checkout
+### 6.1 Restore state into the verified phase 3.3 checkout
 
-~~~sh
-mkdir -p ~/linuxcnc/configs && cd ~/linuxcnc/configs
-git clone git@github.com:jacob-cnc/Industry-CAM-Engine.git industry-cam
-cd industry-cam && git checkout <the commit chosen in phase 0> && git log --oneline -1
-~~~
-
-Then restore the machine-state files from the tarball over the checkout:
-`industry-cam.var`, `tool.tbl` (the live one — see 1.2), and reconcile
-`industry-cam.ini` rather than overwriting it. `docs/DEPLOYMENT.md` governs this
-step and lists what must be preserved.
+With LinuxCNC down, verify D2 again. Restore the captured `industry-cam.var` and **live** `tool.tbl`. Compare their hashes before first launch. Reconcile INI, HAL, commissioning state and local programs against [the inventory](readiness.md). Record and review every difference. Restore the nine Desktop inputs at their original paths. Keep x-vernier disabled. Review [deployment safeguards](../DEPLOYMENT.md) before any launch.
 
 ### 6.2 Python packages
+
+Proceed with this command only if D3 selects the user site. If a venv is chosen, first qualify the launcher, runner, bindings and environment checks there. Run from the approved checkout.
 
 ~~~sh
 /usr/bin/python3 -m pip install --user --break-system-packages \
@@ -313,20 +288,9 @@ PyQt5 comes from apt, never pip. Confirm:
 /usr/bin/python3 -c 'import build123d, OCP, shapely, pyqtgraph; print("geometry stack ok")'
 ~~~
 
-### 6.3 Repin the environment tests to this machine
+### 6.3 Check the prepared environment tests
 
-Take the versions from **the PC**, not from CI — point releases move.
-
-~~~sh
-/usr/bin/python3 -m pip freeze --user > requirements-lathe-trixie.txt   # regenerate from reality
-~~~
-
-Then update `tests/test_runtime_env.py`: the interpreter assertion (3.11 → 3.13),
-`PYQT_VERSION_STR`, the three font package versions, and point `LOCK` at the
-trixie lock. Thirty of its assertions are expected to fail until this is done —
-that is the to-do list, not a defect. Also update `pyproject.toml`'s mypy
-`python_version` and the header comments in `scripts/run_tests.sh` and
-`requirements-lathe.txt`.
+Keep the reviewed lock intact. Save `/usr/bin/python3 -m pip freeze --user` outside the checkout and compare normalized names, versions and module origins to the lock and apt inventory. Investigate every difference. Verify the approved environment tests already target Python 3.13, apt Qt and fonts, the Trixie lock and the selected D3 path. Do not regenerate expected values from the machine under test.
 
 ### 6.4 Run the suite
 
@@ -338,7 +302,7 @@ scripts/run_tests.sh                       # refuses while LinuxCNC is up
 Expect the suite green and the architecture check at **15 errors** — the same
 baseline as bookworm, confirmed on trixie by both CI runs. CI with the fix stack
 on this platform was **1502 passed, 0 failed, 13 skipped**
-([run 50174179287](https://github.com/jacob-cnc/Industry-CAM-Engine/actions/runs/50174179287));
+([run 50184193012](https://github.com/jacob-cnc/Industry-CAM-Engine/actions/runs/50184193012));
 the machine's own count differs because machine-bound tests skip differently.
 Any *failure* is a finding; investigate it, do not loosen an assertion.
 
@@ -355,26 +319,20 @@ raw output for each line.
 | 7.2 | `apt-mark showhold` | empty |
 | 7.3 | `cpufreq` governor | `performance` on all four cores |
 | 7.4 | `ls /sys/class/drm/` | connectors present; hotplug works |
-| 7.5 | GUI launches at 1920×1080, 96 logical DPI | layout correct, fonts resolve to JetBrains Mono and Inter |
+| 7.5 | Offline GUI launches at 1920×1080, 96 logical DPI | layout correct, fonts resolve to JetBrains Mono and Inter |
 | 7.6 | `latency-histogram` / `latency-test` at idle **and** under heavy CAM load | compare against `~/.latency` = **74097 ns**. A materially worse number stops the migration here. |
-| 7.7 | `ping 192.168.1.121`, `mesaflash --device 7i96s --addr 192.168.1.121 --readhmid` | board answers, 7i85s SSERIAL enumerated, firmware matches `7i96s_7i85sd.bin` |
-| 7.8 | LinuxCNC starts; `dmesg`/`linuxcnc_debug.txt` clean | no HAL load errors, no watchdog bite |
-| 7.9 | E-stop: press and release | latches; Reset required; a watchdog bite also latches |
-| 7.10 | Encoders: move each axis **by hand / MPG at the handwheel**, read the DRO | X and Z count in the right direction and scale (5080 counts/inch) |
-| 7.11 | Spindle encoder: turn by hand | counts |
-| 7.12 | Green / red cycle buttons | start / pause reach the GUI |
-| 7.13 | `scripts/run_tests.sh` with LinuxCNC down | green |
-| 7.14 | Generate the 23-program corpus and diff the G-code | byte-identical to the pre-migration output |
+| 7.7 | Check route and read-only Mesa identification against the pre-image record | 7i96s at 192.168.1.121, pin map consistent. A board report alone cannot verify daughtercard wiring or firmware file identity. |
+| 7.8 | With independent physical inhibition confirmed by the owner, inspect LinuxCNC startup logs and HAL | Correct channel mapping, no load errors or watchdog faults. Stop if isolation is uncertain. |
+| 7.9 | Review E-stop nets and existing approved interlock evidence | Phase 7 grants no reset, enable or fault injection. Defer functional proof to the owner-controlled Gate. |
+| 7.10 | Inspect scale and MPG configuration with no actuation | Match the signed capture including X radius versus displayed diameter. |
+| 7.11 | Inspect spindle encoder assignment | Channel 04, compare scale with the reconciled INI. |
+| 7.12 | Trace cycle input routing statically | No button presses, queued commands or program starts. |
+| 7.13 | Stop LinuxCNC and run the full suite including environment checks | No failures. Account for skips and compare architecture findings individually. |
+| 7.14 | Compare all 23 cases with identical inputs and tool table | Byte-identical G-code, reviewed interpreter results, no missing cases. Investigate any change. |
+| 7.15 | Run the [offline interpreter comparisons](upstream.md) in isolation | Record offset, tool parsing and applicable cycle results. |
+| 7.16 | Review the [HAL and jog changes](upstream.md) | Account for all differences and list deferred functional tests. |
 
-7.14 is the strongest software check available: the fix stack was verified
-byte-identical on the corpus, so a difference here means the machine's
-environment, not the code, changed something.
-
-**Only after 7.1–7.14 pass** does the owner authorise motion, and then the normal
-Gate process applies — the machine checklists on the still-open gate packets, in
-their existing order. The migration does not grant motion.
-
----
+A failed or skipped required check blocks progression. Store the evidence and take the phase 8 image before any powered testing. Only the owner can authorize a separate Gate session for functional interlocks, watchdog response, encoder direction, MPG, cycle controls and subsequent motion. Use the approved commissioning procedure and keep the machine out of production pending sign-off.
 
 ## Phase 8 — Record and image again
 
@@ -390,8 +348,7 @@ their existing order. The migration does not grant motion.
    - `docs/CURRENT_STATE.md` and `docs/RISK_REGISTER.md`;
    - this folder — mark the status, and strike the display workaround if 3.4
      cleared it;
-   - the mill repository's `commissioning/pc/README.md` and
-     `lathe-pc-survey.md`, whose "the lathe still runs Debian 12 and LinuxCNC
-     2.9.6" statements become wrong the moment this finishes.
+- in a separate mill PR, refresh the runtime baseline links and constraints after qualification. Preserve the dated survey as historical evidence and link the new record.
+
 4. Keep `requirements-lathe.txt` and the bookworm `lathe-twin.yml` in git
    history, not deleted: they are the rollback image's matching software.

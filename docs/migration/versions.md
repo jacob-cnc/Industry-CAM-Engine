@@ -32,9 +32,7 @@ The trixie suite carries **2.9.5 through 2.9.10 and nothing newer**. There is no
 July 2026, which is not an appropriate source for a machine controller.
 
 So 2.9.10 is simultaneously the newest available, the mill's pin, and the
-owner's decision. Nothing is left on the table here. What remains is reading the
-2.9.7–2.9.10 changes to know what to watch for in phase 7 —
-[blockers.md](blockers.md) S2.
+owner's decision. See the [upstream review](upstream.md) for what to verify.
 
 ## The numpy trap, found by probing rather than reasoning
 
@@ -60,7 +58,7 @@ with `build123d>=0.14,<0.15` in place of the 0.11 cap:
 
 | Stack | Suite | Layout | Architecture |
 |---|---|---|---|
-| build123d **0.11.1** / OCCT 7.9 ([run 50174179287](https://github.com/jacob-cnc/Industry-CAM-Engine/actions/runs/50174179287)) | **1502 passed, 0 failed** | 36 / 0 | 15 |
+| build123d **0.11.1** / OCCT 7.9 ([run 50184193012](https://github.com/jacob-cnc/Industry-CAM-Engine/actions/runs/50184193012)) | **1502 passed, 0 failed** | 36 / 0 | 15 |
 | build123d **0.14.0** / OCCT 8.0 ([run 50182302665](https://github.com/jacob-cnc/Industry-CAM-Engine/actions/runs/50182302665)) | 989 passed, **513 failed** | 36 / 0 | 15 |
 
 **But 501 of those 513 are a single API rename.** OCP 8.0 dropped the `_s`
@@ -94,7 +92,7 @@ reasons:
 **Scoped and parked**, 2026-12-17, at the owner's direction: issue
 [#66](https://github.com/jacob-cnc/Industry-CAM-Engine/issues/66), labelled
 `rainy-day` and `after-migration`, with the full line-by-line scope in
-[`docs/prompts/ocp8-static-method-rename.md`](../prompts/ocp8-static-method-rename.md)
+[`docs/prompts/ocp8-static-method-rename.md`](https://github.com/jacob-cnc/Industry-CAM-Engine/pull/67)
 on branch `claude/ocp8-rename` (PR #67, document only). Nothing is scheduled; the
 scope exists so picking it up later costs nothing but reading.
 

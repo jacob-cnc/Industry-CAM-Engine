@@ -6,17 +6,18 @@ Debian 12 / Python 3.11 / LinuxCNC 2.9.6 to Debian 13 / Python 3.13 / LinuxCNC
 something different about the lathe PC, this folder is right and that document
 is stale — say so by fixing it, not by working around it.
 
-**Status: not started. Software proven, nothing applied, no machine evidence.**
-The procedure has never been run. Every step below is written, reviewed and
-unexecuted.
+**HOLD · 17 December 2026.** The controller remains on Bookworm according to the latest machine record. No migration or hardware verification has taken place. Start with the [readiness review](readiness.md) and the [LinuxCNC changes](upstream.md).
+
+The owner chose 2.9.10, retained Chrome, gh and mesaflash, and dropped VS Code and mesact. The deployment commit (D2) waits for the Bookworm queue. Python isolation (D3) stays open. Keep the existing rollback installation intact.
 
 | Document | What it covers |
 |---|---|
 | [procedure.md](procedure.md) | The ordered runbook, phase 0 to phase 8, with the commands |
 | [blockers.md](blockers.md) | What must be cleared first, and every open decision |
 | [versions.md](versions.md) | How far each layer goes, where the ceiling is, and the one place the newest version was measured and refused |
+| [Network backup and restore](network.md) | Capture both Ethernet profiles, verify the archive and match the NICs before restoring |
 | [machine-state.md](machine-state.md) | What this PC holds that a reinstall destroys, and what has to be rebuilt |
-| [`requirements-lathe-trixie.txt`](../../requirements-lathe-trixie.txt) | The Python lock the migrated PC installs, proven in CI |
+| [`requirements-lathe-trixie.txt`](../../requirements-lathe-trixie.txt) | Candidate lock from CI, pending a clean installation check |
 
 ## This is a migration, not a commissioning
 
@@ -79,9 +80,7 @@ importing on Python 3.13.5:
 | [50183262841](https://github.com/jacob-cnc/Industry-CAM-Engine/actions/runs/50183262841) | `claude/debian13-probe-2910` (platform only, no fixes) | 1690 passed, **54 failed** | 36 / 0 | 15 = baseline |
 | [50184193012](https://github.com/jacob-cnc/Industry-CAM-Engine/actions/runs/50184193012) | `claude/debian13-verify-stack` (the four-PR fix stack) | **1502 passed, 0 failed**, 13 skipped | 36 / 0 | 15 = baseline |
 
-The second run is the one that matters: it is what we would ship, on the
-platform we would ship it to. Both runs resolved the same lock byte for byte.
-The fonts — the risk flagged as most likely — moved no layout.
+The second run tested the fixes at `8692e5b`. Its workflow excludes `tests/test_runtime_env.py` and allows some steps to fail. Read the counts and logs. The candidate set produced the lock. A clean install from that lock and a full run on the eventual D2 commit remain outstanding.
 
 Those two supersede the first pair (50174026885 / 50174179287), which resolved
 numpy from apt at 2.2.4 before the lock pinned it at 2.5.5. Same result, 0
@@ -93,5 +92,5 @@ and 2.9.10. CI has no hardware. See [blockers.md](blockers.md).
 
 ## Order of work, in one line
 
-Clear the gates in [blockers.md](blockers.md) → merge the four build123d PRs →
+Clear the Bookworm queue → review and merge the four fixes → close the remaining [blockers](blockers.md) →
 image the PC → install → restore → verify without motion → gate with the owner.

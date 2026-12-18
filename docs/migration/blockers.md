@@ -1,9 +1,7 @@
 # Standing blockers and open decisions
 
 Read with [README.md](README.md) and [procedure.md](procedure.md). Everything
-here is open as of **2026-12-17**. Nothing in this list is a reason the
-migration cannot be done; they are the reasons it has not been started, and the
-things that have to be true before and after it is.
+below reflects the 17 December review. D1, D4 and D5 are closed. S2 has a source review and still needs verification.
 
 ## BLOCKING — the migration does not start until these clear
 
@@ -33,12 +31,9 @@ diameter. Two steps (30.5, 32.16) abort on behaviour that is correct for the liv
 tool. Carry the corrections forward; do not regenerate the packets with
 `scripts/gate_packet.py`, which overwrites the hand edits.
 
-### B2 · Twenty reviewed PRs are waiting for the Gate
+### B2 · Reconcile the full Gate queue
 
-`needs-gate` is on **20 open PRs** (#33–#55, plus the audit integrations #39, #47,
-#48). All are reviewed, none has machine evidence. They are not migration work,
-but they are the queue the machine time is owed to, and a migration in the middle
-of it adds a second uncontrolled variable to every one of them.
+The [open needs-gate query](https://github.com/jacob-cnc/Industry-CAM-Engine/pulls?q=is%3Apr+is%3Aopen+label%3Aneeds-gate) returned 29 on 17 December. The earlier 20 counted #33–55 only. Also account for #18–21, #27–30 and #32. Map each to its packet or signed disposition. Integration PRs overlap. A label count cannot establish independent tests or approvals.
 
 ### B3 · The four build123d PRs are prerequisites, and have no machine test
 
@@ -49,14 +44,14 @@ of it adds a second uncontrolled variable to every one of them.
 | #62 | `claude/face-ring-retrace` | zone builder: travel each span of the face ring once (issue #61, Option 1) |
 | #63 | `claude/comp-zero-length-moves` | comp contour: drop zero-length straight moves |
 
-Stacked `#58 ← #60 ← #62 ← #63`, all **draft**, all based on `main` on purpose so
+Stacked `#58 ← #60 ← #62 ← #63`, all **draft**, rooted at `main` so
 the Z1 gate scope stays at `d229465`.
 
 These are not optional and not "migration cleanup". The dependency closure forces
 build123d 0.11 (OCP 7.8 hard-pins `vtk==9.3.1`, which has no cp313 wheel), and
 without the four the suite fails **54** tests on the new platform. With them it
 is **0** — CI run
-[50174179287](https://github.com/jacob-cnc/Industry-CAM-Engine/actions/runs/50174179287).
+[50184193012](https://github.com/jacob-cnc/Industry-CAM-Engine/actions/runs/50184193012).
 
 **All four are software-verified only.** Three of the four are labelled
 `motion-affecting`. Their own verification shows all 23 corpus programs
@@ -78,8 +73,7 @@ campaign brings `lathe-twin.yml` when it merges.
 The Debian 13.8.0 netinst USB is written and verified, but **a netinst image
 cannot image a disk**, and the running system cannot image its own mounted root.
 Phase 1's rollback needs a live environment (Clonezilla or a Debian live image)
-and external media with ~30 GB free for a compressed image of the 27 GB in use.
-Neither is prepared.
+and separate storage sized for the chosen imaging method. Free space used by files alone cannot predict a raw compressed image. See phase 1.3. Neither resource is confirmed.
 
 ---
 
@@ -94,29 +88,14 @@ from 6.12. The boot arguments carry over and `SERVO_PERIOD` 2000000 (2 ms,
 Phase 7.6 is the stop point: a materially worse figure ends the migration there
 and the image goes back.
 
-### S2 · Nobody has read what changed across LinuxCNC 2.9.7–2.9.10
+### S2 · Source review complete, checks pending
 
-**Decided (owner, 2026-12-17): 2.9.10.** "2.9.10 has been out long enough now
-it's worth rolling into." It is also the ceiling — see [versions.md](versions.md) —
-so this is not a half-step.
-
-That closes the *decision* and leaves the *preparation*. Everything proven so far
-is that 2.9.10 installs on trixie and its Python bindings import on 3.13; nothing
-is known about what changed in 2.9.7, 2.9.8, 2.9.9 or 2.9.10 in the interpreter,
-the motion planner, hostmot2, `hm2_eth` or the HAL components this machine uses.
-
-Before the machine session, read the upstream changes between 2.9.6 and 2.9.10
-and record anything touching stepgen, encoder, hostmot2, `hm2_eth`, watchdog,
-tool-table handling or G-code interpretation. The purpose is no longer to choose
-a version — it is to know **what to watch for in phase 7**, so a changed
-behaviour is recognised as a known upstream change rather than investigated from
-scratch at the machine with the owner standing there. Write the findings into the
-phase 7 table as extra rows.
+The [tag review](upstream.md) covers 2.9.6 through 2.9.10. Record results in phase 7. Hardware behavior and installed package equivalence remain open.
 
 ### S3 · HAL, Mesa and motion are entirely untested on the new platform
 
 CI has no hardware. Nothing is known about the Mesa 7i96s Ethernet link, the
-7i85s SSERIAL enumeration, the watchdog, the E-stop latch, the MPGs, the
+7i85s channel mapping, the watchdog, the E-stop latch, the MPGs, the
 encoders or the stepgens under 6.12 / 2.9.10. Phase 7 is written for exactly
 this and keeps motion inhibited throughout.
 
@@ -146,7 +125,7 @@ is recognised as a second sighting and not a new mystery.
 
 ### S7 · The live checkout is not on `main`, and holds work that exists nowhere else
 
-The live checkout runs `claude/red-button-via-gui` at `cca4831` — a commit that
+The last recorded live checkout runs `claude/red-button-via-gui` at `cca4831` — a commit that
 is **on no pull request** and is not an ancestor of `main`. It is pushed, so it
 is recoverable, but the machine is running code that no review covers and no
 `main` contains. On top of that the working tree has a modified `tool.tbl` and
@@ -161,7 +140,7 @@ copy the untracked files (phase 1 does this automatically).
 
 | # | Decision | Default if unanswered |
 |---|---|---|
-| ~~**D1**~~ | ~~LinuxCNC 2.9.10 or 2.9.6?~~ | **CLOSED 2026-12-17: 2.9.10.** Owner: "2.9.10 has been out long enough now it's worth rolling into." Also the newest available for trixie, so it is the ceiling and not a compromise. The changelog review survives as S2, as preparation for phase 7. |
+| ~~**D1**~~ | ~~LinuxCNC 2.9.10 or 2.9.6?~~ | **CLOSED 2026-12-17: 2.9.10.** Owner: "2.9.10 has been out long enough now it's worth rolling into." Also the newest available for trixie, so it is the ceiling and not a compromise. See S2 for verification. |
 | **D2** | Which commit does the migrated machine come back on? | **Deferred by the owner, 2026-12-17: settle it after the machine-time queue clears.** Correct order — B1 and B2 change what the answer should be, and the live checkout's `cca4831` may well be in `main` by then. Still must be answered before phase 1. |
 | **D3** | `pip --user` (today's proven path, used by the probe) or a virtual environment (what the mill repo requires of itself)? | **Open — the owner is considering it (2026-12-17).** Nothing else waits on it: the procedure is written for `pip --user`, which is what CI proved on 3.13 and what `scripts/run_tests.sh` and `tests/test_runtime_env.py` assume. A venv means changing the runner, the env tests and the GUI launcher, and is worth a separate look rather than a decision made in passing. |
 | ~~**D4**~~ | ~~Keep `mesact`?~~ | **CLOSED 2026-12-17: drop it.** It generated the original config and is not runtime. Its trixie availability no longer needs checking. `~/IO_Map_from_mesact` is still kept as a record (the capture script takes it), and mesact can be reinstalled on the day a config genuinely needs regenerating. **Not to be confused with `mesaflash`, which stays** — that is the Debian package phase 7.7 uses to talk to the 7i96s. |
@@ -183,7 +162,7 @@ but it is the motion-critical kernel and nothing forces it.
 **Scoped and parked:** issue
 [#66](https://github.com/jacob-cnc/Industry-CAM-Engine/issues/66) (`rainy-day`,
 `after-migration`), scope in
-[`docs/prompts/ocp8-static-method-rename.md`](../prompts/ocp8-static-method-rename.md),
+[`docs/prompts/ocp8-static-method-rename.md`](https://github.com/jacob-cnc/Industry-CAM-Engine/pull/67),
 branch `claude/ocp8-rename` / PR #67. Not scheduled, and nothing in the migration
 waits on it. Numbers and reasoning: [versions.md](versions.md).
 
