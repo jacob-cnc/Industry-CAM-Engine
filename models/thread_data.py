@@ -425,17 +425,36 @@ def _tr_limits(size_: ThreadSize, cls: str, internal: bool) -> ThreadLimits:
                         root - size_.major)
 
 
+# ASME B1.5 PD allowance ranges, inches: (above, to and including). The table
+# values are the allowance formula at the mean of the range (NBS H28 Part III,
+# Table XII.5, note a), so a size on an upper edge takes the lower range.
+_ACME_ALLOW_RANGES = [(0.0, 3 / 16), (3 / 16, 5 / 16), (5 / 16, 7 / 16), (7 / 16, 9 / 16),
+                      (9 / 16, 11 / 16), (11 / 16, 13 / 16), (13 / 16, 15 / 16),
+                      (15 / 16, 1 + 1 / 16), (1 + 1 / 16, 1 + 3 / 16), (1 + 3 / 16, 1 + 5 / 16),
+                      (1 + 5 / 16, 1 + 7 / 16), (1 + 7 / 16, 1 + 9 / 16), (1 + 9 / 16, 1.875),
+                      (1.875, 2.125)]
+
+
+def _acme_range_mean(D: float) -> float:
+    for lo, hi in _ACME_ALLOW_RANGES:
+        if lo < D <= hi + 1e-9:
+            return (lo + hi) / 2.0
+    raise ValueError(f"Acme {D:g} in outside the B1.5 allowance ranges in this table")
+
+
 def _acme_limits(size_: ThreadSize, cls: str, internal: bool) -> ThreadLimits:
     """ASME B1.5 general purpose (Machinery's Handbook tables 1, 2a, 4, 5):
     allowance a = .020 (10 tpi and coarser) / .010 (finer);
     external minor max = D - P - a, internal major min = D + a;
-    PD allowance 2G .008 sqrt(D), 3G .006 sqrt(D); PD tolerance
+    PD allowance 2G .008 sqrt(Dm), 3G .006 sqrt(Dm), where Dm is the mean of
+    the B1.5 nominal-size range holding D (upper end included; NBS H28 Part
+    III Table XII.5), not D itself; PD tolerance
     2G .006 sqrt(D) + .030 sqrt(P), 3G .0028 sqrt(D) + .014 sqrt(P)."""
     D, P = size_.major, size_.pitch
     a = 0.020 if P >= 0.1 - 1e-9 else 0.010
     if internal:
         return ThreadLimits(size_, cls, True, None, _r4(D + a), None, None, _r4(D + a), a)
-    allow = (0.008 if cls == "2G" else 0.006) * sqrt(D)
+    allow = (0.008 if cls == "2G" else 0.006) * sqrt(_acme_range_mean(D))
     tol = (0.006 * sqrt(D) + 0.030 * sqrt(P)) if cls == "2G" else (0.0028 * sqrt(D) + 0.014 * sqrt(P))
     # rounded to .0001 before combining, as the B1.5 tables
     pd_max = _r4(_r4(D - 0.5 * P) - _r4(allow))
