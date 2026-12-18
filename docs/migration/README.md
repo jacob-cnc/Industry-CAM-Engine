@@ -18,6 +18,7 @@ The owner chose 2.9.10, retained Chrome, gh and mesaflash, and dropped VS Code a
 | [D3 venv evidence](venv.md) | Runtime checks, regression comparison and remaining deployment requirements |
 | [State archive](backup.md) | What phase 1.1 captures, how to verify the archive off the machine, and the dry-run restore |
 | [Network backup and restore](network.md) | Capture both Ethernet profiles, verify the archive and match the NICs before restoring |
+| [qualification/](qualification/README.md) | Machine qualification preparation: gate-queue reconciliation, latency protocol, 23-program evidence rules, inventories, rollback criteria, operator checklist |
 | [machine-state.md](machine-state.md) | What this PC holds that a reinstall destroys, and what has to be rebuilt |
 | [`requirements-lathe-trixie.txt`](../../requirements-lathe-trixie.txt) | Reviewed D3 input for the dedicated venv |
 
