@@ -177,6 +177,16 @@ collinear chamfer entry with a zero-length straight move, on the live table, and
 show which step would expose a regression there. Until then the steps are
 necessary but not shown to be sufficient.
 
+*Status 18 Dec (reported by WP1, not yet reviewed here):* draft PR #73 @ `5c598a3`
+adds `tests/integration/test_live_t4_chamfer_zero_length.py` (commit `61cdc2c`) on a
+T4 VNMG R.032 **fixture** written from the recorded values, not the live file. WP1
+names 30.3, 30.5/30.7 and 30.11 as the steps that would expose a regression. Its
+`rs274` cases need the lathe-twin run on #73 as evidence of record, and a 2.9.10 run
+needs WP3's workflow. Before B5, confirm the fixture against the captured live
+`tool.tbl`. WP1 also fixed a merge-exposed gouge (`e1e5c74`, roughing into a
+tool-reach-bridged dip). It is motion-affecting, so it must be listed in the B5
+packet even though WP1 reports it restores `gate/2026-12-16`'s output.
+
 What the migration stack does **not** need: Z1 §A–C (HAL, E-stop, jogging,
 buttons), threading, or grooving cuts. HAL and I/O are re-checked by the
 migration's own phase 7. Generated G-code for everything else is covered by the
