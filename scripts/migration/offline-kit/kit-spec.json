@@ -14,7 +14,7 @@
     "linuxcnc_version": "1:2.9.10"
   },
   "debian": {
-    "_comment": "Debian indexes are verified against the TARGET's own /usr/share/keyrings/debian-archive-keyring.pgp, not a key shipped in the kit. Every package not listed under a third_party archive must come from a Debian-signed index with Origin Debian, this codename and one of these suites.",
+    "_comment": "Debian indexes are verified against the TARGET's own /usr/share/keyrings/debian-archive-keyring.pgp, not a key shipped in the kit. Every package not listed under a third_party archive must come from a Debian-signed index with Origin Debian and a Codename among these suites (Debian's Suite field is the moving alias, e.g. stable).",
     "mirror": "https://deb.debian.org/debian",
     "security_mirror": "https://security.debian.org/debian-security",
     "suites": [

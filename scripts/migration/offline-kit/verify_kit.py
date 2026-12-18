@@ -475,9 +475,11 @@ def check_apt(kit: Path, spec: dict, debian_keyring: Path, rep: Report) -> None:
             if origin != "Debian":
                 rep.fail(f"{ir.name}: Debian key signed a non-Debian origin {origin!r}")
                 continue
-            if codename != deb["codename"] or suite not in deb["suites"]:
-                rep.fail(f"{ir.name}: Debian release {suite!r}/{codename!r} is not "
-                         f"{deb['codename']} ({', '.join(deb['suites'])})")
+            # Debian's Suite is the moving alias ("stable", "stable-security");
+            # Codename names the release ("trixie", "trixie-security").
+            if codename not in deb["suites"]:
+                rep.fail(f"{ir.name}: Debian release {suite!r}/{codename!r} is not one of "
+                         f"{', '.join(deb['suites'])}")
                 continue
         elif third[signer]["suite"] not in (suite, codename):
             rep.fail(f"{ir.name}: {signer} release {suite!r}/{codename!r} is not {third[signer]['suite']!r}")

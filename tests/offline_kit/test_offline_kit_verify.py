@@ -84,7 +84,9 @@ def stanza(pkg: str, ver: str, arch: str, data: bytes, filename: str, extra: str
 
 
 def inrelease_text(origin: str, packages: bytes, codename: str = "trixie") -> str:
-    return (f"Origin: {origin}\nSuite: {codename}\nCodename: {codename}\n"
+    # Real Debian shape: Suite is the alias, Codename the release.
+    suite = "stable" if codename == "trixie" else "oldstable"
+    return (f"Origin: {origin}\nSuite: {suite}\nCodename: {codename}\n"
             f"Date: Thu, 17 Dec 2026 00:00:00 UTC\nSHA256:\n"
             f" {sha(packages)} {len(packages)} main/binary-amd64/Packages\n")
 
