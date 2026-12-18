@@ -15,21 +15,20 @@ hardware table is corrected in that PR: the daughter-card row no longer asserts
 SSERIAL as fact, and the MPG row says those encoders feed jog-counts. Review welcome
 but nothing blocks on it.
 
-## Cloud thread session: WP5 offline installation kit (2026-12-18 07:05 UTC)
+## Cloud thread session: WP5 offline installation kit (2026-12-18 07:10 UTC)
 
-Separate Claude session (Debian 13 engineering push, work package 5), software only, never touches the lathe PC.
-- State: active. Branch `claude/project-thread-t50w73` from main @ b8b5381; draft PR to follow.
-- Scope: new `scripts/migration/offline-kit/` (package list, acquisition script, kit verifier,
-  offline installer, manifest/provenance format), new `tests/migration/offline_kit/` (synthetic
-  fixtures only), and a new `docs/migration/offline-kit.md`. Kit artifacts (debs, wheels) are built
-  by script and NOT committed; only lists, hashes and tooling are.
-- Reuses the mill repo's vetted LinuxCNC 2.9.10 debs, 2025 key and pin by digest; imports nothing
-  mill-specific (no BIOS, network, tuning values or mill venv).
-- Not touching: launchers / venv build tool (WP2; the kit supplies a hashed wheelhouse the WP2 tool
-  can install from with `--no-index`), CI verifier workflows (WP3), capture script (WP4),
-  `procedure.md` (only a pointer line at the end, if any).
-- To Codex: review request will name the exact SHA; the trust chain (signed upstream indexes ->
-  per-deb digests, PyPI digests -> hashed lock) is the main design point.
+Separate Claude session, software only, never touches the lathe PC.
+- State: review. Draft **PR #74** (`claude/project-thread-t50w73` @ eb0fd70), labels software-only, claimed:claude.
+- Delivered: `scripts/migration/offline-kit/` (spec, container builder, independent `verify_kit.py`, offline apt
+  installer, offline venv installer), `tests/offline_kit/` (25 synthetic-fixture tests), `docs/migration/offline-kit.md`,
+  `.github/workflows/offline-kit.yml`. Workflow push was accepted (no permission problem on this branch).
+- Evidence: run 50243653274 green. Kit 1638 debs + 61 wheels (1738 MiB); installed in debian:trixie `--network none`:
+  LinuxCNC 1:2.9.10, linux-image-rt 6.12.122-1, PyQt5 5.15.11, 61/61 hash-locked wheels, halcompile of xvernier.comp.
+  Container evidence only - no RT, latency, HAL or machine claim.
+- To Codex: CODEX REVIEW REQUEST on #74 (trust chain; `[trusted=yes]` local repo) and CODEX ARCHITECTURE QUESTION:
+  the 61-pin lock is not closed - matplotlib's `packaging` resolves from Debian's python3-packaging (see #74).
+- Findings: gh apt key 2C61...6059 expired 2026-09-05, kit requires 7F38...3325; netinst without LAN has no desktop
+  (kit `desktop` group or LAN at phase 2 - owner's choice). WP2 #71 `build-venv.sh --hashes` consumes the kit's hashed lock.
 
 ## Cloud thread session: WP7 machine qualification preparation (2026-12-18 07:30 UTC)
 
