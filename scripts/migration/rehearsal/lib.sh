@@ -44,7 +44,8 @@ vm_start() {   # vm_start NAME OVMF_VARS LAN(online|offline) DISK [DISK...]
     local restrict=on; [ "$lan" = online ] && restrict=off
     local args=() addr=4 d
     for d in "$@"; do
-        args+=(-drive "file=$d,if=none,id=d$addr,format=${d##*.},cache=unsafe,discard=unmap"
+        local fmt=raw; [[ "$d" == *.qcow2 ]] && fmt=qcow2
+        args+=(-drive "file=$d,if=none,id=d$addr,format=$fmt,cache=unsafe,discard=unmap"
                -device "virtio-blk-pci,drive=d$addr,bus=pcie.0,addr=0x$addr")
         addr=$((addr + 1))
     done
@@ -60,7 +61,7 @@ vm_start() {   # vm_start NAME OVMF_VARS LAN(online|offline) DISK [DISK...]
         "${args[@]}" "${VM_EXTRA[@]}" \
         -display none -vga std -serial "file:$EV/serial-$name.log" \
         -monitor "unix:$W/vm/monitor.sock,server,nowait" \
-        -daemonize -pidfile "$VM_PID"
+        -daemonize -pidfile "$VM_PID" || { say "qemu failed to start $name"; return 1; }
     say "VM $name started (LAN $lan): $*"
 }
 
