@@ -229,7 +229,10 @@ migrate)   # phases 3-7 on the real reinstalled disk, offline
     vscp -q -r "$HERE" jacob@127.0.0.1:/home/jacob/rehearsal
     vm_screendump "$EV/first-boot-display.ppm"
     rc=0
-    run() { timed "$1" vssh "$P ${*:2}" || { rc=1; say "phase $1 FAILED"; }; }
+    sync_ev() { mkdir -p "$EV/trixie" && timeout 120 scp "${ssh_opts[@]/-p/-P}" -q -r jacob@127.0.0.1:/home/jacob/evidence/. "$EV/trixie/" 2>/dev/null || true; }
+    # Each phase has a wall-clock limit, so one hang cannot eat the job; evidence
+    # is copied off after every phase.
+    run() { timed "$1" timeout -k 30 "${LIMIT:-1200}" ssh "${ssh_opts[@]}" jacob@127.0.0.1 "$P ${*:2}" || { rc=1; say "phase $1 FAILED"; }; sync_ev; }
     run media mount-media
     run prereq prereq
     run phase3.3-stage-checkout stage-checkout "$d2"
@@ -250,7 +253,7 @@ migrate)   # phases 3-7 on the real reinstalled disk, offline
         run phase6.2-venv-after-workaround venv --after-workaround
     fi
     run phase6.3-verify verify
-    run phase6.4-suite suite
+    LIMIT=3000 run phase6.4-suite suite
     run phase7.5-gui gui
     run inventory-after inventory-after
     mkdir -p "$EV/trixie" && vscp -q -r jacob@127.0.0.1:/home/jacob/evidence/. "$EV/trixie/" || true
