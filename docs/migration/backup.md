@@ -33,7 +33,7 @@ checkout, `PYTHONPATH` and the user site out of it.
 | Regression inputs | every absolute path in `scripts/regression/corpus.txt` (nine Desktop files today) as its own item | mandatory |
 | Operator programs | `~/linuxcnc/nc_files`, `~/Desktop/CNC Program Files` | conditional |
 | Other Desktop material | `BACKUP linuxcnc`, `Kiro LinuxCNC`, and everything else on the Desktop (loose files and folders, including the installer copy) | conditional |
-| Conversational-Lathe | `~/.convlathe` (jobs, NGC, recovery data). Its venv is rebuilt, never copied. | conditional |
+| Conversational-Lathe | default data home `~/.convlathe`, the installer record `~/.local/share/convlathe/install-record.json`, and every path that record or `CONVLATHE_PREFIX` / `CONVLATHE_HOME` names (see below). Its venv is rebuilt, never copied. | conditional, reconciled |
 | Logs and history | `linuxcnc_debug.txt`, `linuxcnc_print.txt`, `gmoccapy.log`, `qtvcp.log`, `gladevcp.log`, `.machine_log_history`, `.axis_mdi_history`, `autosave.halscope` | optional |
 | Host settings | hostname, hosts, fstab, apt sources, udev rules, `sshd_config` and drop-ins, `~/.ssh/authorized_keys` | mandatory / conditional |
 | Older trees | `industry-cam-backup-2026-05-17`, `industry-cam.pre-integration-2026-11-10` | optional |
@@ -191,12 +191,71 @@ separately (`manual` items).
 References: [ssh(1) verifying host keys](https://man.openbsd.org/ssh.1#VERIFYING_HOST_KEYS),
 [ssh-keygen(1)](https://man.openbsd.org/ssh-keygen.1).
 
+## Paths outside the fixed inventory
+
+Some state has no fixed location. Reconcile it **before** the capture and pass
+it to the script after the output directory:
+
+~~~bash
+CONFIG_DIR=… bash capture-lathe-state.sh "$EXTERNAL_DIR" \
+    --extra /home/jacob/jobs-elsewhere \
+    --extra-checkout /home/jacob/src/Conversational-Lathe \
+    --reviewed-path /home/jacob/.local/opt/convlathe
+~~~
+
+- `--extra PATH` copies a file or tree (no size cap) as a **mandatory**
+  `extra.NN` item; the verifier requires it and `restore-plan` compares it at
+  its original path.
+- `--extra-checkout PATH` records another git checkout's full git state
+  (`extra-git.NN`: HEAD, staged and unstaged diffs, untracked and relevant
+  ignored files, bundle of every ref).
+- `--reviewed-path PATH` states that a path was looked at and holds nothing to
+  keep (an install prefix rebuilt by the installer, for instance). It is
+  recorded in the manifest.
+
+**Conversational-Lathe** (per its installer at
+[e17764d](https://github.com/jacob-cnc/Conversational-Lathe/blob/e17764d/docs/install.md#L39-L62),
+reviewed by Codex on PR #72): there is no fixed checkout path, since bundle,
+snapshot and editable installs differ, and `CONVLATHE_PREFIX` and
+`CONVLATHE_HOME` move the install and its recovery and settings data. Jobs and
+NGC can be saved anywhere. The capture therefore:
+
+- treats Conversational-Lathe as installed if `~/.local/share/convlathe`,
+  `~/.convlathe` or `~/.local/bin/convlathe` exists, and then requires
+  `install-record.json` to be present, non-empty and valid JSON; anything else
+  is INCOMPLETE until reconciled (its installer tolerates a failed `doctor`,
+  so a missing record is possible);
+- collects every absolute path in that record and in `CONVLATHE_PREFIX` /
+  `CONVLATHE_HOME` if set, and makes the capture INCOMPLETE for each one that
+  exists and is not covered by the inventory, an `--extra`, an
+  `--extra-checkout` or a `--reviewed-path`. A git checkout is named as such.
+  Virtual environments are noted and skipped, never copied. System paths
+  (`/usr`, `/bin`, `/lib`) are ignored;
+- cannot see job folders that nothing records. Ask the owner where jobs and
+  NGC are saved and pass each folder outside the Desktop with `--extra`.
+
+For an editable install, the source checkout's local work exists nowhere
+else: pass it with `--extra-checkout`. A bundle install needs no checkout.
+
+## Size limits
+
+The 2 GiB (program trees, `~/.convlathe`) and 4 GiB (rest of the Desktop)
+caps are **provisional and fail closed**. Over a cap the tree is listed in
+`evidence/too-large/` and the capture is INCOMPLETE; a listing never clears
+that. Before the capture, check sizes and free space:
+
+~~~bash
+du -sh ~/Desktop/* ~/linuxcnc/nc_files ~/.convlathe 2>/dev/null
+df -h "$EXTERNAL_DIR"
+~~~
+
+Allow roughly the total plus the git bundle, twice over for the tarball while
+it is written. If a tree is over its cap, raise the cap in
+`lathe-inventory.json` through a reviewed PR and capture again. A separate,
+independently verified copy of the tree can be kept as well, but it does not
+replace the capture: an archive that says INCOMPLETE is never signed off.
+
 ## Open questions
 
-- **Conversational-Lathe.** Only `~/.convlathe` is inventoried. Its checkout
-  and install record locations need confirming against that project's
-  installer before the inventory is final.
-- **Size limits.** Program trees are capped at 2 GiB each and the rest of the
-  Desktop at 4 GiB; over
-  the cap the tree is listed in `evidence/too-large/` and the capture is
-  INCOMPLETE. Check actual sizes on the day.
+- None open in WP4 at this revision. The inventory is still awaiting Codex's
+  full review.

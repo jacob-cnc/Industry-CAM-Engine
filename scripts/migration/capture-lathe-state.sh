@@ -18,7 +18,7 @@
 # It does NOT replace the full-disk image. The image is the rollback; this is the
 # record that tells you what to put back and in what state you found it.
 #
-#   scripts/migration/capture-lathe-state.sh [output-dir]
+#   scripts/migration/capture-lathe-state.sh [output-dir [--extra PATH ...]]
 #
 # Default output dir is the current directory. Write it to external media, or
 # copy the tarball off the machine afterwards - it is worthless on the disk you
@@ -32,6 +32,10 @@ if (( EUID == 0 )); then
 fi
 
 OUT_DIR="${1:-$PWD}"
+(( $# > 0 )) && shift
+# Anything after the output directory goes to lathe_backup.py capture: the
+# reconciled --extra PATH, --extra-checkout PATH and --reviewed-path PATH.
+EXTRA_ARGS=("$@")
 STAMP="$(date +%Y-%m-%d-%H%M%S)"
 WORK="$(mktemp -d)" || exit 1
 DEST="$WORK/lathe-state-$STAMP"
@@ -241,7 +245,7 @@ cp -- "$0" "$SCRIPT_DIR/lathe_backup.py" "$SCRIPT_DIR/lathe-inventory.json" \
     echo "# here is the owner's call before the disk is overwritten."
     find "$HOME/Desktop" -maxdepth 2 -printf '  %y %s %p\n' 2>/dev/null | sort -k3
 } > "$DEST/evidence/desktop-listing.txt" 2>&1
-CAPTURE_ARGS=()
+CAPTURE_ARGS=("${EXTRA_ARGS[@]}")
 (( NET_FAILED )) && CAPTURE_ARGS+=(--failed network)
 "$PY" -I "$SCRIPT_DIR/lathe_backup.py" capture --dest "$DEST" --config "$CONFIG_DIR" \
     --home "$HOME" --system-root "$SYSTEM_ROOT" "${CAPTURE_ARGS[@]}"

@@ -91,6 +91,8 @@ def make_machine(base: Path) -> dict:
     _w(home / "Desktop/CNC Program Files/other.json", "{}")
     _w(home / "linuxcnc/nc_files/part.ngc", "G0 X1\nM2\n")
     _w(home / ".convlathe/jobs/job1.json", "{}")
+    _w(home / ".local/share/convlathe/install-record.json",
+       json.dumps({"mode": "bundle", "home": str(home / ".convlathe")}))
     _w(home / ".config/IndustryCAM/run.conf", "[General]\nsingle_block=false\n")
 
     _w(cfg / ".gitignore", "*.var\n*.var.bak\n.tool_tab_settings.json\n")
@@ -136,8 +138,9 @@ def fake_network(dest: Path):
     _w(net / "SHA256SUMS", sums)
 
 
-def capture(tmp: Path, m: dict, *extra, network=True, proc_root=None) -> tuple[int, Path]:
-    dest = tmp / "work" / "lathe-state-2026-12-18-000000"
+def capture(tmp: Path, m: dict, *extra, network=True, proc_root=None,
+            name="lathe-state-2026-12-18-000000") -> tuple[int, Path]:
+    dest = tmp / "work" / name
     dest.mkdir(parents=True)
     if network:
         fake_network(dest)
@@ -473,6 +476,155 @@ class TestCapture:
         capture(tmp_path, machine)
         after = {p: v for p, v in snap().items() if p in before}
         assert after == before
+
+
+# ------------------------------------------- size caps, extras, Conversational-Lathe
+
+def _inv_with(tmp_path: Path, **caps) -> Path:
+    inv = json.loads(lb.DEFAULT_INVENTORY.read_text())
+    for i in inv["items"]:
+        if i["id"] in caps:
+            i["max_bytes"] = caps[i["id"]]
+    p = tmp_path / "inv-caps.json"
+    p.write_text(json.dumps(inv))
+    return p
+
+
+class TestSizeCaps:
+    def _size(self, machine):
+        return sum(p.stat().st_size for p in (machine["home"] / "linuxcnc/nc_files").rglob("*")
+                   if p.is_file())
+
+    def test_exactly_at_the_cap_is_captured(self, tmp_path, machine):
+        inv = _inv_with(tmp_path, **{"home.nc-files": self._size(machine)})
+        rc, dest = capture(tmp_path, machine, "--inventory", str(inv))
+        assert rc == 0 and items(dest)["home.nc-files"]["status"] == "ok"
+        assert failures(dest) != []            # different inventory than the reviewed one...
+        assert lb.main(["verify", str(dest), "--inventory", str(inv)]) == 0   # ...but its own passes
+
+    def test_one_byte_over_is_incomplete_and_listing_does_not_clear_it(self, tmp_path, machine):
+        inv = _inv_with(tmp_path, **{"home.nc-files": self._size(machine) - 1})
+        rc, dest = capture(tmp_path, machine, "--inventory", str(inv))
+        assert rc == lb.EXIT_INCOMPLETE
+        assert items(dest)["home.nc-files"]["status"] == "too-large"
+        assert (dest / "evidence/too-large/home.nc-files.tsv").exists()
+        assert lb.main(["verify", str(dest), "--inventory", str(inv)]) == 1
+
+
+def make_convlathe(m: dict, base: Path, record: dict | str | None) -> dict:
+    """An editable Conversational-Lathe install with a custom prefix and home."""
+    home = m["home"]
+    paths = {
+        "prefix": base / "opt/convlathe",
+        "src": home / "src/Conversational-Lathe",
+        "venv": base / "opt/convlathe/venv",
+        "data": base / "cl-home",
+        "jobs": home / "Jobs",
+    }
+    _w(paths["venv"] / "pyvenv.cfg", "home = /usr/bin\n")
+    _w(paths["prefix"] / "bin/convlathe", "#!/bin/sh\n", 0o755)
+    _w(paths["src"] / "convlathe/__init__.py", "")
+    _git(paths["src"], "init", "-q")
+    _git(paths["src"], "add", "-A")
+    _git(paths["src"], "commit", "-q", "-m", "cl")
+    _w(paths["src"] / "convlathe/local_only.py", "# not pushed\n")
+    _w(paths["data"] / "recovery/state.json", "{}")
+    _w(paths["jobs"] / "bushing.json", "{}")
+    _w(home / ".local/bin/convlathe", "#!/bin/sh\n", 0o755)
+    rec = home / ".local/share/convlathe/install-record.json"
+    if record == "default":
+        record = {"prefix": str(paths["prefix"]), "source": str(paths["src"]),
+                  "venv": str(paths["venv"]), "python": "/usr/bin/python3", "mode": "editable"}
+    if isinstance(record, dict):
+        _w(rec, json.dumps(record))
+    elif isinstance(record, str):
+        _w(rec, record)
+    return paths
+
+
+class TestConvLathe:
+    def test_not_installed_needs_nothing(self, tmp_path, machine):
+        shutil.rmtree(machine["home"] / ".convlathe")
+        shutil.rmtree(machine["home"] / ".local/share/convlathe")
+        rc, dest = capture(tmp_path, machine)
+        assert rc == 0 and manifest(dest)["convlathe"]["install_evidence"] == []
+
+    @pytest.mark.parametrize("record", [None, "", "not json", "[]", "{}"])
+    def test_installed_without_a_usable_record_is_incomplete(self, tmp_path, machine, record):
+        make_convlathe(machine, tmp_path, None)
+        (machine["home"] / ".local/share/convlathe/install-record.json").unlink()
+        if record is not None:
+            _w(machine["home"] / ".local/share/convlathe/install-record.json", record)
+        rc, dest = capture(tmp_path, machine)
+        assert rc == lb.EXIT_INCOMPLETE
+        assert any("install record" in r or "install-record.json" in r
+                   for r in manifest(dest)["incomplete_reasons"])
+
+    def test_uncovered_record_paths_are_incomplete(self, tmp_path, machine):
+        paths = make_convlathe(machine, tmp_path, "default")
+        rc, dest = capture(tmp_path, machine)
+        assert rc == lb.EXIT_INCOMPLETE
+        reasons = " ".join(manifest(dest)["incomplete_reasons"])
+        assert str(paths["src"]) in reasons and "--extra-checkout" in reasons
+        assert str(paths["prefix"]) in reasons
+        assert str(paths["venv"]) not in reasons and "/usr/bin/python3" not in reasons
+
+    def test_custom_home_via_environment_is_incomplete(self, tmp_path, machine, monkeypatch):
+        paths = make_convlathe(machine, tmp_path, "default")
+        monkeypatch.setenv("CONVLATHE_HOME", str(paths["data"]))
+        rc, dest = capture(tmp_path, machine, "--extra-checkout", str(paths["src"]),
+                           "--reviewed-path", str(paths["prefix"]))
+        assert rc == lb.EXIT_INCOMPLETE
+        assert any(str(paths["data"]) in r for r in manifest(dest)["incomplete_reasons"])
+
+    def test_reconciled_install_is_complete_and_verifies(self, tmp_path, machine, monkeypatch):
+        paths = make_convlathe(machine, tmp_path, "default")
+        monkeypatch.setenv("CONVLATHE_HOME", str(paths["data"]))
+        rc, dest = capture(tmp_path, machine,
+                           "--extra", str(paths["data"]), "--extra", str(paths["jobs"]),
+                           "--extra-checkout", str(paths["src"]),
+                           "--reviewed-path", str(paths["prefix"]))
+        assert rc == 0, manifest(dest)["incomplete_reasons"]
+        assert failures(dest) == []
+        it = items(dest)
+        assert it["extra.00"]["status"] == "ok" and it["extra.01"]["status"] == "ok"
+        assert (dest / "files/extra/01/Jobs/bushing.json").exists()        # job outside Desktop
+        assert (dest / "extra-git/00/untracked/convlathe/local_only.py").exists()
+        assert json.loads((dest / "extra-git/00/head.json").read_text())["head"]
+        assert (dest / "files/home/.local/share/convlathe/install-record.json").exists()
+        assert not any("pyvenv.cfg" in f["path"] for f in manifest(dest)["files"])
+        assert any("virtual environment" in n for n in manifest(dest)["convlathe"]["notes"])
+
+    def test_declared_extra_missing_is_incomplete(self, tmp_path, machine):
+        rc, dest = capture(tmp_path, machine, "--extra", str(tmp_path / "nowhere"))
+        assert rc == lb.EXIT_INCOMPLETE and items(dest)["extra.00"]["status"] == "absent"
+
+    def test_tampered_extra_fails_verify(self, tmp_path, machine):
+        jobs = machine["home"] / "Jobs"
+        _w(jobs / "a.json", "{}")
+        rc, dest = capture(tmp_path, machine, "--extra", str(jobs))
+        assert rc == 0
+        m = manifest(dest)
+        for i in m["items"]:
+            if i["id"] == "extra.00":
+                i["status"] = "absent"
+        (dest / "manifest.json").write_text(json.dumps(m))
+        resum(dest)
+        assert any("extra.00" in f for f in failures(dest))
+
+    def test_restore_plan_compares_extra_at_its_path(self, tmp_path, machine):
+        jobs = machine["home"] / "Jobs"
+        _w(jobs / "a.json", "{}")
+        rc, dest = capture(tmp_path, machine, "--extra", str(jobs))
+        assert rc == 0
+        (jobs / "a.json").write_text('{"changed": 1}')
+        p = plan(dest, machine)
+        e = next(e for e in p["entries"] if e["item"] == "extra.00")
+        assert e["target"] == str(jobs / "a.json") and e["action"] == "differs"
+        new_home = tmp_path / "newhome"
+        p = plan(dest, {**machine, "home": new_home})
+        e = next(e for e in p["entries"] if e["item"] == "extra.00")
+        assert e["target"] == str(new_home / "Jobs/a.json") and e["action"] == "create"
 
 
 # --------------------------------------------------------------------- verify

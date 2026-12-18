@@ -221,6 +221,7 @@ class Capturer:
         self.sources: dict[str, dict] = {}    # archive rel path -> source, mode, mtime
         self.reasons: list[str] = []
         self.warnings: list[str] = []
+        self.convlathe: dict | None = None
 
     # -- copying -------------------------------------------------------------
     def _copy_one(self, src: Path, arc_rel: str, res: ItemResult, follow=False) -> str:
@@ -421,10 +422,11 @@ class Capturer:
             self.items.append(res)
 
     # -- git -------------------------------------------------------------------
-    def _git(self, *args, out: Path | None = None, check=True) -> subprocess.CompletedProcess:
+    def _git(self, *args, out: Path | None = None, check=True,
+             repo: Path | None = None) -> subprocess.CompletedProcess:
         env = dict(os.environ, GIT_OPTIONAL_LOCKS="0", LC_ALL="C", GIT_TERMINAL_PROMPT="0",
                    GIT_PAGER="cat", PAGER="cat")
-        cmd = ["git", "-C", str(self.roots["config"]), "-c", "core.quotepath=off",
+        cmd = ["git", "-C", str(repo or self.roots["config"]), "-c", "core.quotepath=off",
                "--no-pager", *args]
         if out is not None:
             out.parent.mkdir(parents=True, exist_ok=True)
@@ -437,48 +439,56 @@ class Capturer:
                                f"{cp.stderr.decode(errors='replace').strip()[:300]}")
         return cp
 
-    def capture_git(self):
+    def capture_git(self, cfg: Path | None = None, base: str = "git", item_id: str = "git.state",
+                    cls: str | None = None):
         spec = self.inv["git"]
-        cfg = self.roots["config"]
-        res = ItemResult(id="git.state", cls=spec["class"], kind="git", root="config",
-                         path=".", restore="manual", source=str(cfg))
-        g = self.dest / "git"
+        cfg = cfg or self.roots["config"]
+        res = ItemResult(id=item_id, cls=cls or spec["class"], kind="git",
+                         root="config" if item_id == "git.state" else "extra",
+                         path="." if item_id == "git.state" else str(cfg),
+                         restore="manual", source=str(cfg))
+        g = self.dest / base
+        _git = self._git
+
+        def git(*a, **kw):
+            return _git(*a, repo=cfg, **kw)
+        self._git_repo = git
         try:
-            top = self._git("rev-parse", "--show-toplevel").stdout.decode().strip()
+            top = git("rev-parse", "--show-toplevel").stdout.decode().strip()
             if Path(top).resolve() != cfg.resolve():
                 raise RuntimeError(f"{cfg} is inside {top}, not a checkout root")
-            head = self._git("rev-parse", "HEAD").stdout.decode().strip()
-            branch = self._git("symbolic-ref", "-q", "--short", "HEAD", check=False)
+            head = git("rev-parse", "HEAD").stdout.decode().strip()
+            branch = git("symbolic-ref", "-q", "--short", "HEAD", check=False)
             info = {
                 "head": head,
                 "branch": branch.stdout.decode().strip() if branch.returncode == 0 else None,
-                "describe": self._git("describe", "--always", "--dirty").stdout.decode().strip(),
+                "describe": git("describe", "--always", "--dirty").stdout.decode().strip(),
             }
             g.mkdir(parents=True, exist_ok=True)
             (g / "head.json").write_text(json.dumps(info, indent=2) + "\n")
-            self._git("status", "--porcelain=v2", "--branch", "--untracked-files=all",
+            git("status", "--porcelain=v2", "--branch", "--untracked-files=all",
                       out=g / "status-porcelain-v2.txt")
-            self._git("diff", "--cached", "--binary", "--no-color", "--no-ext-diff",
+            git("diff", "--cached", "--binary", "--no-color", "--no-ext-diff",
                       "--no-textconv", out=g / "staged.diff")
-            self._git("diff", "--binary", "--no-color", "--no-ext-diff", "--no-textconv",
+            git("diff", "--binary", "--no-color", "--no-ext-diff", "--no-textconv",
                       out=g / "unstaged.diff")
-            self._git("for-each-ref", "--format=%(objectname) %(refname)", out=g / "refs.txt")
-            self._git("worktree", "list", "--porcelain", out=g / "worktrees.txt")
-            self._git("stash", "list", out=g / "stash.txt")
-            self._git("log", "--branches", "--not", "--remotes", "--format=%H %s",
+            git("for-each-ref", "--format=%(objectname) %(refname)", out=g / "refs.txt")
+            git("worktree", "list", "--porcelain", out=g / "worktrees.txt")
+            git("stash", "list", out=g / "stash.txt")
+            git("log", "--branches", "--not", "--remotes", "--format=%H %s",
                       out=g / "unpushed.txt")
-            remotes = self._git("remote", "-v").stdout.decode(errors="replace")
+            remotes = git("remote", "-v").stdout.decode(errors="replace")
             # Strip any credentials embedded in remote URLs.
             remotes = re.sub(r"(\w+://)[^/@\s]+@", r"\1", remotes)
             (g / "remotes.txt").write_text(remotes)
             bundle = g / "all-refs.bundle"
-            self._git("bundle", "create", str(bundle), "--all")
-            self._git("bundle", "verify", str(bundle))
+            git("bundle", "create", str(bundle), "--all")
+            git("bundle", "verify", str(bundle))
             # Untracked and relevant ignored files are in no branch: copy them.
-            listing = self._git("ls-files", "-z", "--others", "--exclude-standard").stdout
+            listing = git("ls-files", "-z", "--others", "--exclude-standard").stdout
             for rel in [r.decode("utf-8", "surrogateescape") for r in listing.split(b"\0") if r]:
-                self._git_extra(res, cfg, rel, "untracked")
-            ignored = self._git("ls-files", "-z", "--others", "--ignored",
+                self._git_extra(res, cfg, rel, "untracked", base)
+            ignored = git("ls-files", "-z", "--others", "--ignored",
                                 "--exclude-standard").stdout
             ign_rel = [r.decode("utf-8", "surrogateescape") for r in ignored.split(b"\0") if r]
             (g / "ignored.txt").write_text("".join(f"{r}\n" for r in ign_rel),
@@ -486,16 +496,21 @@ class Capturer:
             pats = spec.get("relevant_ignored", [])
             for rel in ign_rel:
                 if any(fnmatch.fnmatchcase(PurePosixPath(rel.rstrip("/")).name, p) for p in pats):
-                    self._git_extra(res, cfg, rel, "ignored")
+                    self._git_extra(res, cfg, rel, "ignored", base)
             if any(d.startswith(("untracked", "ignored")) for d in res.detail):
                 res.status = "partial"
         except (RuntimeError, OSError) as e:
             res.status = "error"
             res.detail.append(str(e))
+        # Files git wrote directly (head.json, diffs, bundle) belong to this item.
+        if g.is_dir():
+            for p in g.rglob("*"):
+                if p.is_file():
+                    self.attrib.setdefault(p.relative_to(self.dest).as_posix(), item_id)
         self._judge(res)
         self.items.append(res)
 
-    def _git_extra(self, res: ItemResult, cfg: Path, rel: str, kind: str):
+    def _git_extra(self, res: ItemResult, cfg: Path, rel: str, kind: str, base: str = "git"):
         """Copy one untracked or ignored path. git lists an untracked nested
         repository as 'dir/': capture it whole, since no branch holds it."""
         is_dir = rel.endswith("/")
@@ -506,14 +521,14 @@ class Capturer:
             return
         if src.is_symlink():
             res.symlinks.append({"path": str(src), "target": os.readlink(src)})
-            self.warnings.append(f"git.state: {kind} symlink {rel} recorded, not followed")
+            self.warnings.append(f"{res.id}: {kind} symlink {rel} recorded, not followed")
             return
         if is_dir or src.is_dir():
-            self.warnings.append(f"git.state: {kind} directory {rel}/ (nested repository?) "
-                                 f"captured whole under git/{kind}/")
+            self.warnings.append(f"{res.id}: {kind} directory {rel}/ (nested repository?) "
+                                 f"captured whole under {base}/{kind}/")
             sub = ItemResult(id=res.id, cls=res.cls, kind="tree", root="config", path=rel,
                              restore="manual", source=str(src))
-            self._capture_tree(sub, src, f"git/{kind}/{rel}", None)
+            self._capture_tree(sub, src, f"{base}/{kind}/{rel}", None)
             res.files += sub.files
             res.bytes += sub.bytes
             res.symlinks.extend(sub.symlinks)
@@ -521,9 +536,94 @@ class Capturer:
                 res.detail.append(f"{kind} {rel}/: {sub.status}")
                 res.detail.extend(sub.detail)
             return
-        s = self._copy_one(src, f"git/{kind}/{rel}", res)
+        s = self._copy_one(src, f"{base}/{kind}/{rel}", res)
         if s != "ok":
             res.detail.append(f"{kind} {rel}: {s}")
+
+    # -- operator-declared extras ---------------------------------------------
+    def capture_extras(self, extras: list[str], checkouts: list[str]):
+        """Paths the operator reconciled before capture (a nondefault
+        CONVLATHE_HOME, a job folder outside the Desktop, an editable source
+        checkout). Declaring one makes it mandatory."""
+        for n, raw in enumerate(extras):
+            src = Path(raw)
+            iid = f"extra.{n:02d}"
+            item = {"id": iid, "class": "mandatory", "kind": "tree", "root": "extra",
+                    "path": str(src), "restore": "copy"}
+            res = self._new(item, src)
+            if not src.is_absolute():
+                res.status = "error"
+                res.detail.append("--extra needs an absolute path")
+            elif src.is_file() and not src.is_symlink():
+                res.kind = "file"
+                self._capture_file(res, src, f"files/extra/{n:02d}/{src.name}")
+            else:
+                self._capture_tree(res, src, f"files/extra/{n:02d}/{src.name or 'root'}", None)
+            self._judge(res)
+            self.items.append(res)
+        for n, raw in enumerate(checkouts):
+            self.capture_git(Path(raw), base=f"extra-git/{n:02d}", item_id=f"extra-git.{n:02d}",
+                             cls="mandatory")
+
+    def check_convlathe(self, reviewed: list[str], extras: list[str], checkouts: list[str],
+                        environ: dict | None = None):
+        """Conversational-Lathe has no fixed checkout, and CONVLATHE_PREFIX /
+        CONVLATHE_HOME move its install and data. Every absolute path its
+        install record (or the capture's environment) names must be covered by
+        the inventory, declared with --extra / --extra-checkout, or explicitly
+        marked reviewed. Its venv is never copied."""
+        spec = self.inv.get("convlathe")
+        if not spec:
+            return
+        home = self.roots["home"]
+        environ = os.environ if environ is None else environ
+        evidence = [home / e for e in spec.get("install_evidence", []) if (home / e).exists()]
+        record_path = home / spec["record"]
+        candidates: dict[str, str] = {}
+        for var in spec.get("env", []):
+            if environ.get(var):
+                candidates[environ[var]] = f"${var}"
+        if evidence or record_path.exists():
+            try:
+                record = json.loads(record_path.read_text(encoding="utf-8"))
+                if not isinstance(record, dict) or not record:
+                    raise ValueError("empty or not an object")
+            except FileNotFoundError:
+                self.reasons.append(
+                    f"Conversational-Lathe is installed ({', '.join(str(e) for e in evidence)}) "
+                    f"but {record_path} is missing: reconcile its prefix, source and data paths "
+                    f"before capture")
+                record = None
+            except (OSError, ValueError) as e:
+                self.reasons.append(f"Conversational-Lathe install record {record_path} is "
+                                    f"unusable ({e}): reconcile before capture")
+                record = None
+            if record is not None:
+                for key, val in _abs_strings(record):
+                    candidates.setdefault(val, f"install-record {key}")
+        covered = [home / i["path"] for i in self.inv["items"] if i["root"] == "home"]
+        covered += [self.roots["config"]] + [Path(x) for x in extras + checkouts + reviewed]
+        unresolved, notes = [], []
+        for val, why in sorted(candidates.items()):
+            p = Path(val)
+            if p.parts[:2] in {("/", d) for d in ("usr", "bin", "lib", "lib64", "proc", "sys", "dev")}:
+                continue
+            if _is_venv(p):
+                notes.append(f"{val} ({why}): virtual environment, rebuilt not copied")
+                continue
+            if any(p == c or c in p.parents for c in covered):
+                continue
+            if not p.exists():
+                notes.append(f"{val} ({why}): does not exist on this system")
+                continue
+            hint = " (a git checkout: use --extra-checkout)" if (p / ".git").exists() else ""
+            unresolved.append(f"{val} ({why}){hint}")
+        for u in unresolved:
+            self.reasons.append(f"Conversational-Lathe path not covered: {u}. Declare it with "
+                                f"--extra/--extra-checkout, or --reviewed-path if it holds nothing to keep")
+        self.convlathe = {"install_evidence": [str(e) for e in evidence],
+                          "record": str(record_path), "paths": candidates,
+                          "notes": notes, "reviewed": reviewed}
 
     # -- finish ----------------------------------------------------------------
     def finalize(self, failed: list[str]) -> dict:
@@ -575,6 +675,7 @@ class Capturer:
             "incomplete_reasons": self.reasons,
             "warnings": self.warnings,
             "linuxcnc_running": running,
+            "convlathe": self.convlathe,
             "items": [r.as_dict() for r in self.items],
             "files": files,
         }
@@ -584,6 +685,22 @@ class Capturer:
         sums.append(f"{sha256_bytes(mbytes)}  manifest.json\n")
         (self.dest / "SHA256SUMS").write_text("".join(sums))
         return manifest
+
+
+def _abs_strings(obj, key=""):
+    """Every absolute-path string anywhere in a JSON value, with its key path."""
+    if isinstance(obj, dict):
+        for k, v in obj.items():
+            yield from _abs_strings(v, f"{key}.{k}" if key else str(k))
+    elif isinstance(obj, list):
+        for i, v in enumerate(obj):
+            yield from _abs_strings(v, f"{key}[{i}]")
+    elif isinstance(obj, str) and obj.startswith("/") and "\n" not in obj:
+        yield key, obj
+
+
+def _is_venv(p: Path) -> bool:
+    return any((q / "pyvenv.cfg").exists() for q in (p, *list(p.parents)[:3]))
 
 
 def _utf8(s: str) -> bool:
@@ -615,6 +732,8 @@ def cmd_capture(a) -> int:
         cap.capture_inventory()
         cap.capture_corpus()
         cap.capture_git()
+        cap.capture_extras(a.extra or [], a.extra_checkout or [])
+        cap.check_convlathe(a.reviewed_path or [], a.extra or [], a.extra_checkout or [])
         m = cap.finalize(a.failed or [])
     finally:
         os.umask(old)
@@ -895,6 +1014,9 @@ def verify(path: Path, inventory: dict, inventory_sha: str, require_sidecar=Fals
                 v.failures.append(f"{i}: corpus item not named by corpus.txt")
 
     require("git.state", inventory["git"]["class"], "git state")
+    for iid, it in items.items():
+        if iid.startswith(("extra.", "extra-git.")):
+            require(iid, "mandatory", f"declared extra {it.get('path')}")
     for f in ("git/head.json", "git/status-porcelain-v2.txt", "git/staged.diff",
               "git/unstaged.diff", "git/all-refs.bundle", "git/stash.txt", "git/unpushed.txt"):
         if f not in r.files:
@@ -978,9 +1100,20 @@ def var_params(text: str) -> dict[str, str]:
     return out
 
 
-def _target_for(item: dict, f: dict, roots: dict[str, Path], operator_home: str) -> Path | None:
+def _target_for(item: dict, f: dict, roots: dict[str, Path], operator_home: str,
+                captured_home: str | None = None) -> Path | None:
     if item["id"].startswith("corpus."):
         return rebase(item["path"], operator_home, roots["home"])
+    if item["id"].startswith("extra."):
+        n = item["id"].split(".", 1)[1]
+        src = Path(item["path"])
+        prefix = f"files/extra/{n}/{src.name or 'root'}"
+        if not f["path"].startswith(prefix):
+            return None
+        tail = f["path"][len(prefix):].lstrip("/")
+        base = rebase(str(src), captured_home or operator_home, roots["home"]) or \
+            roots["system"] / str(src).lstrip("/")
+        return base / tail if tail else base
     root = item["root"]
     prefix = f"files/{root}/"
     if not f["path"].startswith(prefix):
@@ -1061,12 +1194,12 @@ def restore_plan(path: Path, inventory: dict, inv_sha: str, roots: dict[str, Pat
     oh = m.get("operator_home", inventory["operator_home"])
     for f in m.get("files", []):
         item = items.get(f.get("item"))
-        if item is None or item.get("kind") == "git":
+        if item is None or item.get("kind") == "git" or item["id"].startswith("extra-git."):
             continue
         mode = item["restore"]
         if mode == "evidence" and not include_evidence:
             continue
-        target = _target_for(item, f, roots, oh)
+        target = _target_for(item, f, roots, oh, (m.get("roots") or {}).get("home"))
         if target is None:
             continue
         action, got = _compare(target, f["sha256"])
@@ -1189,6 +1322,12 @@ def build_parser() -> argparse.ArgumentParser:
     c.add_argument("--system-root", default="/")
     c.add_argument("--proc-root", default="/proc", help=argparse.SUPPRESS)
     c.add_argument("--failed", action="append", help="name of a capture step the caller saw fail")
+    c.add_argument("--extra", action="append", metavar="PATH",
+                   help="reconciled extra file or tree to capture (mandatory once named)")
+    c.add_argument("--extra-checkout", action="append", metavar="PATH",
+                   help="extra git checkout: capture its full git state")
+    c.add_argument("--reviewed-path", action="append", metavar="PATH",
+                   help="path named by the Conversational-Lathe record, reviewed as holding nothing to keep")
     c.set_defaults(func=cmd_capture)
 
     for name, fn, hlp in (("verify", cmd_verify, "verify an archive without extracting it"),
