@@ -46,7 +46,12 @@ def _load():
 
 lb = _load()
 
-pytestmark = pytest.mark.skipif(shutil.which("git") is None, reason="git is required")
+# The capture, verifier and restore plan target the Debian controller only.
+# Paths are POSIX by design; a Windows run proves nothing about a Linux restore.
+pytestmark = [
+    pytest.mark.skipif(os.name != "posix", reason="Linux-only tooling (Debian controller)"),
+    pytest.mark.skipif(shutil.which("git") is None, reason="git is required"),
+]
 
 CORPUS = [
     "/home/jacob/Desktop/CNC Program Files/Corner Break Test.json",

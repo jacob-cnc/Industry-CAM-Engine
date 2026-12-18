@@ -15,6 +15,8 @@ synthetic fixtures only (`tests/migration/test_lathe_backup.py`).
 | `scripts/migration/capture-lathe-state.sh` | Phase 1.1. Captures network, system facts and Python runtime itself, then hands the inventory to `lathe_backup.py capture`, packages the result and verifies it. |
 | `scripts/migration/lathe_backup.py` | Standard library only; runs on Bookworm's Python 3.11 and Trixie's 3.13. `capture`, `verify`, `restore-plan`. |
 
+The tooling is **Linux-only** (POSIX paths; its tests skip elsewhere). Its evidence of record is the Debian CI run, not a Windows run.
+
 Run the Python tool isolated, always with the Debian interpreter:
 `/usr/bin/python3 -I scripts/migration/lathe_backup.py …`. `-I` keeps the
 checkout, `PYTHONPATH` and the user site out of it.
