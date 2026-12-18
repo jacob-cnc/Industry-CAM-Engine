@@ -88,14 +88,20 @@ finishing sooner is expected on a faster stack and is valid; the histogram cover
 the whole job either way. A job ended by the `timeout` is **incomplete**, not a
 result.
 
-**L3 completeness.** The job counts only with evidence that all 14 × K cases ran:
-one `.ngc` and one `.result.json` per case per pass (each pass in its own scratch
-directory), and in every pass exactly the expected refusals and no others. The exit
-status cannot show this: `regen.py` returns 1 whenever any case refuses
-(`scripts/regression/regen.py`, `return 1 if bad else 0`), and the four corpus
-refusals are expected, so a completed run and a crash both exit nonzero. Fewer
-results, an unexpected refusal, or a changed program list or K make the run
-INCOMPLETE. A shorter Trixie job counts as faster only when its results are
+**L3 completeness.** Before `K` is accepted, record a reviewed **L3 outcome list** on
+Bookworm: one pass of the 14 cases with the same checkout and the same captured live
+table (input and table SHA-256 recorded), giving for each case generated or refused
+and, for each refusal, its exact non-empty reason. The number of refusals on the live
+table is not assumed in advance; the four refusals in
+[regression-evidence.md](regression-evidence.md) §1 belong to the repository table.
+The job counts only with evidence that all 14 × K cases ran: one `.ngc` and one
+`.result.json` per case per pass (each pass in its own scratch directory), and every
+pass, on both platforms, matching that outcome list case by case. The exit status
+cannot show this: `regen.py` returns 1 whenever any case refuses
+(`scripts/regression/regen.py`, `return 1 if bad else 0`), so a completed run with
+expected refusals and a crash both exit nonzero. Fewer results, any outcome that
+differs from the list (a newly refused case included), or a changed program list,
+hash or K make the run INCOMPLETE. A shorter Trixie job counts as faster only when its results are
 complete.
 
 L1–L3 use `latency-histogram` because it reports the servo thread alone at the real
