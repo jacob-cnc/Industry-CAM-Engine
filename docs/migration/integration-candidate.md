@@ -1,7 +1,7 @@
 # Combined Trixie integration candidate (WP1)
 
-**Branch:** `claude/project-thread-7dvkmj`. **Code commit:** `da9f982` (`508600e`, the tests Codex asked for on
-PR #73, plus the Engine-header mask in one identity test; this note follows it). Built 2026-12-18, software only. Nothing here was run on
+**Branch:** `claude/project-thread-7dvkmj`. **Code commit:** `0ac4c9b` (`508600e`, the tests Codex asked for on
+PR #73, plus a pinned header clock in the two identity tests; this note follows it). Built 2026-12-18, software only. Nothing here was run on
 the lathe.
 
 **What it is:** the codebase the lathe would most likely run after the
@@ -14,7 +14,7 @@ to deploy, and not for merge. No source branch was modified, rebased or pushed.
 
 Rebuild and verify from pinned commits:
 `scripts/migration/build-integration-candidate.sh` (prints `OK` only when the
-rebuilt tree equals `da9f982`).
+rebuilt tree equals `0ac4c9b`).
 
 ## 1. Ancestry (verified 2026-12-18 06:25 UTC)
 

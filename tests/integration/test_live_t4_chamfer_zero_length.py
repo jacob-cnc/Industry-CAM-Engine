@@ -28,6 +28,8 @@ A regression here shows at the lathe in packet steps 30.3 (the comp-off feed
 in to X0.9520 Z0.0740), 30.5 / 30.7 (the entry runs X0.9520 -> X1.1000 along
 the chamfer line, as corrected), and 30.11 (the ~.002 face-edge sliver).
 """
+import re
+
 import pytest
 
 from models.tool import ToolDef, ToolDirection, ToolOrientation, ToolType
@@ -68,14 +70,33 @@ def _generate(allow, inject, monkeypatch):
     return res, code, writer.notes
 
 
+class _FixedClock:
+    """outputs.engine_version's datetime with now() pinned: the two generations
+    compared must not straddle a minute in the Engine header. The writer and
+    its branch@sha identity stay real (PR #73 review)."""
+    class datetime:
+        @staticmethod
+        def now():
+            import datetime as _dt
+            return _dt.datetime(2026, 1, 1, 12, 0, 0)
+
+
+# The one comment allowed to differ between two generations: the time taken.
+_GENERATION_TIME = re.compile(r"; Generation time: \d+\.\d ms")
+
+
 def _body(code):
-    return [ln.split("N", 1)[-1].split(" ", 1)[-1] if ln.startswith("N") else ln
-            for ln in code.splitlines() if "Generat" not in ln]
+    """The program without line numbers, less the generation-time comment."""
+    lines = [ln.split("N", 1)[-1].split(" ", 1)[-1] if ln.startswith("N") else ln
+             for ln in code.splitlines()]
+    return [ln for ln in lines if not _GENERATION_TIME.fullmatch(ln)]
 
 
 @pytest.mark.parametrize("allow", (0.0, 0.010))          # 30.1 and 30.13
 @pytest.mark.parametrize("eps", (0.0, 3.0e-10))
 def test_live_t4_collinear_entry_is_unchanged_by_zero_length_moves(allow, eps, monkeypatch):
+    import outputs.engine_version as ev
+    monkeypatch.setattr(ev, "datetime", _FixedClock)
     res, clean, notes = _generate(allow, None, monkeypatch)
     _r, dup, dup_notes = _generate(allow, eps, monkeypatch)
     assert _body(dup) == _body(clean)
