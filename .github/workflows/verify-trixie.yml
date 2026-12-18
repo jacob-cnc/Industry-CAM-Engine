@@ -1,0 +1,26 @@
+# Required verification: the APPROVED MIGRATION target: Debian 13, Python 3.13, D3 venv, LinuxCNC 2.9.10. Expected to be red on any tree without the four geometry compatibility fixes (#58, #60, #62, #63): that red is the true answer, not noise.
+# All checks live in platform-verify.yml and ci/verify/; see ci/README.md.
+name: verify-trixie
+
+on:
+  pull_request:
+  push:
+    branches: [main, "claude/**", "codex/**"]
+  schedule:
+    # Weekly, so Debian point releases and archive changes are caught even when
+    # nobody pushes (the record pins exact apt versions).
+    - cron: "53 7 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: verify-trixie-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  platform:
+    uses: ./.github/workflows/platform-verify.yml
+    with:
+      platform: trixie

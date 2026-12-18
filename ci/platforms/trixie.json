@@ -1,0 +1,92 @@
+{
+ "_comment": "Approved migration target (docs/migration/, D1 and D3 closed): Debian 13, Debian's /usr/bin/python3 3.13, dedicated venv ~/.venvs/industry-cam with --system-site-packages and PYTHONNOUSERSITE=1, the 61 pins of requirements-lathe-trixie.txt inside it, Debian's PyQt5 and LinuxCNC 2.9.10 bindings outside it. tests/test_runtime_env.py is Bookworm-pinned on main, so it is ignored here and replaced by ci/verify/check_env.py until the production runner (WP2) makes it platform-aware.",
+ "name": "trixie",
+ "debian": "trixie",
+ "python": "3.13",
+ "install_mode": "venv",
+ "venv": "~/.venvs/industry-cam",
+ "lockfile": "requirements-lathe-trixie.txt",
+ "lock_pin_count": 62,
+ "pyqt5": "5.15.11",
+ "linuxcnc": {
+  "version": "1:2.9.10",
+  "source": "deb https://www.linuxcnc.org/ trixie base 2.9-uspace",
+  "key_fingerprint": "0CE3E44425B11F871BBCC6F5E43B5A8E78CC2927"
+ },
+ "apt_install": [
+  "python3",
+  "python3-pip",
+  "python3-venv",
+  "python3-pyqt5",
+  "fonts-jetbrains-mono=2.304+ds-5",
+  "fonts-inter=4.1+ds-1",
+  "fonts-dejavu-core=2.37-8",
+  "fontconfig",
+  "libgl1",
+  "libegl1",
+  "libglu1-mesa",
+  "libxkbcommon0",
+  "libxrender1",
+  "libxext6",
+  "libsm6",
+  "libice6",
+  "libx11-6",
+  "gcc",
+  "libc6-dev"
+ ],
+ "apt_versions": {
+  "linuxcnc-uspace": "1:2.9.10",
+  "fonts-jetbrains-mono": "2.304+ds-5",
+  "fonts-inter": "4.1+ds-1",
+  "fonts-dejavu-core": "2.37-8"
+ },
+ "debian_modules": [
+  "linuxcnc",
+  "hal",
+  "_hal",
+  "PyQt5.QtCore",
+  "PyQt5.QtGui",
+  "PyQt5.QtWidgets"
+ ],
+ "locked_modules": [
+  "numpy",
+  "scipy",
+  "shapely",
+  "build123d",
+  "OCP",
+  "pyqtgraph",
+  "ezdxf",
+  "matplotlib",
+  "pytest",
+  "hypothesis",
+  "packaging"
+ ],
+ "pytest_ignore": [],
+ "expected_skips": {
+  "tests.unit.test_generate_checks::test_generate_refuses_to_hand_on_a_program_with_a_deep_rapid_hit": "needs the lathe's LIVE tool table (~/linuxcnc/configs/industry-cam/tool.tbl); CI must not substitute the repository table for it. Runs on the lathe only."
+ },
+ "_apt_note": "gcc and libc6-dev let tests/xvernier compile its bench, as the lathe (halcompile) can.",
+ "lock_closed": true,
+ "required_subsets": {
+  "ci-verifiers": {
+   "paths": [
+    "tests/ci"
+   ],
+   "tests": 65
+  }
+ },
+ "_required_subsets_note": "Each entry also runs as its own pytest process with its own JUnit and verdict, so a native crash elsewhere in the full suite (seen on Trixie: GUI teardown abort) cannot hide it. 'tests' is the exact count required.",
+ "suite": {
+  "_comment": "Full-suite coverage floor. min_collected is set just under the count collected on main + this CI (Bookworm 1592, Trixie ~1541 with test_runtime_env ignored); required_modules must each have a passing test (rs274, architecture, verifier and xvernier coverage).",
+  "min_collected": 1500,
+  "required_modules": [
+   "tests.ci.test_verifiers",
+   "tests.architecture.test_architecture_ratchet",
+   "tests.integration.test_cut_regions",
+   "tests.integration.test_arc_gcode_linuxcnc",
+   "tests.unit.test_g76_threading",
+   "tests.unit.test_sim_path",
+   "tests.xvernier.test_xvernier_bench"
+  ]
+ }
+}

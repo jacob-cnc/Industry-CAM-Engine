@@ -1,0 +1,200 @@
+# Required verification for one lathe platform (reusable; see ci/README.md).
+#
+# Called by verify-bookworm.yml (the production lathe today) and verify-trixie.yml
+# (the approved Debian 13 target). Every step below is required: there is no
+# continue-on-error anywhere, so a green job means every check passed. Later
+# steps run after an earlier failure only to report more, and the job stays red.
+#
+# A green run means "software-verified on this platform's packages in a
+# container". It never means realtime, HAL, motion or machine verification:
+# only the Gate on the lathe, with the owner, gives that.
+#
+# Exploratory probes (trixie-twin and friends) are separate workflows whose
+# names start with `probe-` or live on their own branches; they may allow
+# failures. Nothing here may.
+name: platform-verify
+
+on:
+  workflow_call:
+    inputs:
+      platform:
+        description: "bookworm or trixie (ci/platforms/<platform>.json)"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: ${{ inputs.platform }}
+    runs-on: ubuntu-latest
+    container: debian:${{ inputs.platform }}
+    timeout-minutes: 90
+    env:
+      PLATFORM: ci/platforms/${{ inputs.platform }}.json
+      REPORTS: reports
+      INDUSTRY_CAM_PLATFORM: ${{ inputs.platform }}
+    steps:
+      - name: Bootstrap git for checkout
+        run: |
+          apt-get -o Acquire::Retries=5 update
+          DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=5 install -y --no-install-recommends ca-certificates git
+
+      - uses: actions/checkout@v4
+
+      - name: Provision the platform (apt, LinuxCNC, locked Python packages)
+        id: provision
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          mkdir -p "$REPORTS"
+          ci/verify/provision.sh "$PLATFORM"
+
+      - name: Select the interpreter from the platform record
+        id: interp
+        run: |
+          mode=$(/usr/bin/python3 -I -c 'import json,sys;print(json.load(open(sys.argv[1]))["install_mode"])' "$PLATFORM")
+          if [ "$mode" = venv ]; then
+            v=$(/usr/bin/python3 -I -c 'import json,os,sys;print(os.path.expanduser(json.load(open(sys.argv[1]))["venv"]))' "$PLATFORM")
+            echo "PY=$v/bin/python" >> "$GITHUB_ENV"
+            echo "PYFLAGS=-s" >> "$GITHUB_ENV"
+            echo "PYTHONNOUSERSITE=1" >> "$GITHUB_ENV"
+          else
+            echo "PY=/usr/bin/python3" >> "$GITHUB_ENV"
+            echo "PYFLAGS=" >> "$GITHUB_ENV"
+          fi
+
+      - name: Environment (interpreter, user site, lock drift, provenance, bindings, apt)
+        run: |
+          $PY $PYFLAGS ci/verify/check_env.py "$PLATFORM" --summary "$GITHUB_STEP_SUMMARY" --json "$REPORTS/env.json"
+
+      - name: Required test subsets, each its own process and verdict
+        if: always() && steps.interp.outcome == 'success'
+        shell: bash
+        run: |
+          rc=0
+          while IFS=$'\t' read -r name paths; do
+            [ -n "$name" ] || continue
+            echo "::group::subset $name: $paths"
+            # shellcheck disable=SC2086
+            ci/verify/run_suite.sh "$PLATFORM" "$REPORTS/subset-$name-junit.xml" $paths || rc=1
+            /usr/bin/python3 -I ci/verify/check_junit.py "$PLATFORM" "$REPORTS/subset-$name-junit.xml" \
+              --subset "$name" --summary "$GITHUB_STEP_SUMMARY" || rc=1
+            echo "::endgroup::"
+          done < <(/usr/bin/python3 -I -c 'import json,sys
+          for k,v in json.load(open(sys.argv[1])).get("required_subsets",{}).items(): print(k+"\t"+" ".join(v["paths"]))' "$PLATFORM")
+          exit $rc
+
+      - name: WP2 runtime report (scripts/runtime/verify.sh)
+        if: always() && steps.interp.outcome == 'success'
+        run: scripts/runtime/verify.sh --json "$REPORTS/runtime-verify.json"
+
+      - name: Test suite
+        id: suite
+        if: always() && steps.interp.outcome == 'success'
+        run: ci/verify/run_suite.sh "$PLATFORM" "$REPORTS/junit.xml"
+
+      - name: Suite gate (failures, unexpected skips, truncated report)
+        if: always() && steps.interp.outcome == 'success'
+        run: /usr/bin/python3 -I ci/verify/check_junit.py "$PLATFORM" "$REPORTS/junit.xml" --summary "$GITHUB_STEP_SUMMARY"
+
+      - name: Architecture findings by identity
+        if: always() && steps.interp.outcome == 'success'
+        run: |
+          $PY $PYFLAGS ci/verify/check_architecture.py --summary "$GITHUB_STEP_SUMMARY" 2>&1 | tee "$REPORTS/architecture.txt"
+          exit "${PIPESTATUS[0]}"
+        shell: bash
+
+      - name: Regression corpus inventory (missing fixtures)
+        id: plan
+        if: always()
+        run: /usr/bin/python3 -I ci/verify/check_regression.py plan --list "$REPORTS/programs.txt" --summary "$GITHUB_STEP_SUMMARY"
+
+      - name: Regenerate the corpus (repository tool.tbl)
+        id: regen
+        if: always() && steps.interp.outcome == 'success' && steps.plan.outcome != 'skipped'
+        shell: bash
+        run: |
+          mapfile -t P < "$REPORTS/programs.txt"
+          set +e
+          env -u PYTHONPATH -u PYTHONHOME QT_QPA_PLATFORM=offscreen QT_FONT_DPI=96 \
+            $PY $PYFLAGS scripts/regression/regen.py --tool-table tool.tbl --out "$REPORTS/regen" "${P[@]}"
+          rc=$?
+          # regen.py exits 1 when any program refuses (four are expected to);
+          # anything else is a crash. The compare step judges every case.
+          [ "$rc" -le 1 ] || { echo "regen.py crashed with exit $rc"; exit "$rc"; }
+
+      - name: Compare generated G-code with ci/regression/expected
+        if: always() && steps.regen.outcome == 'success'
+        run: /usr/bin/python3 -I ci/verify/check_regression.py compare --out "$REPORTS/regen" --summary "$GITHUB_STEP_SUMMARY"
+
+      - name: Record what this run stood on
+        if: always()
+        shell: bash
+        run: |
+          {
+            echo "### Platform record: ${{ inputs.platform }}"
+            echo '```'
+            . /etc/os-release; echo "debian $VERSION_CODENAME $(cat /etc/debian_version)"
+            echo "interpreter ${PY:-?} -> $(readlink -f "${PY:-/nonexistent}" 2>/dev/null)"
+            dpkg-query -W linuxcnc-uspace python3 python3-pyqt5 fonts-jetbrains-mono fonts-inter fonts-dejavu-core 2>&1 || true
+            echo "sha256 $(sha256sum requirements-lathe*.txt)"
+            echo '```'
+            echo
+            echo "_Software verification in a container. Not realtime, HAL, motion or machine verification._"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Keep the reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: verify-${{ inputs.platform }}-reports
+          path: ${{ env.REPORTS }}
+          if-no-files-found: ignore
+
+  # Subsets marked "isolated" in the record also run here: Debian's own python3
+  # and python3-pytest, no LinuxCNC archive, no locked packages, no GUI. Their
+  # verdict therefore cannot be lost to a linuxcnc.org timeout or a native crash
+  # elsewhere in the suite. They still run in the full job above as well.
+  isolated:
+    name: ${{ inputs.platform }} isolated subsets
+    runs-on: ubuntu-latest
+    container: debian:${{ inputs.platform }}
+    timeout-minutes: 20
+    env:
+      PLATFORM: ci/platforms/${{ inputs.platform }}.json
+    steps:
+      - name: Minimal Debian packages
+        run: |
+          apt-get -o Acquire::Retries=5 update
+          DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=5 install -y --no-install-recommends \
+            ca-certificates git python3 python3-pytest coreutils util-linux procps
+      - uses: actions/checkout@v4
+      - name: Isolated subsets, each its own verdict
+        shell: bash
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          mkdir -p reports
+          rc=0; n=0
+          while IFS=$'\t' read -r name paths; do
+            [ -n "$name" ] || continue
+            n=$((n + 1))
+            echo "::group::isolated subset $name: $paths"
+            # shellcheck disable=SC2086
+            env -u PYTHONPATH /usr/bin/python3 -m pytest -q -p no:cacheprovider -rf $paths \
+              --junitxml="reports/isolated-$name-junit.xml" || rc=1
+            /usr/bin/python3 -I ci/verify/check_junit.py "$PLATFORM" "reports/isolated-$name-junit.xml" \
+              --subset "$name" --summary "$GITHUB_STEP_SUMMARY" || rc=1
+            echo "::endgroup::"
+          done < <(/usr/bin/python3 -I -c 'import json,sys
+          for k,v in json.load(open(sys.argv[1])).get("required_subsets",{}).items():
+              if v.get("isolated"): print(k+"\t"+" ".join(v["paths"]))' "$PLATFORM")
+          echo "$n isolated subset(s) run" | tee -a "$GITHUB_STEP_SUMMARY"
+          exit $rc
+      - name: Keep the reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: verify-${{ inputs.platform }}-isolated-reports
+          path: reports
+          if-no-files-found: ignore

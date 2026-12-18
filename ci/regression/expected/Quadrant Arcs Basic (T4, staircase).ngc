@@ -1,0 +1,269 @@
+%
+
+; Industry CAM Engine - Generated Program
+; Units: inch
+; Mode: OD
+;
+; === STOCK ===
+; Diameter: 2.0000
+; X Start: 0.0000
+; Z Start: 0.1000
+; Z End: -1.2500
+; Stock Face Z: 0.1000
+; X Park: 2.0000
+; Z Park: 2.0000
+;
+; === TOOL ===
+; Tool Number: T4
+; Description: 
+; Nose Radius: 0.0160
+; Tip Angle: 80.0 deg
+; Edge Length: 0.0000
+; Orientation: 2
+; Direction: R
+; Type: turning
+;
+; === FEEDS & SPEEDS ===
+; Spindle RPM: 1200
+; Roughing Strategy: staircase
+; Roughing DOC (dia): 0.0500
+; Roughing Feed: 0.0080
+; Finish Allowance (dia): 0.0050
+; Finish Passes: 1
+; Spring Pass: 0
+; Finish DOC (dia): 0.0050
+; Finish Feed: 0.0030
+;
+; === PROFILE (6 segments) ===
+; Z Start: 0.0000
+; Z End: -1.2500
+; Seg 1: LINE X0.0000 Z0.0000
+; Seg 2: LINE X0.5000 Z0.0000
+; Seg 3: ARC X1.0000 Z-0.2500 Q
+; Seg 4: LINE X1.0000 Z-0.7500
+; Seg 5: ARC X1.5000 Z-1.0000 -Q
+; Seg 6: LINE X1.5000 Z-1.2500
+;
+; Passes: 35 total, Moves: 178
+; Generation time: 747.9 ms
+
+N10 G20 G7 G18 G40 G49 G80  ; Safety line - inch, diameter mode, ZX plane, comp off
+N20 G90 G95  ; Absolute positioning, feed per revolution
+
+N30 S1200 M3  ; Spindle CW - enables encoder for feed/rev
+N40 G00 X2.0000 Z2.0000  ; Move to park position
+
+N50 T4 M6  ; Load tool T4 - 
+N60 G43  ; Tool length comp on
+; --- tool check: program generated for T4 D0.032000 Q2 ---
+o9001 if [[#5400 NE 4] OR [ABS[#5410 - 0.032000] GT 0.000050] OR [#5413 NE 2]]
+  (DEBUG, TOOL MISMATCH: program expects T4 D0.0320 Q2 - LinuxCNC has T#5400 D#5410 Q#5413. Fix tool table and regenerate, or Resume to continue anyway.)
+  M0
+o9001 endif
+
+N70 G40  ; Cutter comp off - roughing is uncompensated
+N80 M1  ; Optional stop - before cutting (tool at park)
+
+; === FACE PASSES (4 passes) ===
+N90 G00 X2.0100 Z0.1000  ; Approach: Stock OD, Z_start
+N100 G01 X2.0100 Z0.0750 F0.0080  ; Face pass 1: feed Z to 0.0750
+N110 G01 X2.0000 Z0.0750  ; Face pass 1: feed to X_start
+N120 G01 X0.0000 Z0.0750  ; Face pass 1: feed to X_start
+N130 G00 X2.0100 Z0.1000  ; Retract X to stock OD, Z=0.1000 (prev pass)
+N140 G01 X2.0100 Z0.0500  ; Face pass 2: feed Z to 0.0500
+N150 G01 X2.0000 Z0.0500  ; Face pass 2: feed to X_start
+N160 G01 X0.0000 Z0.0500  ; Face pass 2: feed to X_start
+N170 G00 X2.0100 Z0.0750  ; Retract X to stock OD, Z=0.0750 (prev pass)
+N180 G01 X2.0100 Z0.0250  ; Face pass 3: feed Z to 0.0250
+N190 G01 X2.0000 Z0.0250  ; Face pass 3: feed to X_start
+N200 G01 X0.0000 Z0.0250  ; Face pass 3: feed to X_start
+N210 G00 X2.0100 Z0.0500  ; Retract X to stock OD, Z=0.0500 (prev pass)
+N220 G01 X2.0100 Z0.0025  ; Face pass 4: feed Z to 0.0025
+N230 G01 X2.0000 Z0.0025  ; Face pass 4: feed to X_start
+N240 G01 X0.0000 Z0.0025  ; Face pass 4: feed to X_start
+N250 G00 X2.0100 Z0.0250  ; Retract X to stock OD, Z=0.0250 (prev pass)
+
+; === ROUGHING PASSES (29 passes) ===
+N260 G00 X2.0050 Z0.1500  ; Rough pass 1: approach
+N270 G00 X2.0050 Z0.0025  ; Rough pass 1: approach
+N280 G01 X1.9500 Z0.0025  ; Rough pass 1: feed X to DOC level
+N290 G01 X1.9500 Z-1.2500  ; Rough pass 1 cut
+N300 G00 X2.0050 Z-1.2500  ; Rough pass 1: retract X to X2.0050
+N310 G00 X2.0050 Z0.0025  ; Rough pass 2: approach
+N320 G00 X1.9500 Z0.0025  ; Rough pass 2: approach
+N330 G01 X1.9000 Z0.0025  ; Rough pass 2: feed X to DOC level
+N340 G01 X1.9000 Z-1.2500  ; Rough pass 2 cut
+N350 G00 X1.9600 Z-1.2500  ; Rough pass 2: retract X to X1.9600
+N360 G00 X1.9600 Z0.0025  ; Rough pass 3: approach
+N370 G00 X1.9000 Z0.0025  ; Rough pass 3: approach
+N380 G01 X1.8500 Z0.0025  ; Rough pass 3: feed X to DOC level
+N390 G01 X1.8500 Z-1.2500  ; Rough pass 3 cut
+N400 G00 X1.9100 Z-1.2500  ; Rough pass 3: retract X to X1.9100
+N410 G00 X1.9100 Z0.0025  ; Rough pass 4: approach
+N420 G00 X1.8500 Z0.0025  ; Rough pass 4: approach
+N430 G01 X1.8000 Z0.0025  ; Rough pass 4: feed X to DOC level
+N440 G01 X1.8000 Z-1.2500  ; Rough pass 4 cut
+N450 G00 X1.8600 Z-1.2500  ; Rough pass 4: retract X to X1.8600
+N460 G00 X1.8600 Z0.0025  ; Rough pass 5: approach
+N470 G00 X1.8000 Z0.0025  ; Rough pass 5: approach
+N480 G01 X1.7500 Z0.0025  ; Rough pass 5: feed X to DOC level
+N490 G01 X1.7500 Z-1.2500  ; Rough pass 5 cut
+N500 G00 X1.8100 Z-1.2500  ; Rough pass 5: retract X to X1.8100
+N510 G00 X1.8100 Z0.0025  ; Rough pass 6: approach
+N520 G00 X1.7500 Z0.0025  ; Rough pass 6: approach
+N530 G01 X1.7000 Z0.0025  ; Rough pass 6: feed X to DOC level
+N540 G01 X1.7000 Z-1.2500  ; Rough pass 6 cut
+N550 G00 X1.7600 Z-1.2500  ; Rough pass 6: retract X to X1.7600
+N560 G00 X1.7600 Z0.0025  ; Rough pass 7: approach
+N570 G00 X1.7000 Z0.0025  ; Rough pass 7: approach
+N580 G01 X1.6500 Z0.0025  ; Rough pass 7: feed X to DOC level
+N590 G01 X1.6500 Z-1.2500  ; Rough pass 7 cut
+N600 G00 X1.7100 Z-1.2500  ; Rough pass 7: retract X to X1.7100
+N610 G00 X1.7100 Z0.0025  ; Rough pass 8: approach
+N620 G00 X1.6500 Z0.0025  ; Rough pass 8: approach
+N630 G01 X1.6000 Z0.0025  ; Rough pass 8: feed X to DOC level
+N640 G01 X1.6000 Z-1.2500  ; Rough pass 8 cut
+N650 G00 X1.6600 Z-1.2500  ; Rough pass 8: retract X to X1.6600
+N660 G00 X1.6600 Z0.0025  ; Rough pass 9: approach
+N670 G00 X1.6000 Z0.0025  ; Rough pass 9: approach
+N680 G01 X1.5500 Z0.0025  ; Rough pass 9: feed X to DOC level
+N690 G01 X1.5500 Z-1.2500  ; Rough pass 9 cut
+N700 G00 X1.6100 Z-1.2500  ; Rough pass 9: retract X to X1.6100
+N710 G00 X1.6100 Z0.0025  ; Rough pass 10: approach
+N720 G00 X1.5500 Z0.0025  ; Rough pass 10: approach
+N730 G01 X1.5000 Z0.0025  ; Rough pass 10: feed X to DOC level
+N740 G01 X1.5000 Z-0.9975  ; Rough pass 10 cut
+N750 G00 X1.5550 Z-0.9700  ; Rough pass 10: 45 deg pull-off to X1.5550
+N760 G00 X1.5550 Z0.0025  ; Rough pass 11: approach
+N770 G00 X1.5000 Z0.0025  ; Rough pass 11: approach
+N780 G01 X1.4500 Z0.0025  ; Rough pass 11: feed X to DOC level
+N790 G01 X1.4500 Z-0.9962  ; Rough pass 11 cut
+N800 G00 X1.5050 Z-0.9687  ; Rough pass 11: 45 deg pull-off to X1.5050
+N810 G00 X1.5050 Z0.0025  ; Rough pass 12: approach
+N820 G00 X1.4500 Z0.0025  ; Rough pass 12: approach
+N830 G01 X1.4000 Z0.0025  ; Rough pass 12: feed X to DOC level
+N840 G01 X1.4000 Z-0.9924  ; Rough pass 12 cut
+N850 G00 X1.4550 Z-0.9649  ; Rough pass 12: 45 deg pull-off to X1.4550
+N860 G00 X1.4550 Z0.0025  ; Rough pass 13: approach
+N870 G00 X1.4000 Z0.0025  ; Rough pass 13: approach
+N880 G01 X1.3500 Z0.0025  ; Rough pass 13: feed X to DOC level
+N890 G01 X1.3500 Z-0.9859  ; Rough pass 13 cut
+N900 G00 X1.4050 Z-0.9584  ; Rough pass 13: 45 deg pull-off to X1.4050
+N910 G00 X1.4050 Z0.0025  ; Rough pass 14: approach
+N920 G00 X1.3500 Z0.0025  ; Rough pass 14: approach
+N930 G01 X1.3000 Z0.0025  ; Rough pass 14: feed X to DOC level
+N940 G01 X1.3000 Z-0.9764  ; Rough pass 14 cut
+N950 G00 X1.3550 Z-0.9489  ; Rough pass 14: 45 deg pull-off to X1.3550
+N960 G00 X1.3550 Z0.0025  ; Rough pass 15: approach
+N970 G00 X1.3000 Z0.0025  ; Rough pass 15: approach
+N980 G01 X1.2500 Z0.0025  ; Rough pass 15: feed X to DOC level
+N990 G01 X1.2500 Z-0.9636  ; Rough pass 15 cut
+N1000 G00 X1.3050 Z-0.9361  ; Rough pass 15: 45 deg pull-off to X1.3050
+N1010 G00 X1.3050 Z0.0025  ; Rough pass 16: approach
+N1020 G00 X1.2500 Z0.0025  ; Rough pass 16: approach
+N1030 G01 X1.2000 Z0.0025  ; Rough pass 16: feed X to DOC level
+N1040 G01 X1.2000 Z-0.9469  ; Rough pass 16 cut
+N1050 G00 X1.2550 Z-0.9194  ; Rough pass 16: 45 deg pull-off to X1.2550
+N1060 G00 X1.2550 Z0.0025  ; Rough pass 17: approach
+N1070 G00 X1.2000 Z0.0025  ; Rough pass 17: approach
+N1080 G01 X1.1500 Z0.0025  ; Rough pass 17: feed X to DOC level
+N1090 G01 X1.1500 Z-0.9250  ; Rough pass 17 cut
+N1100 G00 X1.2050 Z-0.8975  ; Rough pass 17: 45 deg pull-off to X1.2050
+N1110 G00 X1.2050 Z0.0025  ; Rough pass 18: approach
+N1120 G00 X1.1500 Z0.0025  ; Rough pass 18: approach
+N1130 G01 X1.1000 Z0.0025  ; Rough pass 18: feed X to DOC level
+N1140 G01 X1.1000 Z-0.8958  ; Rough pass 18 cut
+N1150 G00 X1.1550 Z-0.8683  ; Rough pass 18: 45 deg pull-off to X1.1550
+N1160 G00 X1.1550 Z0.0025  ; Rough pass 19: approach
+N1170 G00 X1.1000 Z0.0025  ; Rough pass 19: approach
+N1180 G01 X1.0500 Z0.0025  ; Rough pass 19: feed X to DOC level
+N1190 G01 X1.0500 Z-0.8531  ; Rough pass 19 cut
+N1200 G00 X1.1050 Z-0.8256  ; Rough pass 19: 45 deg pull-off to X1.1050
+N1210 G00 X1.1050 Z0.0025  ; Rough pass 20: approach
+N1220 G00 X1.0500 Z0.0025  ; Rough pass 20: approach
+N1230 G01 X1.0000 Z0.0025  ; Rough pass 20: feed X to DOC level
+N1240 G01 X1.0000 Z-0.2146  ; Rough pass 20 cut
+N1250 G00 X1.0550 Z-0.1871  ; Rough pass 20: 45 deg pull-off to X1.0550
+N1260 G00 X1.0550 Z0.0025  ; Rough pass 21: approach
+N1270 G00 X1.0000 Z0.0025  ; Rough pass 21: approach
+N1280 G01 X0.9500 Z0.0025  ; Rough pass 21: feed X to DOC level
+N1290 G01 X0.9500 Z-0.1354  ; Rough pass 21 cut
+N1300 G00 X1.0050 Z-0.1079  ; Rough pass 21: 45 deg pull-off to X1.0050
+N1310 G00 X1.0050 Z0.0025  ; Rough pass 22: approach
+N1320 G00 X0.9500 Z0.0025  ; Rough pass 22: approach
+N1330 G01 X0.9000 Z0.0025  ; Rough pass 22: feed X to DOC level
+N1340 G01 X0.9000 Z-0.0959  ; Rough pass 22 cut
+N1350 G00 X0.9550 Z-0.0684  ; Rough pass 22: 45 deg pull-off to X0.9550
+N1360 G00 X0.9550 Z0.0025  ; Rough pass 23: approach
+N1370 G00 X0.9000 Z0.0025  ; Rough pass 23: approach
+N1380 G01 X0.8500 Z0.0025  ; Rough pass 23: feed X to DOC level
+N1390 G01 X0.8500 Z-0.0680  ; Rough pass 23 cut
+N1400 G00 X0.9050 Z-0.0405  ; Rough pass 23: 45 deg pull-off to X0.9050
+N1410 G00 X0.9050 Z0.0025  ; Rough pass 24: approach
+N1420 G00 X0.8500 Z0.0025  ; Rough pass 24: approach
+N1430 G01 X0.8000 Z0.0025  ; Rough pass 24: feed X to DOC level
+N1440 G01 X0.8000 Z-0.0469  ; Rough pass 24 cut
+N1450 G00 X0.8550 Z-0.0194  ; Rough pass 24: 45 deg pull-off to X0.8550
+N1460 G00 X0.8550 Z0.0025  ; Rough pass 25: approach
+N1470 G00 X0.8000 Z0.0025  ; Rough pass 25: approach
+N1480 G01 X0.7500 Z0.0025  ; Rough pass 25: feed X to DOC level
+N1490 G01 X0.7500 Z-0.0306  ; Rough pass 25 cut
+N1500 G00 X0.8050 Z-0.0031  ; Rough pass 25: 45 deg pull-off to X0.8050
+N1510 G00 X0.8050 Z0.0025  ; Rough pass 26: approach
+N1520 G00 X0.7500 Z0.0025  ; Rough pass 26: approach
+N1530 G01 X0.7000 Z0.0025  ; Rough pass 26: feed X to DOC level
+N1540 G01 X0.7000 Z-0.0181  ; Rough pass 26 cut
+N1550 G00 X0.7550 Z0.0025  ; Rough pass 26: 45 deg pull-off to X0.7550
+N1560 G00 X0.7000 Z0.0025  ; Rough pass 27: approach
+N1570 G01 X0.6500 Z0.0025  ; Rough pass 27: feed X to DOC level
+N1580 G01 X0.6500 Z-0.0089  ; Rough pass 27 cut
+N1590 G00 X0.7050 Z0.0025  ; Rough pass 27: 45 deg pull-off to X0.7050
+N1600 G00 X0.6500 Z0.0025  ; Rough pass 28: approach
+N1610 G01 X0.6000 Z0.0025  ; Rough pass 28: feed X to DOC level
+N1620 G01 X0.6000 Z-0.0025  ; Rough pass 28 cut
+N1630 G00 X0.6550 Z0.0025  ; Rough pass 28: 45 deg pull-off to X0.6550
+N1640 G00 X0.6000 Z0.0025  ; Rough pass 29: approach
+N1650 G01 X0.5500 Z0.0025  ; Rough pass 29: feed X to DOC level
+N1660 G01 X0.5500 Z0.0013  ; Rough pass 29 cut
+N1670 G00 X2.0050 Z0.0025  ; Rough pass 29: 45 deg pull-off to X2.0050
+
+; === CLEANUP PASS (semi-finish, roughing boundary contour) ===
+N1680 G00 X2.0050 Z0.1000  ; Contour approach: rise to clearance Z (comp off)
+N1690 G00 X-0.0070 Z0.1000  ; Contour approach: above entry point, feed-in start (comp off)
+N1700 G01 X-0.0270 Z0.1000  ; Contour approach: feed in to entry X (comp off)
+N1710 G42  ; Cutter comp on (TNR=0.0160)
+N1720 G01 X-0.0270 Z0.0025  ; Comp entry move (in air)
+N1730 G01 X0.0050 Z0.0025  ; Comp entry: onto face start
+N1740 G01 X0.5000 Z0.0025  ; Cleanup move 1
+N1750 G03 X1.0050 Z-0.2500 I0.0000 K-0.2525  ; Cleanup move 2
+N1760 G01 X1.0050 Z-0.7500  ; Cleanup move 3
+N1770 G02 X1.5050 Z-0.9975 I0.2475 K0.0000  ; Cleanup move 4
+N1780 G01 X1.5050 Z-1.2475  ; Cleanup move 5
+N1790 G40  ; Cutter comp off - exit
+N1800 G00 X2.0100 Z0.0025  ; Diagonal retract after cleanup
+
+N1810 M1  ; Optional stop - before the finish pass - measure, adjust wear
+; === FINISH PASS (profile contour) ===
+; Finish cutting pass 1
+N1820 G00 X2.0100 Z0.1000  ; Contour approach: rise to clearance Z (comp off)
+N1830 G00 X-0.0160 Z0.1000  ; Contour approach: above entry point, feed-in start (comp off)
+N1840 G01 X-0.0360 Z0.1000 F0.0030  ; Contour approach: feed in to entry X (comp off)
+N1850 G42  ; Cutter comp on (TNR=0.0160)
+N1860 G01 X-0.0360 Z0.0000  ; Comp entry move (in air)
+N1870 G01 X0.0000 Z0.0000  ; Comp entry: onto face start
+N1880 G01 X0.5000 Z0.0000  ; Finish cutting pass 1: move 1
+N1890 G03 X1.0000 Z-0.2500 I0.0000 K-0.2500  ; Finish cutting pass 1: move 2
+N1900 G01 X1.0000 Z-0.7500  ; Finish cutting pass 1: move 3
+N1910 G02 X1.5000 Z-1.0000 I0.2500 K0.0000  ; Finish cutting pass 1: move 4
+N1920 G01 X1.5000 Z-1.2500  ; Finish cutting pass 1: move 5
+
+N1930 G40  ; Cutter comp off - exit
+N1940 G00 X2.0100 Z0.0000  ; Diagonal retract after final finish/spring
+; === PROGRAM END ===
+N1950 G40  ; Cutter comp cancel
+N1960 G00 X2.0500 Z0.0000  ; Return to park (1/3): retract X clear
+N1970 G00 X2.0500 Z2.0000  ; Return to park (2/3): traverse Z to park
+N1980 G00 X2.0000 Z2.0000  ; Return to park (3/3): X to park
+N1990 M5  ; Spindle stop
+N2000 M2  ; Program end
+%
