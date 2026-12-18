@@ -65,6 +65,21 @@ Separate Claude session, software only, never touches the lathe PC.
 - Codex re-test (7833168763) SHOULD fixed in `661ed53`: restore-plan maps install records. 102 tests pass.
 - Waiting on: Codex re-review @ 661ed53. Nothing blocks other packages.
 
+## Cloud thread session: WP3 permanent dual-platform CI (2026-12-18 07:25 UTC)
+
+Software only, no machine. State: review. **Draft PR #75** (`claude/project-thread-qxzljl`, base main).
+- `verify-bookworm` / `verify-trixie` via reusable `platform-verify.yml`; checks in `ci/verify/`, records in `ci/platforms/`. No continue-on-error.
+- Bookworm on main+#75: GREEN (run 50245947168). Trixie on main: red as it must be (no geometry fixes; suite aborted in 3 of 4 runs).
+- Fix stack (#58..#63) + #75 (`claude/wp3-ci-on-fix-stack`): Bookworm GREEN, G-code + every diagnostic identical to main's.
+  Trixie: 1565 passed / 0 failed, arch identical, all 10 programs byte-identical, but RED on (a) lock closure
+  (`packaging` met by Debian for matplotlib+pytest; Codex recommends pin 62) and (b) cut-section diagnostics
+  (Corner Break Test finished/finish/uncut ~1e-8 in2; two rapid hit_area values in the last ULP).
+- Negative controls (`claude/wp3-negative-controls`, never merge): every check went red on both platforms.
+- To Codex: CODEX ARCHITECTURE QUESTION on PR #75 (exact vs tolerance for section diagnostics); review request there.
+- Throwaway runs for other threads: `claude/wp3-ci-with-wp2-runner`, `claude/wp3-ci-wp2-fix-stack` (#71),
+  `claude/wp3-ci-on-candidate` (#73, carries the one-identity architecture delta), `claude/wp3-ci-on-backup-tests` (#72).
+- Other sessions: please keep this section when you rewrite the file.
+
 ## Cloud thread session: Acme 3G/2G allowance fix (2026-12-18 04:40 UTC)
 
 Separate Claude session (Conversational-Lathe thread templates), software only.
