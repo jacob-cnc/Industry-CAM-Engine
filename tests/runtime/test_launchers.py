@@ -569,15 +569,21 @@ def test_build_activate_relative_target_and_rollback(tmp_path):
              "--target", rel, "--wheelhouse", str(wheelhouse), "--activate"],
             cwd=work, env=rig.env(), capture_output=True, text=True, timeout=300)
 
+    def why(r, rel):
+        # Quote the FAIL lines in full: CI truncates long assertion messages.
+        report = work / rel / "preflight-full.json"
+        found = json.loads(report.read_text())["findings"] if report.exists() else []
+        return "\n".join(f"{f['level']} {f['id']}: {f['message'][:300]}" for f in found) or r.stderr[-2000:]
+
     r = build("builds/v1")
-    assert r.returncode == 0, r.stderr
+    assert r.returncode == 0, why(r, "builds/v1")
     v1 = work / "builds" / "v1"
     assert os.readlink(link) == str(v1)        # absolute, not relative to ~/.venvs
     assert link.resolve() == v1.resolve()
     assert (v1 / "previous-activation.txt").read_text().strip() == "none"
 
     r = build("builds/v2")
-    assert r.returncode == 0, r.stderr
+    assert r.returncode == 0, why(r, "builds/v2")
     v2 = work / "builds" / "v2"
     assert os.readlink(link) == str(v2)
     assert (v2 / "previous-activation.txt").read_text().strip() == str(v1)

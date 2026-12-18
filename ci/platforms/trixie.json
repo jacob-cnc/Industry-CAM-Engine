@@ -6,7 +6,7 @@
  "install_mode": "venv",
  "venv": "~/.venvs/industry-cam",
  "lockfile": "requirements-lathe-trixie.txt",
- "lock_pin_count": 61,
+ "lock_pin_count": 62,
  "pyqt5": "5.15.11",
  "linuxcnc": {
   "version": "1:2.9.10",
@@ -58,11 +58,22 @@
   "ezdxf",
   "matplotlib",
   "pytest",
-  "hypothesis"
+  "hypothesis",
+  "packaging"
  ],
  "pytest_ignore": [],
  "expected_skips": {
   "tests.unit.test_generate_checks::test_generate_refuses_to_hand_on_a_program_with_a_deep_rapid_hit": "needs the lathe's LIVE tool table (~/linuxcnc/configs/industry-cam/tool.tbl); CI must not substitute the repository table for it. Runs on the lathe only."
  },
- "_apt_note": "gcc and libc6-dev let tests/xvernier compile its bench, as the lathe (halcompile) can."
+ "_apt_note": "gcc and libc6-dev let tests/xvernier compile its bench, as the lathe (halcompile) can.",
+ "lock_closed": true,
+ "required_subsets": {
+  "ci-verifiers": {
+   "paths": [
+    "tests/ci"
+   ],
+   "tests": 38
+  }
+ },
+ "_required_subsets_note": "Each entry also runs as its own pytest process with its own JUnit and verdict, so a native crash elsewhere in the full suite (seen on Trixie: GUI teardown abort) cannot hide it. 'tests' is the exact count required."
 }

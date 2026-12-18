@@ -66,5 +66,16 @@
  "expected_skips": {
   "tests.unit.test_generate_checks::test_generate_refuses_to_hand_on_a_program_with_a_deep_rapid_hit": "needs the lathe's LIVE tool table (~/linuxcnc/configs/industry-cam/tool.tbl); CI must not substitute the repository table for it. Runs on the lathe only."
  },
- "_apt_note": "python3-matplotlib, python3-shapely and python3-pyqtgraph are installed because requirements-lathe.txt's header records them on the lathe (shadowed by the ~/.local copies). Their Debian dependencies are what satisfy the packages the 45-pin lock does not list; without them pip installs 9 unlocked packages into ~/.local (first run 50241097663). gcc and libc6-dev let tests/xvernier compile its bench, as the lathe (halcompile) can."
+ "_apt_note": "python3-matplotlib, python3-shapely and python3-pyqtgraph are installed because requirements-lathe.txt's header records them on the lathe (shadowed by the ~/.local copies). Their Debian dependencies are what satisfy the packages the 45-pin lock does not list; without them pip installs 9 unlocked packages into ~/.local (first run 50241097663). gcc and libc6-dev let tests/xvernier compile its bench, as the lathe (halcompile) can.",
+ "lock_closed": false,
+ "_lock_closed_note": "The Bookworm lock is the lathe's pip freeze --user; its dependencies on Debian python3-* packages are reported, not failed. Trixie's D3 lock must be closed.",
+ "required_subsets": {
+  "ci-verifiers": {
+   "paths": [
+    "tests/ci"
+   ],
+   "tests": 38
+  }
+ },
+ "_required_subsets_note": "Each entry also runs as its own pytest process with its own JUnit and verdict, so a native crash elsewhere in the full suite (seen on Trixie: GUI teardown abort) cannot hide it. 'tests' is the exact count required."
 }

@@ -1,6 +1,6 @@
 # Industry CAM Python environment · D3
 
-**Owner decision, 17 December 2026.** Build a dedicated venv from Debian's /usr/bin/python3 on Trixie. Use --system-site-packages for the Debian LinuxCNC 2.9.10 bindings and PyQt5. Disable the user site during installation, testing and launch. Install the [61 pins](../../requirements-lathe-trixie.txt) inside this environment. Keep Bookworm unchanged until its machine work is complete.
+**Owner decision, 17 December 2026.** Build a dedicated venv from Debian's /usr/bin/python3 on Trixie. Use --system-site-packages for the Debian LinuxCNC 2.9.10 bindings and PyQt5. Disable the user site during installation, testing and launch. Install the [62 pins](../../requirements-lathe-trixie.txt) inside this environment (61 until 18 December, when `packaging` was added; see below). Keep Bookworm unchanged until its machine work is complete.
 
 ## CI evidence
 
@@ -43,7 +43,7 @@ Every entry point selects its interpreter the same way, through `scripts/runtime
 | | Bookworm (production until cutover) | Trixie (D3) |
 |---|---|---|
 | Interpreter | `/usr/bin/python3` 3.11, no venv | `~/.venvs/industry-cam/bin/python -s`, `PYTHONNOUSERSITE=1` |
-| Packages | `~/.local` user site, `requirements-lathe.txt` (45) | inside the venv, `requirements-lathe-trixie.txt` (61), nothing extra |
+| Packages | `~/.local` user site, `requirements-lathe.txt` (45) | inside the venv, `requirements-lathe-trixie.txt` (62), nothing extra |
 | Checks | fatal: interpreter, Debian PyQt5, and under LinuxCNC the bindings. Lock drift and origins are WARN lines | every check fatal |
 
 Bookworm keeps its runtime exactly; the only change there is that the interpreter is named instead of found on `PATH`, and that a GUI whose LinuxCNC bindings do not import no longer starts on simulated data (`hal/factory.py` falls back to the mock backend silently). Bookworm checks stay non-fatal for lock drift so the launcher is never stricter than what the queued gate packets were qualified on. When Bookworm is retired, delete its record.
@@ -56,7 +56,7 @@ Bookworm keeps its runtime exactly; the only change there is that the interprete
 
 **Finding, first rehearsal (18 December).** Without `--ignore-installed`, pip skips any pin that a system-site package already satisfies at the same version. That package then imports from outside the venv, owned by apt or a root pip install. The rehearsal caught three (`pygments`, `requests`, `typing-extensions`) through `lock.origin.*`. A `pip freeze --local` comparison does not see it, because freeze lists only the venv. Codex's probe checked every origin and passed, so its CI image held no same-version copy; the lathe, with a desktop's worth of apt Python packages, is not guaranteed to be the same, and the rehearsal host was not.
 
-**Finding, offline-kit build (18 December, WP5).** The 61-pin lock is not closed. `matplotlib` (and `pytest`) require `packaging`, which is not in the lock. pip reports it "already satisfied" from Debian's `python3-packaging` in `/usr/lib/python3/dist-packages`, which arrives with `python3-pip`. `pip check` and `freeze --local` both pass. The preflight now checks the closure (`lock.closure.*`), so a Trixie build fails until the lock gains a `packaging` pin or the owner accepts it as a Debian-provided dependency. The 2049d5e CI evidence carried the same gap. **OWNER DECISION REQUIRED** (with Codex), raised on PR #74 and PR #71.
+**Finding, offline-kit build (18 December, WP5).** The 61-pin lock is not closed. `matplotlib` (and `pytest`) require `packaging`, which is not in the lock. pip reports it "already satisfied" from Debian's `python3-packaging` in `/usr/lib/python3/dist-packages`, which arrives with `python3-pip`. `pip check` and `freeze --local` both pass. The preflight now checks the closure (`lock.closure.*`). The 2049d5e CI evidence carried the same gap. **Resolved by the owner on 18 December:** `packaging==25.0` (Debian's own version, recommended by Codex) is pin 62. The CI evidence above is a 61-pin result.
 
 ### Rebuild and rollback
 
