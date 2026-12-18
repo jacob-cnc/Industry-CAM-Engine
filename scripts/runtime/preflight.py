@@ -50,8 +50,10 @@ FOREIGN = re.compile(r"(miniforge|mambaforge|miniconda|anaconda|/conda/|/\.?venv
 # importable from both Debian and the lock: checked for where they resolve.
 CAM_MODULES = ("numpy", "scipy", "shapely", "build123d", "OCP", "pyqtgraph",
                "ezdxf", "matplotlib")
-# pip ships with the venv (ensurepip) and is not part of `pip freeze --local`.
-VENV_TOOLING = {"pip"}
+# What ensurepip itself puts in a new venv; not part of `pip freeze --local`.
+# Python 3.11's ensurepip also bundles setuptools (dropped in 3.12), which only
+# matters for the hermetic tests on Bookworm; the Trixie venv is 3.13.
+VENV_TOOLING = {"pip"} | ({"setuptools"} if sys.version_info < (3, 12) else set())
 
 
 def norm(name: str) -> str:
@@ -296,7 +298,7 @@ def main(argv=None) -> int:
                         f"{dist.metadata['Name']} {dist.version} is in the venv but not in the lock")
         check_closure(r, packages)
         local = Path(sys.base_prefix) / "local" / "lib"
-        for d in sorted(local.glob("python3*/dist-packages")):
+        for d in sorted(local.glob("python%d.%d/dist-packages" % sys.version_info[:2])):
             stray = sorted(f"{x.metadata['Name']} {x.version}" for x in metadata.distributions(path=[str(d)]))
             r.check(not stray, "usrlocal.packages",
                     f"{d} holds {', '.join(stray)}; it sits between the venv and Debian on sys.path")
