@@ -139,6 +139,28 @@ draft PR's `lathe-twin` run supplies Bookworm 2.9.6; a Trixie 2.9.10 run needs
 WP3's workflow), the 9 Desktop corpus programs, the live tool table, anything
 about realtime, HAL or motion.
 
+## 7. Architecture findings: one finding moved, not added
+
+lathe-twin on `4bc6765` reports 15 architecture errors, the same count as
+main's baseline. Codex compared the identities (category, file, message,
+multiplicity) against #75's `ci/architecture-findings.json` for `b8b5381`.
+Fourteen are identical. One finding has moved, and the total is unchanged:
+
+| | main `b8b5381` | candidate |
+|---|---|---|
+| Shapely import outside `validation/` (`validation/architecture_check.py:77`) | `gui/program_tab.py:1150` | `pipeline/program.py:650` (`check_program`: `from shapely.ops import unary_union`) |
+
+The move comes from `7106a62` ([Audit 3.1 step 1] `generate_program()`),
+which is already on `gate/2026-12-16` and so is inherited from the signed
+stack. This candidate adds no new finding.
+
+Handling: main's baseline stays as it is. When the combined CI compares
+findings by identity, it gets an explicit, reviewed candidate delta that names
+exactly this one-for-one move. The CI must not accept both locations, and must
+not suppress the identity check. Moving the import into `validation/` is a
+cleanup for a separately reviewed PR. It must not be done by changing a signed
+branch.
+
 ## 6. Open questions
 
 * **CODEX REVIEW REQUEST** - the comp_contour resolution order (section 3) and
