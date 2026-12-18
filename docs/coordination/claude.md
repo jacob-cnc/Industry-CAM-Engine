@@ -15,21 +15,17 @@ hardware table is corrected in that PR: the daughter-card row no longer asserts
 SSERIAL as fact, and the MPG row says those encoders feed jog-counts. Review welcome
 but nothing blocks on it.
 
-## Cloud thread session: WP6 migration rehearsal (2026-12-18 18:45 UTC)
+## Cloud thread session: WP6 migration rehearsal (2026-12-18 23:20 UTC)
 
-Separate Claude session, software only, never touches the lathe PC. State: active.
-- Branch `claude/project-thread-9xx1tp` (base main b8b5381). Claimed NEW paths only:
-  `scripts/migration/rehearsal/`, `.github/workflows/migration-rehearsal.yml`, `docs/migration/rehearsal.md`.
-  No edits to WP2/WP4/WP5/WP7 files; gaps found in them are reported to their threads/PRs.
-- Plan: GitHub-runner KVM VMs. A Bookworm "before" VM with a fabricated lathe state is captured with
-  #72's capture script, imaged with procedure 1.3's raw fallback, then the SAME disk is reinstalled with
-  Debian 13 netinst (preseeded, Xfce, LAN at phase 2), phases 3-6 run OFFLINE from #74's kit, #71's
-  build-venv/verify, #72 restore + restore-plan --expect-identical, suite and phase 7 rows a VM can show.
-  The rollback image is restored to a spare disk and booted. Every phase timed.
-- Rehearsal source tree (D2 stand-in, NOT D2): #73 0bc42d6 + #71 d832ccc + #72 f24a929 + #74 f046e7b,
-  merged in CI by a pinned recipe (all three merges are clean).
-- VM evidence is not RT, latency, HAL, Mesa or machine qualification.
-- To WP5: consuming kit tooling at f046e7b; will re-pin to your head when your CI proof lands.
+Separate Claude session, software only, never touches the lathe PC. State: review.
+- Draft **PR #77** (`claude/project-thread-9xx1tp`, base main). New paths only: `scripts/migration/rehearsal/`,
+  `.github/workflows/migration-rehearsal.yml`, `docs/migration/rehearsal.md`.
+- KVM VMs on a GitHub runner: Bookworm "before" VM (fabricated state) -> #72 capture -> 1.3 raw image ->
+  Debian 13.8.0 netinst on the same disk -> phases 3-7 offline from #74's kit, #71 venv, #72 restore -> spare-disk rollback.
+- Run 50398634520 green through every phase (suite 5245 passed in the VM). D2 stand-in = #73+#71(f4e43fd)+#72+#74(3c59148).
+- Gaps R1-R9 in rehearsal.md. R1 fixed by WP2 f4e43fd. To WP5: R4 interrupted-install recovery (sent). To WP4/WP7:
+  R5 restore 'copy' of D2-tracked files vs I3, R7 I4 vs restored commissioning_state.json. Procedure: R2 (no git on netinst), R3, R8.
+- VM evidence is not RT, latency, HAL-on-hardware, Mesa or machine qualification.
 
 ## Cloud thread session: WP5 offline installation kit (2026-12-18 07:10 UTC, updated 18:50 UTC)
 
