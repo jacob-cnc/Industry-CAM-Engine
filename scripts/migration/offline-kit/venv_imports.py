@@ -15,6 +15,14 @@ Names that cannot be imported by name are skipped: non-identifiers (.libs,
 (../, bin/). Every file RECORD lists must exist, and every remaining candidate must resolve with find_spec, exactly as
 an import would, and the result must lie inside the venv.
 
+One reviewed exception: svgelements 1.9.6 installs its own test suite as a
+top-level package named "test". On Debian the standard library's "test"
+package (libpython3.13-stdlib ships test/__init__.py) comes first on sys.path
+and shadows it; nothing in the runtime imports either. So for that one name
+the check accepts the stdlib or the venv, and nothing else. Any other pin that
+ships a name resolving outside the venv fails until it is reviewed and added
+to STDLIB_SHADOWED.
+
 Stdlib only.
 """
 
@@ -22,8 +30,13 @@ from __future__ import annotations
 
 import csv
 import importlib.util
+import sysconfig
 from importlib import metadata
 from pathlib import Path, PurePosixPath
+
+
+# distribution name -> top-level names it ships that the stdlib shadows (reviewed).
+STDLIB_SHADOWED = {"svgelements": {"test"}}
 
 
 def record_paths(dist: metadata.Distribution) -> list[PurePosixPath]:
@@ -69,6 +82,11 @@ def check_dist(dist: metadata.Distribution, root: Path) -> list[str]:
             continue
         where = spec.origin if spec.origin not in (None, "built-in", "frozen") else \
             next(iter(spec.submodule_search_locations or []), None)
+        if top in STDLIB_SHADOWED.get(name, ()):
+            stdlib = Path(sysconfig.get_paths()["stdlib"]).resolve()
+            if where is None or not any(Path(where).resolve().is_relative_to(b) for b in (stdlib, root)):
+                errors.append(f"{name}: {top} resolves to {where}, neither the stdlib nor {root}")
+            continue
         if where is None or not Path(where).resolve().is_relative_to(root):
             errors.append(f"{name}: {top} resolves to {where}, not {root}")
     return errors

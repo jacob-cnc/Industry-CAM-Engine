@@ -97,3 +97,41 @@ def test_missing_record_fails(site):
     dist = make_dist(site, "kitfix-norecord", ["kitfixnorec.py"])
     (Path(dist._path) / "RECORD").unlink()
     assert venv_imports.check_dist(dist, site.parents[2]) == ["kitfix-norecord: no RECORD"]
+
+
+@pytest.fixture
+def late_site(site, monkeypatch):
+    """The fixture site after the stdlib on sys.path, as in a real venv."""
+    monkeypatch.setattr(sys, "path", [p for p in sys.path if p != str(site)] + [str(site)])
+    importlib.invalidate_caches()
+    return site
+
+
+def test_reviewed_stdlib_shadowed_name_passes(late_site, monkeypatch):
+    # svgelements 1.9.6 shape: ships a top-level "test" package that the stdlib shadows.
+    monkeypatch.setattr(venv_imports, "STDLIB_SHADOWED", {"kitfix-shadowed": {"json"}})
+    dist = make_dist(late_site, "kitfix-shadowed", ["json/__init__.py", "kitfixsh/__init__.py"])
+    assert venv_imports.check_dist(dist, late_site.parents[2]) == []
+
+
+def test_unreviewed_stdlib_shadowed_name_fails(late_site, monkeypatch):
+    monkeypatch.setattr(venv_imports, "STDLIB_SHADOWED", {})
+    dist = make_dist(late_site, "kitfix-shadowed", ["json/__init__.py"])
+    errors = venv_imports.check_dist(dist, late_site.parents[2])
+    assert errors and "json resolves to" in errors[0]
+
+
+def test_reviewed_name_outside_stdlib_and_venv_fails(site, tmp_path, monkeypatch):
+    monkeypatch.setattr(venv_imports, "STDLIB_SHADOWED", {"kitfix-fake": {"kitfixelse"}})
+    dist = make_dist(site, "kitfix-fake", ["kitfixelse.py"])
+    elsewhere = tmp_path / "other"
+    elsewhere.mkdir()
+    (elsewhere / "kitfixelse.py").write_text("")
+    monkeypatch.setattr(sys, "path", [str(elsewhere)] + sys.path)
+    importlib.invalidate_caches()
+    errors = venv_imports.check_dist(dist, site.parents[2])
+    assert errors and "neither the stdlib nor" in errors[0]
+
+
+def test_real_spec_exception_is_only_svgelements_test():
+    assert venv_imports.STDLIB_SHADOWED == {"svgelements": {"test"}}
