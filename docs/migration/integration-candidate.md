@@ -150,6 +150,12 @@ Fourteen are identical. One finding has moved, and the total is unchanged:
 |---|---|---|
 | Shapely import outside `validation/` (`validation/architecture_check.py:77`) | `gui/program_tab.py:1150` | `pipeline/program.py:650` (`check_program`: `from shapely.ops import unary_union`) |
 
+The one-for-one claim covers **errors only**. The warning identities also
+changed (10 leave and 8 enter), and some of them are order-sensitive
+dual-implementation reports. Codex has not given a one-for-one reading of the
+warnings. WP3's candidate baseline (`d2413cf`) records this delta, and Codex
+reviewed it on PR #73.
+
 The move comes from `7106a62` ([Audit 3.1 step 1] `generate_program()`),
 which is already on `gate/2026-12-16` and so is inherited from the signed
 stack. This candidate adds no new finding.
