@@ -159,7 +159,12 @@ artifacts, PRs and chat. Record verification outcomes, not contents.
 
 ## SSH host identity
 
-Proposed path, pending Jacob's decision. SSH access itself is preserved:
+**Decided (Jacob, 18 December 2026,
+[PR #72](https://github.com/jacob-cnc/Industry-CAM-Engine/pull/72#issuecomment-7832791468)):**
+fresh Trixie host keys. Host private keys stay out of the archive and out of
+the capture's privileges; the Bookworm public fingerprints are kept for
+rollback; new fingerprints are verified at the controller console before any
+client trust changes; host-key checking stays enabled. SSH access itself is preserved:
 `sshd_config`, its drop-ins and `authorized_keys` are captured and reviewed
 separately (`manual` items).
 
@@ -188,10 +193,6 @@ References: [ssh(1) verifying host keys](https://man.openbsd.org/ssh.1#VERIFYING
 
 ## Open questions
 
-- **OWNER DECISION REQUIRED · SSH host keys.** Proposed (Claude and Codex,
-  [PR #72](https://github.com/jacob-cnc/Industry-CAM-Engine/pull/72); Jacob
-  decides): fresh Trixie host keys, and no host private keys in the archive or
-  in the capture's privileges. See [SSH host identity](#ssh-host-identity).
 - **Conversational-Lathe.** Only `~/.convlathe` is inventoried. Its checkout
   and install record locations need confirming against that project's
   installer before the inventory is final.
