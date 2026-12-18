@@ -21,6 +21,12 @@ still describes a trap that is still there.
 | "20 PRs are labelled `needs-gate`" | 29. | `gh pr list --label needs-gate --state open --json number --jq length` |
 | D3 was recorded before the owner chose a Python environment | The owner explicitly chose the dedicated venv and requested a CI probe and PR update before [71fb7df](https://github.com/jacob-cnc/Industry-CAM-Engine/commit/71fb7df). D2 remained deferred. | Check the owner instruction and [the PR clarification](https://github.com/jacob-cnc/Industry-CAM-Engine/pull/65#issuecomment-7831419831) before inferring what another agent was told. |
 
+## 2026-12-18 — machine qualification preparation
+
+| What was asserted | What is true | The check that was one command away |
+|---|---|---|
+| "Acceptance is a comparison against `~/.latency` = 74097 ns" (`blockers.md` S1, `procedure.md` 7.6) | `latency-test` writes the **maximum of this run and the old file** back to `~/.latency`, over a default 25 µs base thread plus 1 ms servo thread. The number is an all-time maximum of unknown period and load, and restoring the file onto Trixie would stop any lower reading from ever showing. See `docs/migration/qualification/latency.md`. | read `latexit.sh` in `scripts/latency-test` (identical in v2.9.6 and v2.9.10) |
+
 ## What to check
 
 Trace hardware claims to the actual nets and package claims to package records.
