@@ -270,7 +270,7 @@ def test_missing_recorded_output_fails(fake_repo):
 
 def test_real_manifest_covers_the_real_corpus():
     problems, local = regr.plan(REPO)
-    assert [p for p in problems if "MISSING recorded" not in p] == []
+    assert problems == []
     assert len(local) == 14
 
 
@@ -280,3 +280,10 @@ def test_bless_refuses_to_record_an_empty_program(fake_repo):
     with pytest.raises(SystemExit):
         regr.bless(out, fake_repo)
     shutil.rmtree(out)
+
+
+def test_tracebacks_are_stripped_but_the_refusal_message_is_not():
+    a = "X | T1 is a boring bar | Traceback (most recent call last):   File \"/a/x.py\", line 1 ValueError: T1 (rejected, headless)"
+    b = "X | T1 is a boring bar | Traceback (most recent call last):   File \"/b/x.py\", line 9 ValueError: T1 (rejected, headless)"
+    assert regr.strip_tracebacks(a) == regr.strip_tracebacks(b)
+    assert regr.strip_tracebacks(a.replace("T1 is", "T2 is")) != regr.strip_tracebacks(b)

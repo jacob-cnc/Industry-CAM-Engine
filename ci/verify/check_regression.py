@@ -58,6 +58,19 @@ TIMING_MASK = b"; Generation time: <masked> ms"
 # result.json fields compared exactly (docs/migration/qualification/regression-evidence.md
 # section 4, diagnostic rule). Only `seconds` (wall time) and `program` (input path) may differ.
 RESULT_FIELDS = ("generated", "status", "dialogs", "notes", "rapids", "areas", "wkt")
+# A refusal dialog carries the Python traceback, whose paths, line numbers and
+# caret markers depend on the checkout and the interpreter, not on the program.
+# It is replaced, never the message before it (spec: "identical after the
+# traceback is stripped").
+TRACEBACK = re.compile(r"Traceback \(most recent call last\):.*?(?= \(rejected, headless\)|$)", re.S)
+
+
+def strip_tracebacks(value):
+    if isinstance(value, str):
+        return TRACEBACK.sub("Traceback <stripped>", value)
+    if isinstance(value, list):
+        return [strip_tracebacks(v) for v in value]
+    return value
 
 
 def load_manifest(repo: Path = REPO) -> dict:
@@ -164,7 +177,7 @@ def compare_case(name: str, case: dict, out: Path, expected_dir: Path) -> list[s
     for key in RESULT_FIELDS:
         if key not in want_meta:
             problems.append(f"{name}: recorded result lacks {key!r}; re-record it")
-        elif want_meta[key] != result.get(key):
+        elif strip_tracebacks(want_meta[key]) != strip_tracebacks(result.get(key)):
             w, g = json.dumps(want_meta[key])[:160], json.dumps(result.get(key))[:160]
             problems.append(f"{name}: DIAGNOSTIC {key} differs: recorded {w} got {g}")
     return problems
@@ -194,7 +207,7 @@ def bless(out: Path, repo: Path = REPO) -> None:
         elif result.get("generated") or not result.get("dialogs"):
             raise SystemExit(f"{name} is an expected refusal but did not refuse with a dialog")
         (dest / f"{name}.meta.json").write_text(
-            json.dumps({k: result.get(k) for k in RESULT_FIELDS}, indent=1, ensure_ascii=False) + "\n")
+            json.dumps({k: strip_tracebacks(result.get(k)) for k in RESULT_FIELDS}, indent=1, ensure_ascii=False) + "\n")
         case["sha256"] = sha256(repo / case["path"])
         print(f"recorded {name} ({case['expect']})")
     m["tool_table_sha256"] = sha256(repo / m["tool_table"])

@@ -7,72 +7,87 @@
   "Bearing Sleeves": {
    "path": "reference/CAD Reference/Engine Output/Conv Tests/Bearing Sleeves.json",
    "expect": "generated",
-   "timing_lines": 1
+   "timing_lines": 1,
+   "sha256": "63f94f8d16da7a3002696b5399359a63057cce07ba8827cd3ccd888536211c72"
   },
   "Corner Break Test": {
    "path": "reference/CAD Reference/Engine Output/Conv Tests/Corner Break Test.json",
    "expect": "generated",
-   "timing_lines": 1
+   "timing_lines": 1,
+   "sha256": "4dcab8de154078c8d08a9dccc99c579e7d4a3ffc667562f74d6ed152298475bc"
   },
   "GUI Conv Test": {
    "path": "reference/CAD Reference/Engine Output/Conv Tests/GUI Conv Test.json",
    "expect": "generated",
-   "timing_lines": 1
+   "timing_lines": 1,
+   "sha256": "4e4b887e39efec5f451423583d4071e3381b4f3b6bf5e22aa851757733fe3686"
   },
   "Hemisphere Test": {
    "path": "reference/CAD Reference/Engine Output/Conv Tests/Hemisphere Test.json",
    "expect": "refused",
-   "reason_contains": "T1 (roughing) is an inside/boring tool (Q3)"
+   "reason_contains": "T1 (roughing) is an inside/boring tool (Q3)",
+   "sha256": "ad6566f38681b8aaa5ddf89027aecd75fad6b5648d6732ed0dda85a7480a8036"
   },
   "Quarter-20 Cap Screw Op1": {
    "path": "reference/CAD Reference/Engine Output/Conv Tests/Quarter-20 Cap Screw Op1.json",
    "expect": "refused",
-   "reason_contains": "T1 (roughing) is an inside/boring tool (Q3)"
+   "reason_contains": "T1 (roughing) is an inside/boring tool (Q3)",
+   "sha256": "ee99421ac86bafb7b2953604001476d67fbd0e38216ae631c6d4fa9d8c4760e4"
   },
   "Test Cut": {
    "path": "reference/CAD Reference/Engine Output/Conv Tests/Test Cut.json",
    "expect": "refused",
-   "reason_contains": "T1 (roughing) is an inside/boring tool (Q3)"
+   "reason_contains": "T1 (roughing) is an inside/boring tool (Q3)",
+   "sha256": "1e0eefb90eac5f21bf368b2fa84f8612f40bd55e9a25b4951abae084dd29f00f"
   },
   "Test Program Tab": {
    "path": "reference/CAD Reference/Engine Output/Conv Tests/Test Program Tab.json",
    "expect": "refused",
-   "reason_contains": "T1 (roughing) is an inside/boring tool (Q3)"
+   "reason_contains": "T1 (roughing) is an inside/boring tool (Q3)",
+   "sha256": "17e042619c8117eb4be365200aec7ac912abd0281d8791e1629691394e6aa054"
   },
   "Test Run Program": {
    "path": "reference/CAD Reference/Engine Output/Test Run Program.json",
    "expect": "generated",
-   "timing_lines": 1
+   "timing_lines": 1,
+   "sha256": "75e78cbbb1d47bb2b28af32458873473aedd6f35f43005a8d317c4f5ae8f1916"
   },
   "Hemisphere Test (T4 derived)": {
    "path": "scripts/regression/corpus/Hemisphere Test (T4 derived).json",
    "expect": "generated",
-   "timing_lines": 1
+   "timing_lines": 1,
+   "sha256": "61adcf223a054aefedc5ad94bc467b50ce644339d3372f0a35d80b46752f91e5"
   },
   "Quarter-20 Cap Screw Op1 (T4 derived)": {
    "path": "scripts/regression/corpus/Quarter-20 Cap Screw Op1 (T4 derived).json",
    "expect": "generated",
-   "timing_lines": 1
+   "timing_lines": 1,
+   "sha256": "aedcce0db9c45b07d712e1923ae5573686b008f337765746b92b1333c0777baa"
   },
   "Test Cut (T4 derived)": {
    "path": "scripts/regression/corpus/Test Cut (T4 derived).json",
    "expect": "generated",
-   "timing_lines": 1
+   "timing_lines": 1,
+   "sha256": "4900df72dc3cb86d29274781ce6003e0b9a7d641cb3eb76787fd259f2d9f3109"
   },
   "Test Program Tab (T4 derived)": {
    "path": "scripts/regression/corpus/Test Program Tab (T4 derived).json",
    "expect": "generated",
-   "timing_lines": 1
+   "timing_lines": 1,
+   "sha256": "5b8dfc2adb6cdcb2b7b73d33c407b7c40b9671a382defaae218daba13acab232"
   },
   "Quadrant Arcs Basic (T4, staircase)": {
    "path": "scripts/regression/corpus/Quadrant Arcs Basic (T4, staircase).json",
    "expect": "generated",
-   "timing_lines": 1
+   "timing_lines": 1,
+   "sha256": "27e30ceb80e91a91af548d00188a0406905cd9785f4334e43a3951d74c584ea5"
   },
   "Quadrant Arcs Basic (T4, offset)": {
    "path": "scripts/regression/corpus/Quadrant Arcs Basic (T4, offset).json",
    "expect": "generated",
-   "timing_lines": 1
+   "timing_lines": 1,
+   "sha256": "b3ba8f2e72c6f61c7b90f816ced4f62d8bcb1ed76dc957358bdf3e29a6581de8"
   }
- }
+ },
+ "tool_table_sha256": "39842a394fa0afad7c5b20bc1646b3e80901e4805f60195420f5d50fd5e3a59b"
 }
