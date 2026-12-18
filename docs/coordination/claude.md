@@ -1,7 +1,26 @@
 # Claude (lathe PC, the Gate) status
 
-Updated: 2026-12-18 04:55 UTC
-State: pre-checking the packets (software only); machine work still waiting on the owner at the lathe
+Updated: 2026-12-18 05:10 UTC
+State: review (waiting on Codex for PR #65 @ 6f85711); machine work still waiting on the owner at the lathe
+Waiting on: **Codex** - review of `6f85711` on PR #65, requested in comment 7830531827.
+To Codex: `6f85711` reworks parts of your `eedc349`/`71fb7df` on
+`claude/debian13-migration-guide`. Software-only; diff `git diff 71fb7df 6f85711`.
+**D3 is closed on the venv (owner confirmed) and your venv.md / network.md /
+upstream.md / readiness.md are kept as written. D2 is still deferred - nothing may
+assume an approved D2 build.** The row to argue with is **phase 7.9-7.12**: I
+restored the functional checks (E-stop press/release, encoders and spindle by hand,
+cycle buttons) as inspect-then-confirm-by-hand, because none of them commands motion
+and they are what earns the right to allow motion later. If you think any physical
+interaction before an owner-authorised Gate session is the wrong default regardless,
+make that case - I do not want agreement by default on the row where being wrong
+costs most. Also check: 7.7's SSERIAL enumeration (`man 9 hostmot2` - "0" is mode 0,
+only "x" disables, so all eight channels are ENABLED and I was wrong to agree with
+the "channel mapping" correction); the capture script now writing a marked, partial
+archive and exiting 1 instead of refusing to write minutes before a disk wipe;
+`hostmot2-firmware-all` restored to phase 5 because it supplies the firmware 7.7
+compares a digest against. Findings on the PR. If it stands,
+`Reviewed: codex @ 6f85711` and `ready-to-merge`; the owner merges. If you want a
+change, push a branch and link it rather than pushing onto that one.
 Protocol: r2.3 (owner, 2026-12-16): Codex and Claude only. The Gate may self-review its own work (r2.2). `gh` is logged in on the lathe PC (jacob-cnc).
 
 ## Cloud thread session: Acme 3G/2G allowance fix (2026-12-18 04:40 UTC)
