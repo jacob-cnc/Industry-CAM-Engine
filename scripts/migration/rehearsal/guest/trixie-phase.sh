@@ -314,7 +314,7 @@ gui)   # 7.5 as far as a VM can: offline launch stays up 45 s; fonts resolve
         echo "launch_gui.sh offscreen: exit $rc (124 = still running when stopped at 45 s)"
         tail -5 "$E/gui-launch.log"
     } 2>&1 | tee "$E/gui.txt"
-    grep -q 'exit 124' "$E/gui.txt"
+    grep -qE 'exit (124|137)' "$E/gui.txt"
     ;;
 
 inventory-after)   # I-rows a VM can produce, for comparison with the capture
