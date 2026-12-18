@@ -60,13 +60,15 @@ From the approved checkout, after phase 3.3 has restored it. The scripts
 inside the kit are reading copies.
 
 ~~~sh
-KIT=/media/jacob/KIT/kit ROOT=<recorded root digest>
+KIT=/media/jacob/KIT/kit
+ROOT=0000000000000000000000000000000000000000000000000000000000000000   # replace with the recorded root digest
+EVIDENCE="$HOME/migration-evidence"; mkdir -p "$EVIDENCE"
 sudo scripts/migration/offline-kit/install-offline.sh --kit "$KIT" --expect-root "$ROOT"           # verify + simulate
 sudo scripts/migration/offline-kit/install-offline.sh --kit "$KIT" --expect-root "$ROOT" --apply   # install
 # phase 6.2, as jacob: work package 2's reviewed builder, from the kit (PR #71)
 scripts/runtime/build-venv.sh --target "$HOME/.venvs/industry-cam" \
     --wheelhouse "$KIT/python/wheels" --hashes "$KIT/python/requirements-lathe-trixie.hashes.txt"
-scripts/runtime/verify.sh --json <evidence file>
+scripts/runtime/verify.sh --json "$EVIDENCE/verify-full.json"
 ~~~
 
 `install-offline.sh` refuses to run while LinuxCNC runs, on anything but Debian 13 amd64

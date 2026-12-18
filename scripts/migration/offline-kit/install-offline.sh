@@ -169,4 +169,4 @@ PY
 fi
 [ "$bad" = 0 ] || fail "post-install checks failed; snapshot kept at $snap; log $log"
 keep_snap=0
-echo "install-offline: PASS. Log $log. Next: install-venv-offline.sh as the operator."
+echo "install-offline: PASS. Log $log. Next: phase 6.2 as the operator (not root): scripts/runtime/build-venv.sh --wheelhouse/--hashes from this kit; see docs/migration/offline-kit.md."
