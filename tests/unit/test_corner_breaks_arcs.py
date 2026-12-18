@@ -64,6 +64,18 @@ def _operator_circle(segs, i):
     return circ[0]
 
 
+# Largest tangency kink we accept between two edges of the broken profile.
+#
+# build123d 0.10 produced exactly 0.0 here. 0.11 carries rounding: 4.2e-06 deg
+# and 1.5e-06 deg in two of these cases. That is 7.3e-08 rad, which over a 0.050"
+# fillet is 3.7e-09" - about 54,000x finer than the machine's 5 micron
+# (2e-04") encoder count, and far below the 3e-05" an indicator resolves. The
+# threshold sits ~24x above the worst of that noise and still 2,000x finer than
+# the machine, so a kink anyone could measure still fails.
+_KINK_TOL_DEG = 1e-4
+_ARC_CENTRE_TOL = 1e-7     # inch; see the note on _KINK_TOL_DEG
+
+
 def _max_kink_deg(edges):
     """Largest direction change between consecutive edges of the open profile."""
     worst = 0.0
@@ -93,7 +105,7 @@ def test_fillet_next_to_arc_keeps_the_arc_and_is_tangent(sign, vertex):
     edges = _open_edges(prof)
     near = [e for e in edges if min((e.start_point() - _v(corner)).length,
                                     (e.end_point() - _v(corner)).length) < 0.2]
-    assert _max_kink_deg(_ordered(near)) < 1e-6
+    assert _max_kink_deg(_ordered(near)) < _KINK_TOL_DEG
 
 
 @pytest.mark.parametrize("sign", [+1, -1])
@@ -153,8 +165,13 @@ def test_arc_to_arc_fillet_is_tangent_and_keeps_both_arcs():
             ProfileMove(A, 1.4, -1.0, radius=0.5), ProfileMove(L, 1.4, -1.5)]
     plain = _circles(_open_edges(_profile(segs, {})))
     broken = _circles(_open_edges(_profile(segs, {1: F(0.05)})))
+    # Centres to _ARC_CENTRE_TOL, radii still to 1e-9: build123d 0.11 moved one
+    # of these centres 4.9e-09" (0.10 matched to ~5e-16") while keeping the
+    # radius exact to 1e-15. 1e-07" is 2,000x finer than the machine's encoder
+    # count, so an arc that genuinely moved is still caught.
     for centre, radius in plain:
-        assert any(abs(c[1] - radius) < 1e-9 and math.dist(c[0], centre) < 1e-9 for c in broken)
+        assert any(abs(c[1] - radius) < 1e-9 and math.dist(c[0], centre) < _ARC_CENTRE_TOL
+                   for c in broken)
     assert sum(1 for c in broken if abs(c[1] - 0.05) < 1e-9) == 1
 
 
