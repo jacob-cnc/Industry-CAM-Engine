@@ -4,7 +4,10 @@
     check_junit.py ci/platforms/<name>.json suite-junit.xml [--summary FILE]
 
 pytest's own exit status already fails on a failing test. This adds what it does
-not: a run that collected nothing, a report that is missing or truncated, and a
+not: a run that collected nothing or passed nothing, a partial collection (fewer
+tests than the record's `suite.min_collected`, or a `suite.required_modules`
+module without a passing test - e.g. the rs274-backed integration tests), a
+report that is missing or truncated, and a
 test that was *skipped* (or xfailed) without being on the platform's allowlist,
 `expected_skips` in the platform record, keyed `classname::name` with a reason.
 
@@ -53,12 +56,23 @@ def read_junit(path: Path) -> dict:
 
 
 def evaluate(report: dict, allow: dict[str, str], subset: bool = False,
-             expect_tests: int | None = None) -> tuple[list[str], dict]:
+             expect_tests: int | None = None, min_collected: int = 0,
+             required_modules: list[str] = ()) -> tuple[list[str], dict]:
     problems: list[str] = []
     cases = report["cases"]
     counts = {k: sum(1 for c in cases if c["outcome"] == k) for k in ("passed", "failed", "skipped", "xfailed")}
     if not cases:
         problems.append("the report holds no test cases: the suite did not run")
+    if cases and counts["passed"] == 0:
+        problems.append("no test passed: a run of only skips/xfails/failures verifies nothing")
+    if len(cases) < min_collected:
+        problems.append(f"only {len(cases)} tests in the report, the record requires at least {min_collected}: "
+                        "partial collection (lower min_collected only with a reason)")
+    for mod in required_modules:
+        mine = [c for c in cases if c["key"].split("::")[0] == mod]
+        if not any(c["outcome"] == "passed" for c in mine):
+            problems.append(f"REQUIRED module {mod} has no passing test in the report "
+                            f"({len(mine)} collected): it was not collected or did not run")
     if report["declared_tests"] != len(cases):
         problems.append(f"report declares {report['declared_tests']} tests but lists {len(cases)}: truncated report")
     for c in cases:
@@ -100,8 +114,11 @@ def main(argv: list[str] | None = None) -> int:
             sub = platform.get("required_subsets", {}).get(a.subset, {}) if a.subset else {}
             if a.subset and not sub:
                 raise ValueError(f"no required_subsets entry {a.subset!r} in the record")
+            full = {} if a.subset else platform.get("suite", {})
             problems, counts = evaluate(read_junit(junit), allow, subset=bool(a.subset),
-                                        expect_tests=sub.get("tests"))
+                                        expect_tests=sub.get("tests"),
+                                        min_collected=full.get("min_collected", 0),
+                                        required_modules=full.get("required_modules", []))
         except (ET.ParseError, ValueError) as e:
             problems, counts = [f"unreadable report: {e}"], {}
     for p in problems:

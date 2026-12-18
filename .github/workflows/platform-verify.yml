@@ -146,3 +146,50 @@ jobs:
           name: verify-${{ inputs.platform }}-reports
           path: ${{ env.REPORTS }}
           if-no-files-found: ignore
+
+  # Subsets marked "isolated" in the record also run here: Debian's own python3
+  # and python3-pytest, no LinuxCNC archive, no locked packages, no GUI. Their
+  # verdict therefore cannot be lost to a linuxcnc.org timeout or a native crash
+  # elsewhere in the suite. They still run in the full job above as well.
+  isolated:
+    name: ${{ inputs.platform }} isolated subsets
+    runs-on: ubuntu-latest
+    container: debian:${{ inputs.platform }}
+    timeout-minutes: 20
+    env:
+      PLATFORM: ci/platforms/${{ inputs.platform }}.json
+    steps:
+      - name: Minimal Debian packages
+        run: |
+          apt-get -o Acquire::Retries=5 update
+          DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=5 install -y --no-install-recommends \
+            ca-certificates git python3 python3-pytest coreutils util-linux procps
+      - uses: actions/checkout@v4
+      - name: Isolated subsets, each its own verdict
+        shell: bash
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          mkdir -p reports
+          rc=0; n=0
+          while IFS=$'\t' read -r name paths; do
+            [ -n "$name" ] || continue
+            n=$((n + 1))
+            echo "::group::isolated subset $name: $paths"
+            # shellcheck disable=SC2086
+            env -u PYTHONPATH /usr/bin/python3 -m pytest -q -p no:cacheprovider -rf $paths \
+              --junitxml="reports/isolated-$name-junit.xml" || rc=1
+            /usr/bin/python3 -I ci/verify/check_junit.py "$PLATFORM" "reports/isolated-$name-junit.xml" \
+              --subset "$name" --summary "$GITHUB_STEP_SUMMARY" || rc=1
+            echo "::endgroup::"
+          done < <(/usr/bin/python3 -I -c 'import json,sys
+          for k,v in json.load(open(sys.argv[1])).get("required_subsets",{}).items():
+              if v.get("isolated"): print(k+"\t"+" ".join(v["paths"]))' "$PLATFORM")
+          echo "$n isolated subset(s) run" | tee -a "$GITHUB_STEP_SUMMARY"
+          exit $rc
+      - name: Keep the reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: verify-${{ inputs.platform }}-isolated-reports
+          path: reports
+          if-no-files-found: ignore

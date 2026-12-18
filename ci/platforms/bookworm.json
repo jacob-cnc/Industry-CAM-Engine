@@ -82,5 +82,18 @@
    "tests": 106
   }
  },
- "_required_subsets_note": "Each entry also runs as its own pytest process with its own JUnit and verdict, so a native crash elsewhere in the full suite (seen on Trixie: GUI teardown abort) cannot hide it. 'tests' is the exact count required."
+ "_required_subsets_note": "Each entry also runs as its own pytest process with its own JUnit and verdict, so a native crash elsewhere in the full suite (seen on Trixie: GUI teardown abort) cannot hide it. 'tests' is the exact count required.",
+ "suite": {
+  "_comment": "Full-suite coverage floor. min_collected is set just under the count collected on main + this CI (Bookworm 1592, Trixie ~1541 with test_runtime_env ignored); required_modules must each have a passing test (rs274, architecture, verifier and xvernier coverage).",
+  "min_collected": 1580,
+  "required_modules": [
+   "tests.ci.test_verifiers",
+   "tests.architecture.test_architecture_ratchet",
+   "tests.integration.test_cut_regions",
+   "tests.integration.test_arc_gcode_linuxcnc",
+   "tests.unit.test_g76_threading",
+   "tests.unit.test_sim_path",
+   "tests.xvernier.test_xvernier_bench"
+  ]
+ }
 }
