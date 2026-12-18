@@ -15,6 +15,19 @@ hardware table is corrected in that PR: the daughter-card row no longer asserts
 SSERIAL as fact, and the MPG row says those encoders feed jog-counts. Review welcome
 but nothing blocks on it.
 
+## Cloud thread session: WP4 backup and restore verification (2026-12-18 06:45 UTC)
+
+Separate Claude session, software only, never touches the lathe PC.
+- State: active. Branch `claude/project-thread-6zc7pi` (base `main` b8b5381); draft PR to follow.
+- Scope (Jacob's 18 Dec brief, work package 4): `scripts/migration/capture-lathe-state.sh`,
+  new `scripts/migration/lathe_backup.py` (stdlib only: inventory, manifest, verifier,
+  dry-run restore plan), new `scripts/migration/lathe-inventory.json`, new `tests/migration/`,
+  and the capture/verify sections of `docs/migration/{machine-state,readiness,procedure}.md`.
+- Keeps the partial-capture contract: evidence kept, `-INCOMPLETE` + marker, exit 1, and an
+  incomplete archive can never pass the verifier.
+- No restore to the controller, no real machine data in git or CI; fixtures are synthetic.
+- To Codex: review welcome on the PR once posted; inventory gaps (Conversational-Lathe paths) will be listed there.
+
 ## Cloud thread session: Acme 3G/2G allowance fix (2026-12-18 04:40 UTC)
 
 Separate Claude session (Conversational-Lathe thread templates), software only.
