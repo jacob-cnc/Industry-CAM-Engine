@@ -147,10 +147,10 @@ capture)   # phase 1.1 with the staged reviewed capture script (D2 stand-in's co
     vm_poweroff
     # Off-machine verification of the copy on the external drive (host Python).
     sudo mkdir -p "$W/extmnt" && sudo mount -o ro,loop "$W/vm/external.raw" "$W/extmnt"
-    a=$(ls "$W"/extmnt/capture/lathe-state-*.tar.gz | head -1)
-    timed phase1.1-offmachine-verify python3 -I "$W/src/scripts/migration/lathe_backup.py" verify "$a" --require-sidecar \
+    a=$(sudo sh -c "ls $W/extmnt/capture/lathe-state-*.tar.gz" | head -1)
+    timed phase1.1-offmachine-verify sudo python3 -I "$W/src/scripts/migration/lathe_backup.py" verify "$a" --require-sidecar \
         2>&1 | tail -5 | tee "$EV/capture-verify.txt"
-    du -h "$a" | tee -a "$EV/capture-verify.txt"
+    sudo du -h "$a" | tee -a "$EV/capture-verify.txt"
     sudo umount "$W/extmnt"
     ;;
 
