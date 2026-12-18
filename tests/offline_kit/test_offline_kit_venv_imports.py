@@ -123,15 +123,63 @@ def test_unreviewed_stdlib_shadowed_name_fails(late_site, monkeypatch):
 
 def test_reviewed_name_outside_stdlib_and_venv_fails(site, tmp_path, monkeypatch):
     monkeypatch.setattr(venv_imports, "STDLIB_SHADOWED", {"kitfix-fake": {"kitfixelse"}})
-    dist = make_dist(site, "kitfix-fake", ["kitfixelse.py"])
+    dist = make_dist(site, "kitfix-fake", ["kitfixelse.py", "kitfixreal/__init__.py"])
     elsewhere = tmp_path / "other"
     elsewhere.mkdir()
     (elsewhere / "kitfixelse.py").write_text("")
     monkeypatch.setattr(sys, "path", [str(elsewhere)] + sys.path)
     importlib.invalidate_caches()
     errors = venv_imports.check_dist(dist, site.parents[2])
-    assert errors and "neither the stdlib nor" in errors[0]
+    assert len(errors) == 1 and "neither the stdlib nor" in errors[0]
 
 
 def test_real_spec_exception_is_only_svgelements_test():
     assert venv_imports.STDLIB_SHADOWED == {"svgelements": {"test"}}
+
+
+def test_empty_record_fails(site):
+    dist = make_dist(site, "kitfix-empty", [])
+    (Path(dist._path) / "RECORD").write_text("")
+    assert venv_imports.check_dist(dist, site.parents[2]) == ["kitfix-empty: empty RECORD"]
+
+
+def test_no_importable_root_fails(site):
+    # Only data, scripts and a .libs directory: nothing to import, so nothing proven.
+    dist = make_dist(site, "kitfix-dataonly", ["kitfix_dataonly.libs/libx.so.1", "bin/kitfix-run"])
+    errors = venv_imports.check_dist(dist, site.parents[2])
+    assert errors == ["kitfix-dataonly: no importable top-level module to check"]
+
+
+def test_only_reviewed_exception_names_fails(late_site, monkeypatch):
+    monkeypatch.setattr(venv_imports, "STDLIB_SHADOWED", {"kitfix-onlyex": {"json"}})
+    dist = make_dist(late_site, "kitfix-onlyex", ["json/__init__.py"])
+    errors = venv_imports.check_dist(dist, late_site.parents[2])
+    assert errors == ["kitfix-onlyex: no importable top-level module to check"]
+
+
+def test_debian_collision_with_shadowed_real_module_fails(late_site, tmp_path, monkeypatch):
+    # svgelements shape: the reviewed "test" collision is accepted, but the real
+    # module shadowed from outside the venv still fails.
+    monkeypatch.setattr(venv_imports, "STDLIB_SHADOWED", {"kitfix-svg": {"json"}})
+    dist = make_dist(late_site, "kitfix-svg", ["kitfixsvg/__init__.py", "json/__init__.py"])
+    elsewhere = tmp_path / "dist-packages"
+    (elsewhere / "kitfixsvg").mkdir(parents=True)
+    (elsewhere / "kitfixsvg/__init__.py").write_text("")
+    monkeypatch.setattr(sys, "path", [str(elsewhere)] + sys.path)
+    importlib.invalidate_caches()
+    errors = venv_imports.check_dist(dist, late_site.parents[2])
+    assert len(errors) == 1 and "kitfixsvg resolves to" in errors[0]
+
+
+def test_debian_collision_with_real_module_in_venv_passes(late_site, monkeypatch):
+    monkeypatch.setattr(venv_imports, "STDLIB_SHADOWED", {"kitfix-svg": {"json"}})
+    dist = make_dist(late_site, "kitfix-svg", ["kitfixsvg/__init__.py", "json/__init__.py"])
+    assert venv_imports.check_dist(dist, late_site.parents[2]) == []
+
+
+def test_reviewed_exception_record_files_still_required(late_site, monkeypatch):
+    monkeypatch.setattr(venv_imports, "STDLIB_SHADOWED", {"kitfix-svg": {"json"}})
+    dist = make_dist(late_site, "kitfix-svg", ["kitfixsvg/__init__.py", "json/__init__.py", "json/test_a.py"])
+    (late_site / "json/test_a.py").unlink()
+    errors = venv_imports.check_dist(dist, late_site.parents[2])
+    assert errors and "RECORD files missing" in errors[0]

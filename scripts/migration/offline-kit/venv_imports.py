@@ -65,12 +65,20 @@ def import_roots(dist: metadata.Distribution) -> list[str]:
 
 
 def check_dist(dist: metadata.Distribution, root: Path) -> list[str]:
-    """Errors for import names of dist that are missing or load from outside root."""
+    """Errors for dist: missing RECORD files, no real module, or import names missing or loading from outside root."""
     name = dist.metadata["Name"]
     root = Path(root).resolve()
     errors = []
     if dist.read_text("RECORD") is None:
         return [f"{name}: no RECORD"]
+    if not record_paths(dist):
+        return [f"{name}: empty RECORD"]
+    # Every pin must prove at least one real import inside the venv: a pin
+    # whose only names are reviewed exceptions, or that has none, would
+    # otherwise pass without checking anything.
+    real = [t for t in import_roots(dist) if t not in STDLIB_SHADOWED.get(name, ())]
+    if not real:
+        errors.append(f"{name}: no importable top-level module to check")
     missing = [str(f) for f in record_paths(dist) if not Path(dist.locate_file(f)).exists()]
     if missing:
         errors.append(f"{name}: {len(missing)} RECORD files missing, e.g. {missing[:3]}")
