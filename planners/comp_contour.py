@@ -176,7 +176,7 @@ def plan_comp_contour(moves, start: Point, tool, is_id: bool, z_clear_stock: flo
             if not collinear:
                 entry_x, entry_z = px, pz
 
-    contour = merge_arc_pieces(moves[k:], (px, pz))
+    contour = merge_arc_pieces(drop_zero_length_straight_moves(moves[k:], (px, pz)), (px, pz))
     sharpened: List[SharpenedCorner] = []
     if comp_code != "G40":
         contour, sharpened = sharpen_small_concave_arcs(contour, (px, pz), r, comp_code, label)
@@ -212,6 +212,35 @@ def plan_comp_contour(moves, start: Point, tool, is_id: bool, z_clear_stock: flo
                        start=(px, pz), entry=(entry_x, entry_z), z_clear=z_clear,
                        collinear=collinear, face_entry=od_face_entry,
                        contour=tuple(contour), sharpened=tuple(sharpened), lead_out=lead)
+
+
+def drop_zero_length_straight_moves(moves, start: Point, tol: float = 1e-9) -> list:
+    """The same contour without straight moves that go nowhere.
+
+    A FEED or RAPID whose endpoint is its own start cuts nothing and tells
+    LinuxCNC nothing, but it does leave a vertex behind, and the comp rules
+    read vertices: `sharpen_small_concave_arcs` retargets only the LAST move
+    arriving at a sharpened corner, so a duplicated arrival strands the first
+    copy a hair short of the corner. The concave check then measures the
+    approach from the stranded point and refuses a contour that is really a
+    clean straight run (seen on build123d 0.11, which hands back a duplicated
+    tangent point ~3e-10" long where 0.10 returned one point).
+
+    `plan_comp_contour` already drops these at the head of a pass as approach
+    artefacts; this is the same rule applied along the whole contour.
+
+    ARCS ARE NOT DROPPED. A zero-length arc is a full circle, not a no-op.
+    """
+    out = []
+    pos = start
+    for m in moves:
+        end = (m.x, m.z)
+        if (m.move_type not in _ARCS and abs(end[0] - pos[0]) <= tol
+                and abs(end[1] - pos[1]) <= tol):
+            continue                    # goes nowhere: it would only leave a vertex
+        out.append(m)
+        pos = end
+    return out
 
 
 def merge_arc_pieces(moves, start: Point, tol: float = 1e-6) -> list:
