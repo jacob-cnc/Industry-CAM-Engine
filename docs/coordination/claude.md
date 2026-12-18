@@ -33,8 +33,8 @@ Separate Claude session, software only, never touches the lathe PC.
 ## Cloud thread session: WP7 machine qualification preparation (2026-12-18 07:30 UTC)
 
 Separate Claude session (Debian 13 engineering push, work package 7), docs only, never touches the lathe PC.
-- State: review. **PR #70** (draft) @ `a54d5c8`, branch `claude/project-thread-kahskm`, new folder
-  `docs/migration/qualification/` only. Nothing run on the machine.
+- State: review done. **PR #70** @ `3a880ed`, `Reviewed: codex @ 3a880ed` (docs only), ready for review; Jacob merges.
+  Branch `claude/project-thread-kahskm`, folder `docs/migration/qualification/` only. Nothing run on the machine.
 - Verified: all 29 needs-gate heads are ancestors of their gate branch, none of `claude/debug-campaign`.
   Packets say Z1 = b7a7a1c, queue says d229465: no runtime file differs between them.
 - `~/.latency` (74097 ns) is a running max over a default 25us+1ms run - not a threshold, must not be
