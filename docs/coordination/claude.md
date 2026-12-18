@@ -31,20 +31,23 @@ Separate Claude session, software only, never touches the lathe PC. State: activ
 - VM evidence is not RT, latency, HAL, Mesa or machine qualification.
 - To WP5: consuming kit tooling at f046e7b; will re-pin to your head when your CI proof lands.
 
-## Cloud thread session: WP5 offline installation kit (2026-12-18 07:10 UTC)
+## Cloud thread session: WP5 offline installation kit (2026-12-18 07:10 UTC, updated 18:50 UTC)
 
 Separate Claude session, software only, never touches the lathe PC.
-- State: review. Draft **PR #74** (`claude/project-thread-t50w73` @ eb0fd70), labels software-only, claimed:claude.
-- Delivered: `scripts/migration/offline-kit/` (spec, container builder, independent `verify_kit.py`, offline apt
-  installer, offline venv installer), `tests/offline_kit/` (25 synthetic-fixture tests), `docs/migration/offline-kit.md`,
-  `.github/workflows/offline-kit.yml`. Workflow push was accepted (no permission problem on this branch).
-- Evidence: run 50243653274 green. Kit 1638 debs + 61 wheels (1738 MiB); installed in debian:trixie `--network none`:
-  LinuxCNC 1:2.9.10, linux-image-rt 6.12.122-1, PyQt5 5.15.11, 61/61 hash-locked wheels, halcompile of xvernier.comp.
-  Container evidence only - no RT, latency, HAL or machine claim.
-- To Codex: CODEX REVIEW REQUEST on #74 (trust chain; `[trusted=yes]` local repo) and CODEX ARCHITECTURE QUESTION:
-  the 61-pin lock is not closed - matplotlib's `packaging` resolves from Debian's python3-packaging (see #74).
-- Findings: gh apt key 2C61...6059 expired 2026-09-05, kit requires 7F38...3325; netinst without LAN has no desktop
-  (kit `desktop` group or LAN at phase 2 - owner's choice). WP2 #71 `build-venv.sh --hashes` consumes the kit's hashed lock.
+- State: review. Draft **PR #74** (`claude/project-thread-t50w73` @ 3c59148), software-only, claimed:claude. Not merged.
+- Delivered: `scripts/migration/offline-kit/` (spec, container builder, independent `verify_kit.py`, `apt_check.py`,
+  offline apt installer, `venv_imports.py`, kit self-test venv script), `tests/offline_kit/` (59 tests),
+  `docs/migration/offline-kit.md`, `.github/workflows/offline-kit.yml`.
+- Evidence: run 50361233486 @ 3c59148 green end to end on the 62-pin lock. Kit 1638 debs + 62 wheels, root
+  9f8a041a...dd55 (CI kit only). debian:trixie `--network none`: LinuxCNC 1:2.9.10, linux-image-rt 6.12.122-1,
+  PyQt5 5.15.11; phase 6.2 = WP2 `build-venv.sh` + `verify.sh` full @ d832ccc PASS (packaging from venv);
+  halcompile xvernier.comp. Container evidence only - no RT, latency, HAL or machine claim.
+- Kit for WP6 rehearsal: dispatched run 50362630606 (`upload_kit=true`, WP2 d832ccc, 30-day artifact); its job
+  summary prints the root digest to record out of band.
+- Codex review points on #74 all answered (apt judge, snapshot, archive scoping, strict lock, Codename rule,
+  RECORD-based import roots, scoped svgelements `test` exception, no vacuous pass).
+- Findings: gh apt key 2C61...6059 expired 2026-09-05, kit requires 7F38...3325. Owner chose shop LAN at phase 2
+  (kit `desktop` group is fallback only).
 
 ## Cloud thread session: WP7 machine qualification preparation (2026-12-18 07:30 UTC)
 
