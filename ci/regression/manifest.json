@@ -1,0 +1,78 @@
+{
+ "_comment": "Inventory for ci/verify/check_regression.py. Every repository entry of the corpus must have a case here. Generated cases are compared byte for byte (one generation-time comment masked) with ci/regression/expected/NAME.ngc, produced with the repository tool.tbl - not the lathe's live table. The four refusals are the original reference programs whose T1 is now a boring bar: they must keep refusing, naming that reason. machine_only_count is the number of absolute lathe-Desktop entries that cannot run in CI and must be compared on the lathe (docs/migration phase 7.14).",
+ "corpus": "scripts/regression/corpus.txt",
+ "tool_table": "tool.tbl",
+ "machine_only_count": 9,
+ "cases": {
+  "Bearing Sleeves": {
+   "path": "reference/CAD Reference/Engine Output/Conv Tests/Bearing Sleeves.json",
+   "expect": "generated",
+   "timing_lines": 1
+  },
+  "Corner Break Test": {
+   "path": "reference/CAD Reference/Engine Output/Conv Tests/Corner Break Test.json",
+   "expect": "generated",
+   "timing_lines": 1
+  },
+  "GUI Conv Test": {
+   "path": "reference/CAD Reference/Engine Output/Conv Tests/GUI Conv Test.json",
+   "expect": "generated",
+   "timing_lines": 1
+  },
+  "Hemisphere Test": {
+   "path": "reference/CAD Reference/Engine Output/Conv Tests/Hemisphere Test.json",
+   "expect": "refused",
+   "reason_contains": "T1 (roughing) is an inside/boring tool (Q3)"
+  },
+  "Quarter-20 Cap Screw Op1": {
+   "path": "reference/CAD Reference/Engine Output/Conv Tests/Quarter-20 Cap Screw Op1.json",
+   "expect": "refused",
+   "reason_contains": "T1 (roughing) is an inside/boring tool (Q3)"
+  },
+  "Test Cut": {
+   "path": "reference/CAD Reference/Engine Output/Conv Tests/Test Cut.json",
+   "expect": "refused",
+   "reason_contains": "T1 (roughing) is an inside/boring tool (Q3)"
+  },
+  "Test Program Tab": {
+   "path": "reference/CAD Reference/Engine Output/Conv Tests/Test Program Tab.json",
+   "expect": "refused",
+   "reason_contains": "T1 (roughing) is an inside/boring tool (Q3)"
+  },
+  "Test Run Program": {
+   "path": "reference/CAD Reference/Engine Output/Test Run Program.json",
+   "expect": "generated",
+   "timing_lines": 1
+  },
+  "Hemisphere Test (T4 derived)": {
+   "path": "scripts/regression/corpus/Hemisphere Test (T4 derived).json",
+   "expect": "generated",
+   "timing_lines": 1
+  },
+  "Quarter-20 Cap Screw Op1 (T4 derived)": {
+   "path": "scripts/regression/corpus/Quarter-20 Cap Screw Op1 (T4 derived).json",
+   "expect": "generated",
+   "timing_lines": 1
+  },
+  "Test Cut (T4 derived)": {
+   "path": "scripts/regression/corpus/Test Cut (T4 derived).json",
+   "expect": "generated",
+   "timing_lines": 1
+  },
+  "Test Program Tab (T4 derived)": {
+   "path": "scripts/regression/corpus/Test Program Tab (T4 derived).json",
+   "expect": "generated",
+   "timing_lines": 1
+  },
+  "Quadrant Arcs Basic (T4, staircase)": {
+   "path": "scripts/regression/corpus/Quadrant Arcs Basic (T4, staircase).json",
+   "expect": "generated",
+   "timing_lines": 1
+  },
+  "Quadrant Arcs Basic (T4, offset)": {
+   "path": "scripts/regression/corpus/Quadrant Arcs Basic (T4, offset).json",
+   "expect": "generated",
+   "timing_lines": 1
+  }
+ }
+}

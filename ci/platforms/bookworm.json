@@ -1,0 +1,30 @@
+{
+ "_comment": "Production lathe today (CLAUDE.md, requirements-lathe.txt, tests/test_runtime_env.py): Debian 12, Debian's /usr/bin/python3 3.11 with the lock in ~/.local (pip --user), LinuxCNC 2.9.6 from the bookworm 2.9-uspace archive. Change a value here only with the matching machine fact.",
+ "name": "bookworm",
+ "debian": "bookworm",
+ "python": "3.11",
+ "install_mode": "user",
+ "lockfile": "requirements-lathe.txt",
+ "lock_pin_count": 45,
+ "pyqt5": "5.15.9",
+ "linuxcnc": {
+  "version": "1:2.9.6",
+  "source": "deb https://www.linuxcnc.org/ bookworm base 2.9-uspace",
+  "key_fingerprint": "EEDD0D29F81DCAA0D258661F3CB9FD148F374FEF"
+ },
+ "apt_install": [
+  "python3", "python3-pip", "python3-pyqt5",
+  "fonts-jetbrains-mono=2.242+ds-3", "fonts-inter=4.0~beta7+ds-1", "fonts-dejavu-core=2.37-6",
+  "fontconfig", "libgl1", "libegl1", "libglu1-mesa", "libxkbcommon0", "libxrender1", "libxext6", "libsm6", "libice6", "libx11-6"
+ ],
+ "apt_versions": {
+  "linuxcnc-uspace": "1:2.9.6",
+  "fonts-jetbrains-mono": "2.242+ds-3",
+  "fonts-inter": "4.0~beta7+ds-1",
+  "fonts-dejavu-core": "2.37-6"
+ },
+ "debian_modules": ["linuxcnc", "hal", "_hal", "PyQt5.QtCore", "PyQt5.QtGui", "PyQt5.QtWidgets"],
+ "locked_modules": ["numpy", "scipy", "shapely", "build123d", "OCP", "pyqtgraph", "ezdxf", "matplotlib", "pytest", "hypothesis"],
+ "pytest_ignore": [],
+ "expected_skips": {}
+}
