@@ -173,6 +173,9 @@ def fake_repo(tmp_path):
     manifest = {"corpus": "corpus.txt", "tool_table": "tool.tbl", "machine_only_count": 1,
                 "cases": {"A": {"path": "progs/A.json", "expect": "generated", "timing_lines": 1},
                           "B": {"path": "progs/B.json", "expect": "refused", "reason_contains": "T1 is a boring bar"}}}
+    manifest["tool_table_sha256"] = regr.sha256(tmp_path / "tool.tbl")
+    for c in manifest["cases"].values():
+        c["sha256"] = regr.sha256(tmp_path / c["path"])
     (tmp_path / "ci" / "regression" / "manifest.json").write_text(json.dumps(manifest))
     out = tmp_path / "out"
     out.mkdir()
@@ -215,11 +218,6 @@ def test_diagnostic_difference_fails_even_when_bytes_match(fake_repo, field, val
 
 
 def test_changed_fixture_or_tool_table_fails(fake_repo):
-    (fake_repo / "tool.tbl").write_text("T1 P1\n")
-    m = json.loads((fake_repo / "ci" / "regression" / "manifest.json").read_text())
-    m["tool_table_sha256"] = regr.sha256(fake_repo / "tool.tbl")
-    m["cases"]["A"]["sha256"] = regr.sha256(fake_repo / "progs" / "A.json")
-    (fake_repo / "ci" / "regression" / "manifest.json").write_text(json.dumps(m))
     assert regr.plan(fake_repo)[0] == []
     (fake_repo / "progs" / "A.json").write_text('{"changed": 1}')
     (fake_repo / "tool.tbl").write_text("T1 P1 D0.064\n")
@@ -227,6 +225,19 @@ def test_changed_fixture_or_tool_table_fails(fake_repo):
     assert any("fixture progs/A.json changed" in p for p in problems)
     assert any("tool table" in p for p in problems)
 
+
+@pytest.mark.parametrize("drop", ["tool_table_sha256", "case", "malformed"])
+def test_missing_or_malformed_hashes_fail(fake_repo, drop):
+    mp = fake_repo / "ci" / "regression" / "manifest.json"
+    m = json.loads(mp.read_text())
+    if drop == "tool_table_sha256":
+        del m["tool_table_sha256"]
+    elif drop == "case":
+        del m["cases"]["A"]["sha256"]
+    else:
+        m["cases"]["B"]["sha256"] = "abc"
+    mp.write_text(json.dumps(m))
+    assert any("sha256" in p for p in regr.plan(fake_repo)[0])
 
 def test_refusal_that_generates_or_changes_reason_fails(fake_repo):
     out = fake_repo / "out"
@@ -252,7 +263,7 @@ def test_refusal_named_in_the_status_line_counts(fake_repo):
     exp = fake_repo / "ci" / "regression" / "expected" / "B.meta.json"
     rec = {**json.loads(exp.read_text()), "dialogs": [], "status": "Error (block_1): T1 is a boring bar"}
     exp.write_text(json.dumps(rec))
-    (fake_repo / "out" / "B.result.json").write_text(json.dumps(rec))
+    (fake_repo / "out" / "B.result.json").write_text(json.dumps({**rec, "seconds": 0.2}))
     assert regr.compare(fake_repo / "out", fake_repo) == []
 
 
@@ -304,3 +315,115 @@ def test_subset_run_ignores_allowlist_entries_it_never_collected_but_checks_its_
     assert junit.evaluate(rep, {"tests.other::x": "elsewhere"}, subset=True) == ([], junit.evaluate(rep, {})[1])
     problems, _ = junit.evaluate(rep, {}, subset=True, expect_tests=2)
     assert any("requires exactly 2" in p for p in problems)
+
+
+# --- Codex review of bead662: incomplete or inconsistent artifacts must fail ---
+
+def test_complete_matching_refusal_passes_and_is_classed(fake_repo):
+    problems, classes = regr.compare_classes(fake_repo / "out", fake_repo)
+    assert problems == [] and classes == {"A": "timing-only", "B": "expected-refusal"}
+
+
+def test_byte_identical_is_classed_apart_from_timing_only(fake_repo):
+    exp = (fake_repo / "ci" / "regression" / "expected" / "A.ngc").read_bytes()
+    (fake_repo / "out" / "A.ngc").write_bytes(exp)
+    assert regr.compare_classes(fake_repo / "out", fake_repo)[1]["A"] == "byte-identical"
+
+
+def test_missing_refusal_ngc_fails(fake_repo):
+    (fake_repo / "out" / "B.ngc").unlink()
+    assert any("MISSING B.ngc" in p for p in regr.compare(fake_repo / "out", fake_repo))
+
+
+@pytest.mark.parametrize("value", [0, None, "false"])
+def test_generated_must_be_a_boolean(fake_repo, value):
+    p = fake_repo / "out" / "B.result.json"
+    p.write_text(json.dumps({**json.loads(p.read_text()), "generated": value}))
+    assert any("not a boolean" in x for x in regr.compare(fake_repo / "out", fake_repo))
+
+
+def test_meta_copied_as_result_without_output_fails(fake_repo):
+    """Codex probe: the recorded meta copied as the run's result, .ngc omitted."""
+    exp = fake_repo / "ci" / "regression" / "expected"
+    out = fake_repo / "out"
+    for n in ("A", "B"):
+        (out / f"{n}.result.json").write_text((exp / f"{n}.meta.json").read_text())
+        (out / f"{n}.ngc").unlink()
+    problems = regr.compare(out, fake_repo)
+    assert any("MISSING A.ngc" in p for p in problems) and any("MISSING B.ngc" in p for p in problems)
+
+
+@pytest.mark.parametrize("field", ["status", "rapids", "areas", "wkt", "notes", "dialogs", "generated"])
+def test_a_field_missing_from_the_result_fails(fake_repo, field):
+    p = fake_repo / "out" / "A.result.json"
+    r = json.loads(p.read_text())
+    del r[field]
+    p.write_text(json.dumps(r))
+    assert regr.compare(fake_repo / "out", fake_repo)
+
+
+@pytest.mark.parametrize("field,value", [("refusal", {"reason": "T1 is a boring bar"}),
+                                         ("errors", ["T1 is a boring bar", "another"])])
+def test_structured_refusal_fields_are_compared(fake_repo, field, value):
+    exp = fake_repo / "ci" / "regression" / "expected" / "B.meta.json"
+    out = fake_repo / "out" / "B.result.json"
+    rec = {**json.loads(exp.read_text()), field: value}
+    exp.write_text(json.dumps(rec))
+    out.write_text(json.dumps(rec))
+    assert regr.compare(out.parent, fake_repo) == []
+    changed = {**rec, field: {"reason": "other"} if field == "refusal" else ["T1 is a boring bar"]}
+    out.write_text(json.dumps(changed))
+    assert any(f"DIAGNOSTIC {field}" in p for p in regr.compare(out.parent, fake_repo))
+    out.write_text(json.dumps({k: v for k, v in rec.items() if k != field}))
+    assert any(f"lacks recorded field {field!r}" in p for p in regr.compare(out.parent, fake_repo))
+
+
+def test_tracebacks_are_kept_in_generated_cases(fake_repo):
+    tb = "n | Traceback (most recent call last):   File \"/a.py\", line 1 X"
+    exp = fake_repo / "ci" / "regression" / "expected" / "A.meta.json"
+    exp.write_text(json.dumps({**json.loads(exp.read_text()), "notes": [tb]}))
+    p = fake_repo / "out" / "A.result.json"
+    p.write_text(json.dumps({**json.loads(p.read_text()), "notes": [tb.replace("/a.py", "/b.py")]}))
+    assert any("DIAGNOSTIC notes" in x for x in regr.compare(fake_repo / "out", fake_repo))
+
+
+@pytest.mark.parametrize("breakage", ["no_ngc", "not_generated", "no_result"])
+def test_bless_writes_nothing_unless_the_whole_run_is_complete(fake_repo, breakage):
+    exp = fake_repo / "ci" / "regression" / "expected"
+    out = fake_repo / "out"
+    (out / "A.ngc").write_bytes(b"G21\n; Generation time: 1.0 ms\nG01 X2.0000\nM30\n")
+    before = {p.name: p.read_bytes() for p in exp.iterdir()}
+    manifest_before = (fake_repo / "ci" / "regression" / "manifest.json").read_bytes()
+    if breakage == "no_ngc":
+        (out / "B.ngc").unlink()
+    elif breakage == "not_generated":
+        (out / "A.result.json").write_text(json.dumps({"generated": False}))
+    else:
+        (out / "B.result.json").unlink()
+    with pytest.raises(SystemExit):
+        regr.bless(out, fake_repo)
+    assert {p.name: p.read_bytes() for p in exp.iterdir()} == before
+    assert (fake_repo / "ci" / "regression" / "manifest.json").read_bytes() == manifest_before
+
+
+def test_skip_only_run_fails(tmp_path):
+    """Codex probe: one allowlisted skip, nothing else, used to exit 0."""
+    rep = _junit(tmp_path, [SKIP])
+    problems, _ = junit.evaluate(rep, {"tests.t::sk": "unrelated"})
+    assert any("no test passed" in p for p in problems)
+
+
+def test_partial_but_consistent_report_fails(tmp_path):
+    rep = _junit(tmp_path, [PASS])
+    assert any("partial collection" in p for p in junit.evaluate(rep, {}, min_collected=1500)[0])
+    problems, _ = junit.evaluate(rep, {}, required_modules=["tests.integration.test_cut_regions"])
+    assert any("REQUIRED module" in p for p in problems)
+
+
+def test_required_module_that_only_skips_fails(tmp_path):
+    rep = _junit(tmp_path, [PASS, SKIP])
+    problems, _ = junit.evaluate(rep, {"tests.t::sk": "x"}, required_modules=["tests.t"])
+    assert problems == []
+    rep = _junit(tmp_path, [SKIP, '<testcase classname="tests.u" name="ok"/>'])
+    problems, _ = junit.evaluate(rep, {"tests.t::sk": "x"}, required_modules=["tests.t"])
+    assert any("REQUIRED module tests.t" in p for p in problems)
