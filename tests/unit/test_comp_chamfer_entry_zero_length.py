@@ -257,8 +257,12 @@ def _generate(nose, allow, strategy, z_start, inject, monkeypatch):
     res = execute(p, s, tool, r, f)
     assert res.plan_result is not None, [v.message for v in res.validations]
     code = GCodeWriter().write(res.plan_result)
-    # the generation-time comments are the only lines allowed to differ
-    return res.status, [ln for ln in code.splitlines() if "Generat" not in ln], res.plan_result
+    # the generation-time comments are the only lines allowed to differ: the
+    # "Generated ..." stamp and the "; Engine: <branch>@<sha>, generated
+    # <minute>" header (outputs/engine_version.py), which changes when the two
+    # generations straddle a minute
+    return res.status, [ln for ln in code.splitlines()
+                        if "Generat" not in ln and not ln.startswith("; Engine: ")], res.plan_result
 
 
 @pytest.mark.parametrize("nose", (0.016, 0.032))       # repo T4 CNMG / live T4 VNMG
