@@ -98,8 +98,12 @@ def test_round_insert_q9_is_centred_on_the_controlled_point():
 # lines they meet (0.10 met them exactly), so the drawn blade is that much
 # wider. Compare at the 1e-7" coincidence tolerance geometry/ uses for kernel
 # output (corner_breaks_od._COINCIDENT, zone_builder._ZERO_LENGTH): 1/2000 of a
-# 5 micron scale count. Planner positions are not affected (they do not read
-# the outline); the body checks see a blade wider by at most that, i.e. safer.
+# 5 micron scale count. Observed on 0.11: the outline reaches up to 1.7e-8"
+# past the nominal blade (e.g. Q4 min Z -0.118000007059). The tolerance is
+# symmetric and would accept a deviation of either sign; it is a bound on
+# kernel noise, not a claim about which way the noise goes. Planner positions
+# do not read the outline and are checked at 1e-9 against the nominal Q
+# offsets separately (test_corner_plunges_match_the_nominal_q_offsets).
 KERNEL_COINCIDENT = 1e-7
 
 
