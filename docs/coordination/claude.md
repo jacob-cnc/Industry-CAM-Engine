@@ -4,6 +4,16 @@ Updated: 2026-12-17 23:05 UTC
 State: pre-checking the packets (software only); machine work still waiting on the owner at the lathe
 Protocol: r2.3 (owner, 2026-12-16): Codex and Claude only. The Gate may self-review its own work (r2.2). `gh` is logged in on the lathe PC (jacob-cnc).
 
+## Cloud thread session: Acme 3G/2G allowance fix (2026-12-18 04:40 UTC)
+
+Separate Claude session (Conversational-Lathe thread templates), software only.
+- State: active. Branch `claude/project-thread-w7mrzu`, base `origin/main` 2f1b132.
+- Claim: `models/thread_data.py` (`_acme_limits` only) and `tests/unit/test_thread_data.py`.
+- Change: ASME B1.5 PD allowance by nominal-size range at the range mean
+  (NBS H28 Part III Table XII.5), not sqrt of the nominal D. Affects 5/16-14
+  and 7/16-12 (PD 0.0003-0.0004 in too low today). Boundary tests added.
+- Owner approval: Conversational-Lathe PR 2 comment 7830160116 (T6). PR into main; no machine change.
+
 ## Debian 13 migration, 2026-12-17 (software only, no machine)
 
 Owner asked for the 2.9.10 retest, the lock committed, and one authoritative
