@@ -1,7 +1,7 @@
 # Combined Trixie integration candidate (WP1)
 
-**Branch:** `claude/project-thread-7dvkmj`. **Code commit:** `508600e` (`32751af`
-plus the tests Codex asked for on PR #73; this note follows it). Built 2026-12-18, software only. Nothing here was run on
+**Branch:** `claude/project-thread-7dvkmj`. **Code commit:** `da9f982` (`508600e`, the tests Codex asked for on
+PR #73, plus the Engine-header mask in one identity test; this note follows it). Built 2026-12-18, software only. Nothing here was run on
 the lathe.
 
 **What it is:** the codebase the lathe would most likely run after the
@@ -14,7 +14,7 @@ to deploy, and not for merge. No source branch was modified, rebased or pushed.
 
 Rebuild and verify from pinned commits:
 `scripts/migration/build-integration-candidate.sh` (prints `OK` only when the
-rebuilt tree equals `508600e`).
+rebuilt tree equals `da9f982`).
 
 ## 1. Ancestry (verified 2026-12-18 06:25 UTC)
 
@@ -178,3 +178,16 @@ branch.
   bridged-dip profiles relative to the merged stack but restores exactly what
   `gate/2026-12-16` does on the lathe today; it should ride with the geometry
   stack into whatever packet carries the migration.
+
+## Open items found after `5f2fc68` (2026-12-18)
+
+- **Rapid gate depth verdict (BLOCKER, Codex).** `rapid_collision._depth` takes
+  GEOS's 1e-5 inscribed-circle search as the depth, a lower bound: a hit
+  .0030017 deep read .0029951 on GEOS 3.13.1 and passed as "harmless". Present
+  on `main` and the signed gates too. The fix is a separate draft PR
+  (`claude/wp1-depth-verdict`), not part of this candidate; software sign-off
+  is held until it is resolved.
+- **`; Engine: <branch>@<sha>, generated <minute>` header.** From `b7a7a1c`
+  (Phase 6 E3-E7 hygiene, debug campaign E7 / audit F19), on the gate and Z1
+  branches, not `main`. It makes every recorded program differ per commit and
+  per minute; whether the regression spec admits it is a Codex / WP7 decision.

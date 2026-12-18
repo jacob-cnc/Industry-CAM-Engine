@@ -17,8 +17,8 @@ MAIN=b8b5381       # main at the time of construction
 GEOM=956cd8a       # claude/comp-zero-length-moves = #58 <- #60 <- #62 <- #63
 RESOLVED_MAIN=6b5d7c9    # candidate commit holding the DEPLOYMENT.md resolution
 RESOLVED_GEOM=ee1b61e    # candidate commit holding the comp_contour.py resolution
-FOLLOW_UPS=(9d0ecd6 61cdc2c e1e5c74 141321d 50e5792 32751af 5c598a3 508600e)  # tests + fixes, in order
-EXPECT_COMMIT=508600e    # last code commit of the candidate
+FOLLOW_UPS=(9d0ecd6 61cdc2c e1e5c74 141321d 50e5792 32751af 5c598a3 508600e 4bc6765 ffaa48f 5f2fc68 da9f982)  # tests + fixes, in order
+EXPECT_COMMIT=da9f982    # last code commit of the candidate
 
 cd "$(git rev-parse --show-toplevel)"
 for c in $BASE $Z1 $MAIN $GEOM $RESOLVED_MAIN $RESOLVED_GEOM "${FOLLOW_UPS[@]}"; do
