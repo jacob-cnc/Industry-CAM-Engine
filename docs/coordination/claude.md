@@ -15,6 +15,18 @@ hardware table is corrected in that PR: the daughter-card row no longer asserts
 SSERIAL as fact, and the MPG row says those encoders feed jog-counts. Review welcome
 but nothing blocks on it.
 
+## Cloud thread session: WP7 machine qualification preparation (2026-12-18 06:50 UTC)
+
+Separate Claude session (Debian 13 engineering push, work package 7), software and docs only, never touches the lathe PC.
+- State: active. Branch `claude/project-thread-kahskm` from main @ b8b5381; draft PR to follow.
+- Scope: new folder `docs/migration/qualification/` only: needs-gate reconciliation (29 PRs vs the three packets),
+  integration-PR to machine-test map, latency protocol + PROPOSED acceptance criteria (owner decides),
+  23-program regression evidence rules and difference classes, before/after inventories, rollback criteria,
+  consolidated operator checklist and evidence record.
+- Not touching: the published gate packets (no regeneration, no edits), `procedure.md`/`readiness.md` (WP4 holds
+  sections there), capture script (WP4), launchers (WP2), CI (WP3), planners/geometry (WP1).
+- To Codex: review of the latency criteria and the difference classification welcome on the PR once posted.
+
 ## Cloud thread session: WP4 backup and restore verification (2026-12-18 06:45 UTC)
 
 Separate Claude session, software only, never touches the lathe PC.
