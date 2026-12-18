@@ -133,14 +133,22 @@ def _verdict(geom, floor: float):
     return depth_verdict(geom, floor, noise=HIT_DEPTH)
 
 
+def contact_verdict(region, material, floor: float = HIT_ERROR):
+    """(the material in `region`, its verdict against `floor`): contact()
+    with the reason kept, so a caller can say when clearance could not be
+    established (UNRESOLVED) rather than that it was cut."""
+    g = region.intersection(material)
+    return g, _verdict(g, floor)
+
+
 def contact(region, material, floor: float = HIT_ERROR):
     """The material in `region` when it is deeper than `floor`, else empty:
     the gate's contact rule - a rapid is refused past HIT_ERROR
     (operator_findings). The facing-only check judges its own feed hits by
     the same rule (audit 1.5), so no second threshold exists. Fail closed: a
     depth that can't be proven at or below the floor is a contact."""
-    g = region.intersection(material)
-    return g if deeper(_verdict(g, floor)) else Polygon()
+    g, v = contact_verdict(region, material, floor)
+    return g if deeper(v) else Polygon()
 
 
 def material_at_start(pr, mode_id: bool):

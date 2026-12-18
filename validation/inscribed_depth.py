@@ -58,11 +58,47 @@ class Depth(NamedTuple):
     floor: float
 
 
-def _polygons(geom):
-    if geom is None or geom.is_empty:
+# The accepted geometry (PR #76 review): what the gate's boolean operations
+# return. Polygons are measured; points and lines (a touch, no area) hold no
+# circle; collections are opened to any depth. Anything else - None (no
+# geometry at all), an unknown type, an invalid areal part - can't be
+# examined, so it is UNRESOLVED, never a clearance.
+_LINEAR = ("Point", "MultiPoint", "LineString", "LinearRing", "MultiLineString")
+_COLLECTIONS = ("MultiPolygon", "GeometryCollection")
+
+
+class Unexaminable(ValueError):
+    """The geometry is missing, of an unsupported type, or invalid."""
+
+
+def _areal_parts(geom):
+    """Every polygon in geom, however deeply nested: [] for a known empty or
+    purely linear contact. Raises Unexaminable for anything else."""
+    if geom is None:
+        raise Unexaminable("no geometry")
+    kind = getattr(geom, "geom_type", None)
+    if kind is None:
+        raise Unexaminable(f"not a geometry: {type(geom).__name__}")
+    if geom.is_empty:
         return []
-    return [g for g in getattr(geom, "geoms", [geom])
-            if g.geom_type == "Polygon" and not g.is_empty and g.area > 0.0]
+    if kind in _LINEAR:
+        return []
+    if kind == "Polygon":
+        if not geom.is_valid:
+            raise Unexaminable("invalid polygon")
+        return [geom] if geom.area > 0.0 else []
+    if kind in _COLLECTIONS:
+        return [p for g in geom.geoms for p in _areal_parts(g)]
+    raise Unexaminable(f"unsupported geometry {kind}")
+
+
+def _polygons(geom):
+    """The polygons of geom for the magnitude (best_depth): [] when it can't
+    be examined (the verdict, not this, decides then)."""
+    try:
+        return _areal_parts(geom)
+    except Unexaminable:
+        return []
 
 
 def _triangle(g: Polygon):
@@ -120,8 +156,17 @@ def _edges(g: Polygon):
     return np.concatenate(a), np.concatenate(b)
 
 
+CHUNK = 1 << 20            # point-segment pairs per numpy step (bounds peak memory)
+
+
 def _segment_distances(p, a, b):
-    """(M, N): distance from each of M points to each of N segments a-b."""
+    """(M, N): distance from each of M points to each of N segments a-b,
+    worked CHUNK pairs at a time so memory stays bounded however many
+    segments the hit has."""
+    step = max(1, CHUNK // max(1, len(a)))
+    if len(p) > step:
+        return np.concatenate([_segment_distances(p[i:i + step], a, b)
+                               for i in range(0, len(p), step)])
     ab = b - a
     ll = np.einsum("ij,ij->i", ab, ab)
     ll = np.where(ll > 0.0, ll, 1.0)
@@ -232,12 +277,18 @@ def _part_verdict(g: Polygon, floor: float, budget: int, noise: float):
 
 def depth_verdict(geom, floor: float, budget: int | None = None,
                   noise: float = 0.0) -> Depth:
-    """Is geom deeper than floor? ABOVE if any part is proven deeper;
-    AT_OR_BELOW only if every part is proven not; else UNRESOLVED. `noise`:
-    as best_depth, for the magnitude only."""
+    """Is geom deeper than floor? ABOVE if any areal part is proven deeper;
+    AT_OR_BELOW only if every part is proven not (a known empty or purely
+    linear contact has none); UNRESOLVED otherwise, and for geometry that
+    can't be examined (_areal_parts). `noise`: as best_depth, for the
+    magnitude only."""
     budget = SEARCH_BUDGET if budget is None else budget
+    try:
+        parts = _areal_parts(geom)
+    except Unexaminable:
+        return Depth(UNRESOLVED, 0.0, floor)     # nothing to prove a clearance with
     verdicts, depth = [], 0.0
-    for g in _polygons(geom):
+    for g in parts:
         v, d = _part_verdict(g, floor, budget, noise)
         verdicts.append(v)
         depth = max(depth, d)

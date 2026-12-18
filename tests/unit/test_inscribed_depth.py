@@ -168,3 +168,48 @@ def test_contact_and_leftover_feed_fail_closed(monkeypatch):
 def test_a_report_needs_its_verdicts():
     with pytest.raises(ValueError):
         rc.RapidReport(0, "x", (0, 0), (0, 0), 0.0, 0.004, 0.0)
+
+
+# --- The geometry contract (PR #76 review) -----------------------------------
+
+DEEP = shapely.box(0, 0, .01, .01)            # .01 deep: ABOVE HIT_ERROR
+THIN = shapely.box(1, 0, 1.001, .01)          # .001 deep: AT_OR_BELOW
+
+
+@pytest.mark.parametrize("geom,verdict", [
+    (shapely.GeometryCollection([shapely.MultiPolygon([THIN, DEEP])]), ABOVE),   # nested
+    (shapely.GeometryCollection([shapely.LineString([(0, 0), (1, 1)]),
+                                 shapely.Point(2, 2), DEEP]), ABOVE),            # mixed
+    (shapely.GeometryCollection([shapely.GeometryCollection([THIN])]), AT_OR_BELOW),
+    (shapely.MultiPolygon([THIN]), AT_OR_BELOW),
+    (Polygon(), AT_OR_BELOW),                                                    # known empty
+    (shapely.GeometryCollection(), AT_OR_BELOW),
+    (shapely.LineString([(0, 0), (1, 0)]), AT_OR_BELOW),                         # a touch
+    (shapely.MultiLineString([[(0, 0), (1, 0)]]), AT_OR_BELOW),
+    (shapely.Point(0, 0), AT_OR_BELOW),
+    (None, UNRESOLVED),                                                          # missing
+    (Polygon([(0, 0), (.01, .01), (.01, 0), (0, .01)]), UNRESOLVED),             # invalid bow-tie
+    (shapely.GeometryCollection([THIN, Polygon([(0, 0), (.01, .01), (.01, 0), (0, .01)])]),
+     UNRESOLVED),                                                                # invalid inside
+    ("not a geometry", UNRESOLVED),
+])
+def test_every_areal_part_is_examined_or_the_verdict_is_unresolved(geom, verdict):
+    assert depth_verdict(geom, rc.HIT_ERROR).verdict == verdict
+
+
+def test_nested_deep_part_is_a_contact():
+    region = shapely.GeometryCollection([shapely.MultiPolygon([THIN, DEEP])])
+    assert not rc.contact(region, shapely.box(-1, -1, 2, 2)).is_empty
+
+
+def test_unexaminable_hit_stops_the_handoff(t2, monkeypatch):
+    """At the handoff boundary: a hit the verdict can't examine is a report
+    that is an error (Generate keeps the program from Edit / Run and hatches
+    it), said as unproven."""
+    def unexaminable(geom):
+        raise idp.Unexaminable("forced")
+    monkeypatch.setattr(idp, "_areal_parts", unexaminable)
+    r = _rapid(t2, .0495, .48205, BOX)
+    assert r.contact == UNRESOLVED and r.exceeds == UNRESOLVED and r.error
+    errors, _notes = rc.operator_findings([r])
+    assert len(errors) == 1 and "could not prove" in errors[0]

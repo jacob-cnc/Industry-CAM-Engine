@@ -591,3 +591,36 @@ def test_real_inserts_at_the_bar_edge_run_clean_in_linuxcnc(side, q, feed, allow
     sections = compute_sections(code, plan)
     assert sections.gouge.is_empty, sections.notes
     assert sections.not_removed.is_empty, sections.notes
+
+
+# --- An unresolved depth keeps its reason (PR #76 review) --------------------
+
+def _unresolved_instead_of_above(monkeypatch):
+    """Every verdict that would be ABOVE comes back UNRESOLVED: the check
+    then cannot establish clearance, and must say so - not that it cut."""
+    import validation.rapid_collision as rc
+    from validation.inscribed_depth import ABOVE, UNRESOLVED
+    real = rc._verdict
+
+    def forced(g, floor):
+        v = real(g, floor)
+        return v._replace(verdict=UNRESOLVED) if v.verdict == ABOVE else v
+    monkeypatch.setattr(rc, "_verdict", forced)
+
+
+def test_unresolved_keep_region_contact_is_refused_as_unproven(monkeypatch):
+    _unresolved_instead_of_above(monkeypatch)
+    res = _run_tool("od", _insert_tool("od", 2), feed=FaceFeed.X, xs=1.2, allow=0.0)
+    assert res.plan_result is None
+    msg = _errors(res)
+    assert "may cut the face beyond X start" in msg and "clearance is not established" in msg
+    assert "reaches past its nose" not in msg
+
+
+def test_unresolved_body_rub_is_refused_as_unproven(monkeypatch):
+    _unresolved_instead_of_above(monkeypatch)
+    res = _run_tool("id", _insert_tool("id", 7, ic=0.25), feed=FaceFeed.Z, allow=0.0)
+    assert res.plan_result is None
+    msg = _errors(res)
+    assert "may run into material not cut yet" in msg
+    assert "clearance is not established" in msg

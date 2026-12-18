@@ -47,6 +47,16 @@ def _segments(emitted, offsets, point, unit):
     return segs, shifted
 
 
+def _near(hit, fallback) -> str:
+    """Where a hit is, as operator text: its extent, or the cut's when the
+    hit itself has no extent (geometry the check could not examine)."""
+    g = hit if hit is not None and not hit.is_empty else fallback
+    if g is None or g.is_empty:
+        return "an unknown position"
+    b = g.bounds
+    return f"X{2 * b[0]:.4f}-X{2 * b[2]:.4f} Z{b[1]:.4f}-Z{b[3]:.4f}"
+
+
 def _park_refusal(stock, tool, name, end, work, r, at, assumed) -> ValidationResult:
     """The plain settings refusal for a first rapid from the park position
     into the bar. The values offered are the nearest park positions (Park Z
@@ -126,9 +136,9 @@ def facing_only_body_check(plan_result, emitted, tool_offsets=None) -> List[Vali
     from models.tool import tool_insert
     from validation.cut_regions import CanonMove
     from validation.material_sweep import FEEDS, run_material
-    from validation.inscribed_depth import deeper
-    from validation.rapid_collision import (HIT_ERROR, _replay, _verdict, band_at_start, contact,
-                                            hit_words, leftover_at_start, leftover_doc_dia,
+    from validation.inscribed_depth import ABOVE, deeper
+    from validation.rapid_collision import (HIT_ERROR, _replay, _verdict, band_at_start,
+                                            contact_verdict, hit_words, leftover_at_start, leftover_doc_dia,
                                             material_at_start, operator_findings)
     from validation.tool_body import NOSE, reach_over, tool_body, tool_name
     pr = plan_result
@@ -213,26 +223,31 @@ def facing_only_body_check(plan_result, emitted, tool_offsets=None) -> List[Vali
         at = f"X{m.x:.4f} Z{m.z:.4f}"
         if cut is not None and items[k][0] in FEEDS and not cut.removed.is_empty:
             for region, what, fixes in keep:
-                hit = contact(cut.removed, region)
-                if hit.is_empty:
+                hit, v = contact_verdict(cut.removed, region)
+                if not deeper(v):
                     continue
-                b = hit.bounds
+                b = _near(hit, cut.removed)
+                cuts = (f"cuts the face {what}, on the feed to {at} (near {b}): the insert's "
+                        "body reaches past its nose there." if v.verdict == ABOVE else
+                        f"may cut the face {what}, on the feed to {at} (near {b}): the check "
+                        f"could not prove that the insert stays within the {HIT_ERROR:.4f} "
+                        "allowed there, so clearance is not established.")
                 return [ValidationResult(
                     severity=Severity.ERROR, category="planning",
-                    message=(f"Facing block: {name}'s insert cuts the face {what}, on the feed "
-                             f"to {at} (near X{2 * b[0]:.4f}-X{2 * b[2]:.4f} Z{b[1]:.4f}-"
-                             f"Z{b[3]:.4f}): the insert's body reaches past its nose there."
-                             + assumed),
+                    message=f"Facing block: {name}'s insert {cuts}" + assumed,
                     recommendation=fixes,
                     consequence="No program is generated.",
                 )]
-        if cut is not None and deeper(_verdict(cut.rub, HIT_ERROR)):
-            b = cut.rub.bounds
+        rub = _verdict(cut.rub, HIT_ERROR) if cut is not None else None
+        if rub is not None and deeper(rub):
+            b = _near(cut.rub, cut.removed)
+            runs = ("runs into material not cut yet" if rub.verdict == ABOVE else
+                    "may run into material not cut yet (the check could not prove it stays "
+                    f"within the {HIT_ERROR:.4f} allowed, so clearance is not established)")
             return [ValidationResult(
                 severity=Severity.ERROR, category="planning",
                 message=(f"Facing block: on the feed to {at}, {name}'s insert body (not its "
-                         f"cutting edge) runs into material not cut yet, near X{2 * b[0]:.4f}-"
-                         f"X{2 * b[2]:.4f} Z{b[1]:.4f}-Z{b[3]:.4f}: Q{q} can't face this way "
+                         f"cutting edge) {runs}, near {b}: Q{q} can't face this way "
                          f"with {feed_dir}."),
                 recommendation=(("Use Feed in X, or a tool with Q3 or Q8 for Feed in Z."
                                  if feed_dir == "Feed in Z" else
