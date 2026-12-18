@@ -56,7 +56,7 @@ INVENTORY_SCHEMA = "lathe-inventory/1"
 CLASSES = ("mandatory", "conditional", "optional")
 KINDS = ("file", "tree")
 ROOTS = ("config", "home", "system")
-RESTORE_MODES = ("copy", "manual", "evidence")
+RESTORE_MODES = ("copy", "deploy", "manual", "evidence")
 LINUXCNC_PROCESSES = ("milltask", "rtapi_app", "linuxcncsvr")
 
 EXIT_OK, EXIT_FAIL, EXIT_INCOMPLETE, EXIT_DIFF, EXIT_USAGE = 0, 1, 2, 3, 64
@@ -121,6 +121,8 @@ def load_inventory(path: Path) -> tuple[dict, str]:
             raise UsageError(f"{path}: {iid}: class must be one of {CLASSES}")
         if item.get("restore") not in RESTORE_MODES:
             raise UsageError(f"{path}: {iid}: restore must be one of {RESTORE_MODES}")
+        if item["restore"] == "deploy" and item["root"] != "config":
+            raise UsageError(f"{path}: {iid}: only checkout files can be restored from the deploy commit")
         if not safe_rel(item.get("path", "")):
             raise UsageError(f"{path}: {iid}: path must be relative without '..'")
         for ex in item.get("exclude", []):
@@ -1280,21 +1282,40 @@ def restore_plan(path: Path, inventory: dict, inv_sha: str, roots: dict[str, Pat
         return plan
     m, r = v.manifest or {}, v.reader
     items = {i["id"]: i for i in m.get("items", [])}
+    # The restore mode is the verifier's reviewed inventory's, not the archive's.
+    reviewed = {i["id"]: i for i in inventory["items"]}
     oh = m.get("operator_home", inventory["operator_home"])
+    deploy = _deploy_state(roots["config"])
+    plan["deploy"] = {k: v for k, v in deploy.items() if k != "tracked"}
     for f in m.get("files", []):
         item = items.get(f.get("item"))
         if item is None or item.get("kind") == "git" or item["id"].startswith("extra-git."):
             continue
-        mode = item["restore"]
+        rv = reviewed.get(item["id"], {})
+        mode = rv.get("restore", item["restore"])
         if mode == "evidence" and not include_evidence:
             continue
         target = _target_for(item, f, roots, oh, (m.get("roots") or {}).get("home"))
         if target is None:
             continue
+        rel = None
+        if item.get("root") == "config" and f["path"].startswith("files/config/"):
+            rel = f["path"][len("files/config/"):]
+        # A tracked checkout file the inventory says to copy, without saying it
+        # deliberately overrides the deploy commit, is held at the deploy commit.
+        if (mode == "copy" and rel is not None and rel in deploy["tracked"]
+                and not rv.get("overrides_deploy")):
+            mode = "deploy"
         action, got = _compare(target, f["sha256"])
-        plan["entries"].append({"item": item["id"], "restore": mode, "critical": item.get("critical", False),
-                                "archive_path": f["path"], "target": str(target), "action": action,
-                                "archive_sha256": f["sha256"], "target_sha256": got})
+        entry = {"item": item["id"], "restore": mode, "critical": item.get("critical", False),
+                 "archive_path": f["path"], "target": str(target), "action": action,
+                 "archive_sha256": f["sha256"], "target_sha256": got}
+        if mode == "deploy":
+            entry["archive_action"] = action
+            entry["action"] = _deploy_action(roots["config"], rel, action, deploy)
+            entry["live_differs_from_deploy"] = (entry["action"] == "matches-deploy"
+                                                  and action == "differs")
+        plan["entries"].append(entry)
         if r is None:
             continue
         # Semantic diffs read the target only when it is a verified regular
@@ -1316,6 +1337,42 @@ def restore_plan(path: Path, inventory: dict, inv_sha: str, roots: dict[str, Pat
     if r is not None:
         plan["git"] = _git_rehearsal(r, roots)
     return plan
+
+
+def _git_out(repo: Path, *args) -> str | None:
+    env = dict(os.environ, LC_ALL="C", GIT_TERMINAL_PROMPT="0", GIT_OPTIONAL_LOCKS="0")
+    cp = subprocess.run(["git", "-C", str(repo), "-c", "core.quotepath=off", *args], env=env,
+                        stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    return cp.stdout.decode("utf-8", "surrogateescape") if cp.returncode == 0 else None
+
+
+def _deploy_state(cfg: Path) -> dict:
+    """The target checkout's deploy commit and the files it tracks."""
+    head = None
+    tracked: set[str] = set()
+    if _linked_component(cfg / ".git") is None and (cfg / ".git").exists():
+        h = _git_out(cfg, "rev-parse", "HEAD")
+        head = h.strip() if h else None
+        ls = _git_out(cfg, "ls-files", "-z")
+        if ls:
+            tracked = {x for x in ls.split("\0") if x}
+    return {"checkout": str(cfg), "head": head, "tracked": tracked}
+
+
+def _deploy_action(cfg: Path, rel: str | None, action: str, deploy: dict) -> str:
+    """For a file the deploy commit owns, the target must equal that commit's
+    blob (I3), whatever the archived live copy says."""
+    if action.startswith("conflict") or action == "unreadable":
+        return action
+    if deploy["head"] is None or rel is None:
+        return "deploy-unverifiable"
+    if action == "create":
+        return "deploy-missing"
+    want = _git_out(cfg, "rev-parse", f"HEAD:{rel}")
+    got = _git_out(cfg, "hash-object", "--", rel)
+    if want is None:
+        return "deploy-untracked"
+    return "matches-deploy" if got is not None and got.strip() == want.strip() else "deploy-modified"
 
 
 def _read_text(p: Path) -> str | None:
@@ -1360,10 +1417,15 @@ def _print_plan(p: dict):
                   "Use --evidence-only to inspect it as evidence.")
             return
         print("*** EVIDENCE ONLY: this plan may not be used for a restore. ***")
+    d = p.get("deploy") or {}
+    print(f"Deploy commit at target checkout: {d.get('head') or 'NONE (not a git checkout)'}")
     counts: dict[str, int] = {}
     for e in p["entries"]:
         counts[e["action"]] = counts.get(e["action"], 0) + 1
-        if e["action"] != "identical":
+        if e.get("live_differs_from_deploy"):
+            print(f"  {'live-differs':<18} [deploy] {e['target']}  (the captured live file "
+                  f"differs from the deploy commit: confirm D2 explains it; NOT copied back)")
+        if e["action"] not in ("identical", "matches-deploy"):
             flag = " CRITICAL" if e["critical"] else ""
             print(f"  {e['action']:<18} [{e['restore']}]{flag} {e['target']}")
     print("Summary: " + ", ".join(f"{k} {v}" for k, v in sorted(counts.items())))
@@ -1403,7 +1465,8 @@ def cmd_restore_plan(a) -> int:
         return EXIT_FAIL
     if p["git"] is not None and not p["git"]["ok"]:
         return EXIT_FAIL
-    if a.expect_identical and any(e["action"] != "identical" for e in p["entries"]):
+    if a.expect_identical and any(e["action"] not in ("identical", "matches-deploy")
+                                  for e in p["entries"]):
         return EXIT_DIFF
     return EXIT_OK
 
@@ -1448,7 +1511,7 @@ def build_parser() -> argparse.ArgumentParser:
             s.add_argument("--include-evidence", action="store_true",
                            help="also compare items kept only as evidence")
             s.add_argument("--expect-identical", action="store_true",
-                           help="exit 3 unless every restorable file is identical (rehearsal check)")
+                           help="exit 3 unless every restorable file is identical, and every deploy-owned file equals the deploy commit")
 
     for s in sub.choices.values():
         s.add_argument("--inventory", default=str(DEFAULT_INVENTORY),
