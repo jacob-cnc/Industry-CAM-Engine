@@ -106,12 +106,21 @@ for name, version in expected.items():
 # elsewhere; check what Python actually loads for every pin with a package.
 for name in expected:
     dist = metadata.distribution(name)
-    tops = (dist.read_text("top_level.txt") or "").split()
-    if not tops:
-        tops = sorted({f.parts[0].removesuffix(".py") for f in dist.files or []
-                       if f.parts and not f.parts[0].endswith((".dist-info", ".data")) and f.suffix in (".py", "")
-                       and f.parts[0] not in ("..", "bin")})
-    for top in tops:
+    # Derive the top-level names from the files the wheel actually installed
+    # (RECORD), not top_level.txt: that file is advisory and can name modules
+    # the wheel does not ship (cadquery-ocp-novtk lists cadquery_ocp_novtk and
+    # dist besides OCP). A package directory, a .py file or an extension
+    # module at the top of site-packages is importable; anything else
+    # (.libs, .dist-info, .data, bin, ../) is skipped by the identifier test.
+    tops = set()
+    for f in dist.files or []:
+        if not f.parts or f.parts[0] in ("..", "bin"):
+            continue
+        if len(f.parts) > 1:
+            tops.add(f.parts[0])
+        elif f.suffix in (".py", ".so"):
+            tops.add(f.name.split(".", 1)[0])
+    for top in sorted(tops):
         if not top.isidentifier() or top.startswith("_"):
             continue
         # find_spec resolves exactly as import would, without running the module.
