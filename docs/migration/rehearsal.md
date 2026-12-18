@@ -1,6 +1,6 @@
 # Migration rehearsal · work package 6
 
-**Status, 18 December 2026: draft. Nothing here ran on the lathe.** This page
+**Status, 18 December 2026: first complete run green except one rehearsal-script bug in the rollback comparison, fixed after the run. Nothing here ran on the lathe.** This page
 records a rehearsal of the migration day in virtual machines, what it measured,
 and what it found missing from the runbook and its tooling.
 
@@ -46,11 +46,63 @@ the work the scripts do, not the lathe's hours.
 
 ## Timings
 
-_Filled from the first complete run._
+Run [50398634520](https://github.com/jacob-cnc/Industry-CAM-Engine/actions/runs/50398634520)
+(D2 stand-in `c944aaa`, WP2 at `f4e43fd`). Runner wall clock, 4 vCPU, NVMe,
+datacentre mirror. **These bound the work the scripts do, not the lathe's hours.**
+
+| Phase | Rehearsal | What the lathe adds | Projected at the lathe |
+|---|---:|---|---:|
+| 1.1 capture + off-machine verify | 4 s (28 MB archive) | Real home (Desktop folders up to the 2/4 GiB caps), extract and read the inventory against live files, network.md checks | 30–45 min |
+| 1.3 raw image (dd + gzip + full `cmp`), remount check | 2 min for a 32 GiB disk | 476.9 GiB read **twice** (dd, then `cmp`) at SATA/USB speed, `gzip -1` on an N150 | 60–100 min (Clonezilla used-blocks: 20–40) |
+| 2 Debian 13 netinst (Xfce, LAN) | 4–6 min unattended | Typing the answers, shop-LAN download speed, UEFI menu on the N150 | 30–60 min |
+| 3–5 kit simulate + apply | 10 s + 87 s | Kit is copied off USB and verified on every run (twice: simulate, apply); N150 dpkg | 10–20 min |
+| 3.2 GRUB, 3.3 checkout/network/tuning, reboot, 3.4/7.1–7.4 | under 1 min | Owner reviews each block, MAC/port matching, display check | 30–45 min |
+| 4 `halcompile --install` | 1 s | | 5 min |
+| 5/6.1 restore + both `restore-plan` runs | 3 s | Reviewing every `differs` (custom.hal, launchers, grub, hosts, sshd), T4/T5/T6 by eye | 30–45 min |
+| 6.2 venv from the kit | 31 s | N150 | 3–5 min |
+| 6.3 `verify.sh --mode full` | 4 s | | 5 min |
+| 6.4 suite | **17.4 min** (5245 passed) | N150 is slower than 4 runner vCPU | 30–45 min |
+| Architecture check | seconds | Compare 15 findings by identity | 10 min |
+
+What this changes in the 10–11 hour estimate: the scripted work for phases
+1.1–6.4 is under 30 minutes of machine time in the VM, so the day is set by
+four things the VM cannot shorten: the whole-disk image (1–2 h by the raw
+fallback, about half that with Clonezilla), the latency runs L1–L5 (about
+2 h of clock time before any repeat), the phase 7 physical checks with the
+Gate, and owner review between blocks. Phases 0–6 on day 1 fit in roughly
+5–7 hours including L1–L4. That leaves margin inside the two-day window rather
+than calling for a longer one. The suite must still run once on the lathe,
+because 17 minutes on 4 runner cores is not the N150's time.
+
+**Rollback (restore estimate 1.5–3 h).** The rehearsal wrote the phase 1.3
+image to a spare blank disk (49 s), compared it byte for byte (42 s), booted it
+(10 s) and found I1, I2, I4 and I6 equal to the phase 1 values, with the Mesa
+route back on `enp1s0`. Scaled to the real disk the write and compare are each
+one full-disk pass, about 25–50 min each at SATA/USB speeds. With the boot,
+the inventory checks and the one 20-minute L1 latency run that
+`inventory-and-rollback.md` §3 requires, that is **1.5–2.5 h for the raw image**.
+That is inside the 1.5–3 h estimate, but toward its upper half. Only a timed
+spare-disk restore on the lathe's own hardware measures it.
 
 ## Gaps found
 
-_Filled from the first complete run._
+Each is reported to the package that owns the file. None was fixed by editing
+another package's files from here.
+
+| # | Gap | Evidence | Owner |
+|---|---|---|---|
+| R1 | **Venv build failed `pip check` on a real netinst.** Debian's `apt-listchanges` (standard task) requires `debconf`, which has no dist-info, and `--system-site-packages` exposes it. A container never shows it. | Run 50379076175 `trixie/build-venv.log` | WP2. **Fixed** in #71 `f4e43fd` (owner-approved). Verified here: one Debian-owned line, ignored; venv OK, 318 checks |
+| R2 | **A fresh netinst has no `git`.** Procedure 3.3 clones and verifies D2 before the kit, but offline `git` arrives only with the kit, and the kit installer runs from the checkout. `python3` and `sqv` are present. | `trixie/fresh-netinst.txt` | Procedure (WP7/#65). Rehearsal workaround: offline copy = tarball of the checkout with `.git`; verify HEAD and status after the kit |
+| R3 | **Procedure phases 3.1, 4, 5 and 6.2 still give online `apt` commands.** The kit flow is only in `offline-kit.md`. There is no single ordered offline runbook. | `procedure.md` at the D2 stand-in | Procedure + WP5 |
+| R4 | **Interrupted kit install cannot be recovered as documented.** dpkg killed 15 s into apply left `git` half-installed. `dpkg --configure -a` then re-run still refuses (`dpkg --audit` not empty) and there is no network to reinstall. `dpkg -i` of that `.deb` from the kit pool, then the re-run, passed. | `failures/kit-interrupt.txt` | WP5 |
+| R5 | **Restore inventory says `copy` for tracked files that D2 owns.** Copying the Bookworm `display_gui.sh` and `launch_gui.sh` back would undo #71's interpreter selection, and `custom.hal`'s uncommitted live line conflicts with D2's file. `inventory-and-rollback.md` I3 says those must equal D2. So `restore-plan --expect-identical` (exit 3) can never pass after a correct restore. | `trixie/restore-apply.txt`, `restore-plan-after.txt` | WP4 + WP7 (one rule needed) |
+| R6 | **There is no restore apply tool.** `restore-plan` stops at the dry run, and phases 5/6.1 copy by hand. The rehearsal's `restore_apply.py` did it (29 copied, 3 kept at D2, 8 manual) but it is not reviewed tooling. | same | WP4 |
+| R7 | **I4 fails as written.** After the restore, `git status` shows `?? commissioning_state.json` as well as `M tool.tbl`. That file is an untracked inventory item restored by copy. | `trixie/inventory-after.txt` | WP7 (allow it) or D2 (`.gitignore`) |
+| R8 | **The raw-fallback image has no written restore command.** 1.3 says "use the matching recovery method". The rehearsal used `gzip -dc | dd`, then `gzip -dc | cmp`. | `rollback-*` timings | Procedure |
+| R9 | `launch_gui.sh` goes into full machine mode if anything answers ping at 192.168.1.121. That is by design, but a simulation or VM must keep .121 silent. The GUI also ignores SIGTERM: the probe needed KILL at 45 s. | `trixie/gui.txt` | Note only |
+
+Rehearsal artifacts, not gaps: no default route on the restricted VM LAN; no
+cpufreq in a VM (7.3); `xvernier.so` is unowned by dpkg, which is correct (I16).
 
 ## Running it
 
