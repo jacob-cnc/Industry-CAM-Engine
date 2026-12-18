@@ -79,7 +79,7 @@
    "paths": [
     "tests/migration"
    ],
-   "tests": 106,
+   "tests": 111,
    "isolated": true
   }
  },
