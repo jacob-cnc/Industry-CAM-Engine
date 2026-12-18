@@ -116,6 +116,10 @@ Debian's `/usr/bin/python3` 3.11 (LinuxCNC 2.9.6's bindings are built for it) wi
 the packages pinned in `requirements-lathe.txt`, plus Debian's PyQt5 5.15.9.
 `tests/test_runtime_env.py` fails if the interpreter or any version differs. If
 the lathe's packages change, update `requirements-lathe.txt` in the same change.
+`scripts/run_tests.sh`, `display_gui.sh` and `launch_gui.sh` choose the interpreter
+through `scripts/runtime/runtime.sh` from a per-platform record
+(`scripts/runtime/platforms/`): Bookworm is the line above, and Trixie is the D3 venv
+(`docs/migration/venv.md`). Never start the GUI or the tests with a bare `python3`.
 (A miniforge Python 3.13 / Shapely 2 environment was used until 2026-11-11.
 Shapely-2-only calls passed every test there and broke Generate on the lathe,
 which then had Shapely 1.8.)

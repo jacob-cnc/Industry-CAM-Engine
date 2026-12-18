@@ -26,71 +26,57 @@ The four original programs were Hemisphere Test, Quarter-20 Cap Screw Op1, Test 
 
 The existing trixie-twin workflow installs a user-site control first. Its candidate freeze and default architecture step describe that control. The separate [probe script](https://github.com/jacob-cnc/Industry-CAM-Engine/blob/2049d5e/scripts/ci_venv_probe.sh) creates the venv, checks origins, runs its own architecture check and compares generated programs. The [test runner](https://github.com/jacob-cnc/Industry-CAM-Engine/blob/2049d5e/scripts/run_tests.sh) invokes pytest with that venv for the suite, layouts and [Trixie environment tests](https://github.com/jacob-cnc/Industry-CAM-Engine/blob/2049d5e/tests/test_runtime_env.py). Read the logs and JUnit results because this exploratory workflow allows failures. Never install its CI bootstrap on the controller.
 
-## Verify the approved build before deployment
+## Production runtime (work package 2)
 
-Use [phase 6](procedure.md) from the approved checkout. Save the lock digest, Python version, local freeze, package check, apt versions and module paths with the migration evidence. Run the following from the checkout. Isolated mode keeps the repository's own hal package out of this specific Debian binding check.
+Every entry point selects its interpreter the same way, through `scripts/runtime/runtime.sh`, and none of them uses `python3` from `PATH` (on the lathe's interactive shell that is Miniforge, [machine-facts 8](../context/machine-facts.md)).
+
+| Entry point | Mode | What it starts |
+|---|---|---|
+| `display_gui.sh` (LinuxCNC `DISPLAY`) | `display` | the GUI, after proving `linuxcnc`, `_hal` and `hal.py` import from Debian |
+| `launch_gui.sh`, offline branch only | `offline` | the GUI on the mock backend |
+| `scripts/run_tests.sh` | `tests` | pytest; the running-controller refusal (exit 3) is unchanged |
+| `scripts/runtime/verify.sh` | `full` (default) | nothing; the evidence report, importing every CAM package |
+| `scripts/runtime/build-venv.sh` | `full` | builds the venv, then the same report |
+
+**Platform selection.** The record is `scripts/runtime/platforms/<codename>.conf`, chosen by `VERSION_CODENAME` in `/etc/os-release`. `INDUSTRY_CAM_PLATFORM=bookworm|trixie` may name it explicitly, which CI does, and must then agree with the OS. An unknown OS starts nothing. The records carry the interpreter, the lock and its pin count, the PyQt5 and font versions, and whether checks are strict. `tests/test_runtime_env.py` asserts the same record, so there is one copy of each expectation.
+
+| | Bookworm (production until cutover) | Trixie (D3) |
+|---|---|---|
+| Interpreter | `/usr/bin/python3` 3.11, no venv | `~/.venvs/industry-cam/bin/python -s`, `PYTHONNOUSERSITE=1` |
+| Packages | `~/.local` user site, `requirements-lathe.txt` (45) | inside the venv, `requirements-lathe-trixie.txt` (61), nothing extra |
+| Checks | fatal: interpreter, Debian PyQt5, and under LinuxCNC the bindings. Lock drift and origins are WARN lines | every check fatal |
+
+Bookworm keeps its runtime exactly; the only change there is that the interpreter is named instead of found on `PATH`, and that a GUI whose LinuxCNC bindings do not import no longer starts on simulated data (`hal/factory.py` falls back to the mock backend silently). Bookworm checks stay non-fatal for lock drift so the launcher is never stricter than what the queued gate packets were qualified on. When Bookworm is retired, delete its record.
+
+**Environment scrub.** Before the interpreter runs, the selector unsets `PYTHONHOME`, `PYTHONSTARTUP`, `PYTHONUSERBASE`, `VIRTUAL_ENV`, the Conda variables and `LD_LIBRARY_PATH`, removes Conda and venv directories from `PATH`, and rebuilds `PYTHONPATH` as the checkout root. Under LinuxCNC only, it keeps inherited `/usr/lib/...` entries: the `linuxcnc` script prepends `$LINUXCNC_HOME/lib/python`. Every dropped entry is logged.
+
+**Preflight** (`scripts/runtime/preflight.py`, standard library only) runs on the selected interpreter in the environment the application will get, and prints one line per finding: `industry-cam-preflight: FAIL <check-id>: <message>`. It checks the interpreter version and base, the venv (`pyvenv.cfg` system-site and home, the build marker, the lock digest it was built from, no `BUILD-FAILED`), the user site, every `sys.path` entry, every lock pin's version and origin, no package in the venv outside the lock, no package in `/usr/local/lib/python3*/dist-packages`, and where PyQt5, `linuxcnc`, `_hal` and the CAM packages resolve. A failure starts nothing: the reason goes to stderr, `/tmp/lcnc_gui.log` and a dialog shown by Debian's own Python, and the exit status is 5 (4 for no platform). Under LinuxCNC that exit makes LinuxCNC shut down.
+
+**Build.** `scripts/runtime/build-venv.sh` is the only supported way to make the venv. It refuses on Bookworm, refuses to build over an existing path, installs with `--ignore-installed --no-deps` (see below), runs `pip check`, writes `pip-freeze.txt`, the marker (`industry-cam-runtime.json`: lock digest, source commit, Python, wheelhouse) and `preflight-full.json` into the venv. `--wheelhouse DIR` installs with `--no-index` from the offline kit.
+
+**Finding, first rehearsal (18 December).** Without `--ignore-installed`, pip skips any pin that a system-site package already satisfies at the same version. That package then imports from outside the venv, owned by apt or a root pip install. The rehearsal caught three (`pygments`, `requests`, `typing-extensions`) through `lock.origin.*`. A `pip freeze --local` comparison does not see it, because freeze lists only the venv. Codex's probe checked every origin and passed, so its CI image held no same-version copy; the lathe, with a desktop's worth of apt Python packages, is not guaranteed to be the same, and the rehearsal host was not.
+
+### Rebuild and rollback
+
+A venv is never moved. Build each one where it will live:
 
 ~~~bash
-(
-    set -eu
-    export PYTHONNOUSERSITE=1
-    V="$HOME/.venvs/industry-cam"
-    sha256sum requirements-lathe-trixie.txt
-    dpkg-query -W linuxcnc-uspace python3-pyqt5 fonts-jetbrains-mono fonts-inter fonts-dejavu-core
-    "$V/bin/python" -I -m pip check
-    "$V/bin/python" -I - <<'PY'
-import importlib
-from importlib import metadata
-from pathlib import Path
-import re, site, subprocess, sys
-
-def pins(text):
-    result = {}
-    for line in text.splitlines():
-        line = line.split("#", 1)[0].strip()
-        if not line:
-            continue
-        name, version = line.split("==")
-        key = re.sub(r"[-_.]+", "-", name.lower())
-        if key in result:
-            raise SystemExit(f"duplicate pin {name}")
-        result[key] = version
-    return result
-
-root = Path.home() / ".venvs/industry-cam"
-print(sys.version, sys.executable, sys.path)
-if sys.version_info[:2] != (3, 13) or Path(sys.prefix) != root or sys.prefix == sys.base_prefix:
-    raise SystemExit("unexpected interpreter")
-if site.ENABLE_USER_SITE or site.getusersitepackages() in sys.path:
-    raise SystemExit("user site visible")
-expected = pins(Path("requirements-lathe-trixie.txt").read_text())
-actual = pins(subprocess.check_output(
-    [sys.executable, "-I", "-m", "pip", "freeze", "--local"], text=True))
-if len(expected) != 61 or actual != expected:
-    raise SystemExit(f"lock drift {actual.items() ^ expected.items()}")
-for name, version in expected.items():
-    dist = metadata.distribution(name)
-    if dist.version != version or not Path(dist.locate_file("")).resolve().is_relative_to(root):
-        raise SystemExit(f"wrong version or origin for {name}")
-apt = Path("/usr/lib/python3/dist-packages")
-for base, modules in [(apt, ("linuxcnc", "hal", "_hal", "PyQt5.QtCore")),
-                      (root, ("numpy", "build123d", "OCP", "shapely", "scipy", "pyqtgraph"))]:
-    for name in modules:
-        path = Path(importlib.import_module(name).__file__).resolve()
-        print(name, path)
-        if not path.is_relative_to(base):
-            raise SystemExit(f"unexpected origin for {name}")
-PY
-)
+scripts/runtime/build-venv.sh --activate
+# -> ~/.venvs/industry-cam-<lock sha12>-<UTC stamp>, and ~/.venvs/industry-cam -> it
 ~~~
 
-Require a zero exit status. Check the apt versions against the [platform record](versions.md). System packages remain visible and can change independently. A matching freeze alone cannot confirm the modules loaded by a launcher.
+`--activate` switches the `~/.venvs/industry-cam` symlink atomically and never replaces a real directory, so the phase 6.2 build (a real directory) is changed only by deliberate hand. Roll back by checking out the previous qualified commit and pointing the link at its venv. The marker's lock digest pairs code and venv: if they disagree, nothing starts (`venv.lock-digest`).
 
-## Launch and rollback conditions
+### Evidence
 
-Before selecting D2, review the following together in the deployment build. The guide PR leaves the current production scripts unchanged.
+`scripts/runtime/verify.sh --json FILE` replaces the earlier hand-run check. Keep the JSON with the migration evidence. System packages can still change independently, so record the apt versions as well:
 
-- Both display_gui.sh and the offline branch of launch_gui.sh must execute the absolute venv interpreter with -s and PYTHONNOUSERSITE=1. Remove inherited Python path overrides, retaining only reviewed application paths. Keep the LinuxCNC executable and its Debian dependencies under system management.
-- scripts/run_tests.sh must use the same interpreter and retain its running-controller refusal. Verify tests/test_runtime_env.py against the Trixie lock, Python 3.13, Debian Qt and fonts, mock backend and logical DPI. Check module paths in the actual launch context as well as in isolated mode. Do not invoke the smart launcher to test offline behavior while it can reach the machine.
-- A missing environment or failed preflight must prevent launch. Never switch silently to system Python or the user site. Rehearse a rebuild in a fresh directory and keep the previous qualified code and venv paired. Recreate environments at their intended paths instead of moving them.
+~~~bash
+dpkg-query -W linuxcnc-uspace python3-pyqt5 fonts-jetbrains-mono fonts-inter fonts-dejavu-core
+~~~
+
+## Still required before D2
+
 - Require the complete 23-program comparison with the captured live table and all nine Desktop inputs. Preserve the original disk image for OS rollback. A Python environment change cannot roll back LinuxCNC, the kernel or machine state.
+- Do not invoke `launch_gui.sh` to test offline behaviour while it can reach the machine: it starts LinuxCNC when the Mesa card answers. Its offline branch is covered by the shared selector's tests and by `verify.sh --mode offline`.
+- The INI's `[FILTER] py = python3` still runs `python3` from `PATH` for `.py` programs. It is not changed here because it is INI, a machine-control change; it needs its own decision.
