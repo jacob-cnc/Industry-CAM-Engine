@@ -203,6 +203,19 @@ dpkg --get-selections > "$DEST/system/dpkg-selections.txt" 2>&1
 
 systemctl list-unit-files --state=enabled > "$DEST/system/enabled-units.txt" 2>&1
 id > "$DEST/system/user-groups.txt" 2>&1
+# SSH host identity, PUBLIC halves only (world-readable; no sudo). The private
+# keys stay out of the archive: the migrated controller gets fresh keys and
+# clients re-enrol against these and the new fingerprints. See backup.md.
+{
+    echo "# SSH host public key fingerprints (algorithm, SHA-256) at capture."
+    found=0
+    for k in "$SYSTEM_ROOT"/etc/ssh/ssh_host_*_key.pub; do
+        [ -e "$k" ] || continue
+        found=1
+        ssh-keygen -l -E sha256 -f "$k" || echo "WARNING: could not fingerprint $k"
+    done
+    (( found )) || echo "WARNING: no host public keys found under ${SYSTEM_ROOT%/}/etc/ssh"
+} > "$DEST/system/ssh-host-fingerprints.txt" 2>&1
 
 # ------------------------------------------------------------- python runtime
 say "[2/4] Python runtime"

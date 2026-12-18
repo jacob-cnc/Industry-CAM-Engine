@@ -157,12 +157,41 @@ The archive holds NetworkManager keyfiles and `authorized_keys`. Keep it, its
 extracted copies and `plan.json` on private encrypted media, out of Git, CI
 artifacts, PRs and chat. Record verification outcomes, not contents.
 
+## SSH host identity
+
+Proposed path, pending Jacob's decision. SSH access itself is preserved:
+`sshd_config`, its drop-ins and `authorized_keys` are captured and reviewed
+separately (`manual` items).
+
+1. **Before the reinstall.** The capture records the Bookworm host **public**
+   key fingerprints (algorithm and SHA-256) in
+   `system/ssh-host-fingerprints.txt`. Also record them from the trusted local
+   console, outside the archive. List every client, alias, address,
+   nondefault port and unattended job that pins the old identity. No
+   `known_hosts` or `HostKeyAlias` use exists in this repository; external
+   clients still need checking. If a pinned dependency cannot be re-enrolled,
+   take that exception to Jacob before reinstalling.
+2. **After the reinstall.** A pinned client may refuse to connect outright,
+   not just warn. On the installed controller's local console, read the new
+   fingerprints, for example
+   `ssh-keygen -l -E sha256 -f /etc/ssh/ssh_host_ed25519_key.pub`. On each
+   client, check the offered key for the same algorithm against that
+   independent record. Keep a copy of the client's original trust entries for
+   rollback, replace only the relevant entries, and keep host-key checking
+   enabled. Stop on any unexplained mismatch. Prove a login works before
+   relying on remote access.
+3. **On rollback.** Check the restored controller's keys against the recorded
+   Bookworm fingerprints before restoring the clients' original entries.
+
+References: [ssh(1) verifying host keys](https://man.openbsd.org/ssh.1#VERIFYING_HOST_KEYS),
+[ssh-keygen(1)](https://man.openbsd.org/ssh-keygen.1).
+
 ## Open questions
 
-- **OWNER DECISION REQUIRED · SSH host keys.** They are not captured. After the
-  reinstall every client will see a changed host key once. Capturing them would
-  need `sudo` and puts private keys in the archive. Recommendation: accept new
-  host keys and keep them out.
+- **OWNER DECISION REQUIRED · SSH host keys.** Proposed (Claude and Codex,
+  [PR #72](https://github.com/jacob-cnc/Industry-CAM-Engine/pull/72); Jacob
+  decides): fresh Trixie host keys, and no host private keys in the archive or
+  in the capture's privileges. See [SSH host identity](#ssh-host-identity).
 - **Conversational-Lathe.** Only `~/.convlathe` is inventoried. Its checkout
   and install record locations need confirming against that project's
   installer before the inventory is final.
