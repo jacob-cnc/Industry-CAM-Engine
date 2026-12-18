@@ -89,7 +89,16 @@ findmnt --mountpoint "${EXTERNAL_DIR:?}"
 df -h "$EXTERNAL_DIR"
 ~~~
 
-After the owner confirms the above, run from a local terminal in Bash. Keep the source offline and unchanged through the second read.
+> **Direction matters, and it reverses between steps.** Here `SOURCE` is the
+> disk being *read*. When the installer USB is written it is the *target*, and
+> the internal disk must never be it. In phase 2 the installer's target **is**
+> the internal disk. Three steps, two directions; confirm `lsblk` each time
+> rather than trusting a letter remembered from the last one.
+
+After the owner confirms the above, run from a local terminal in Bash. Keep the
+source offline and unchanged through the second read. The `cmp` reads the whole
+disk a second time, so budget the time: this is the rollback, and a wrong image
+is found here or at the worst possible moment.
 
 ~~~bash
 (
