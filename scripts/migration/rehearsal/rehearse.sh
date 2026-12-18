@@ -1,0 +1,284 @@
+#!/bin/bash
+# WP6 migration rehearsal driver. CI ONLY: a disposable GitHub runner with KVM.
+# Never on the lathe. See docs/migration/rehearsal.md.
+#
+#   REHEARSAL_DIR=/mnt/rh scripts/migration/rehearsal/rehearse.sh STEP
+#
+# Steps, in order (each is one workflow step; state lives in REHEARSAL_DIR):
+#   setup source kit before capture image install failures migrate rollback report
+#
+# What it rehearses on VMs: a fabricated Bookworm "lathe" captured with the
+# reviewed capture script (phase 1.1) and imaged with procedure 1.3's raw
+# fallback; the SAME disk reinstalled from the Debian 13 netinst (phase 2);
+# phases 3-7 offline from the kit; failure recovery on a throwaway overlay; the
+# rollback image restored to a spare disk and booted. VM evidence is never RT,
+# latency, HAL-on-hardware, Mesa or machine qualification.
+set -euo pipefail
+. "$(dirname "$0")/lib.sh"
+step=${1:?step}
+D2_FILE="$W/d2.sha"
+G=/home/jacob/rehearsal/guest
+
+case "$step" in
+
+setup)
+    sudo apt-get update -q
+    sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends \
+        qemu-system-x86 qemu-utils ovmf cloud-image-utils xorriso socat cpio gnupg e2fsprogs netpbm >/dev/null
+    echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
+        | sudo tee /etc/udev/rules.d/99-kvm4all.rules >/dev/null
+    sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+    test -w /dev/kvm || die "no usable /dev/kvm on this runner"
+    sudo modprobe nbd max_part=8
+    ssh-keygen -q -t ed25519 -N '' -f "$SSHKEY"
+    { nproc; free -g; df -h "$W"; qemu-system-x86_64 --version | head -1; } | tee "$EV/runner.txt"
+    ;;
+
+source)   # the rehearsal source tree (D2 stand-in), reproducible merge of pinned heads
+    rm -rf "$W/src"
+    git clone -q "$GITHUB_WORKSPACE" "$W/src"
+    cd "$W/src"
+    for k in CANDIDATE WP2 WP4 WP5 LIVE; do
+        sha=$(src_get "$k")
+        git cat-file -e "$sha^{commit}" 2>/dev/null || git fetch -q origin "$sha" \
+            || git fetch -q https://github.com/jacob-cnc/Industry-CAM-Engine.git "$sha"
+        git cat-file -e "$sha^{commit}"
+    done
+    git checkout -q --detach "$(src_get CANDIDATE)"
+    export GIT_AUTHOR_NAME=rehearsal GIT_AUTHOR_EMAIL=rehearsal@invalid GIT_COMMITTER_NAME=rehearsal \
+        GIT_COMMITTER_EMAIL=rehearsal@invalid GIT_AUTHOR_DATE='2026-12-18T00:00:00Z' GIT_COMMITTER_DATE='2026-12-18T00:00:00Z'
+    for k in WP2 WP4 WP5; do
+        git merge -q --no-ff --no-edit -m "rehearsal: merge $k $(src_get "$k")" "$(src_get "$k")"
+    done
+    git rev-parse HEAD > "$D2_FILE"
+    git branch -f rehearsal/d2 HEAD
+    git branch -f rehearsal/live "$(src_get LIVE)"
+    mkdir -p "$W/external-root/source" "$W/external-root/capture"
+    git bundle create -q "$W/external-root/source/industry-cam.bundle" rehearsal/d2 rehearsal/live
+    rm -rf "$W/co" && git clone -q --no-checkout "$W/external-root/source/industry-cam.bundle" "$W/co/industry-cam"
+    git -C "$W/co/industry-cam" checkout -q --detach "$(cat "$D2_FILE")"
+    tar -C "$W/co" -cf "$W/external-root/source/industry-cam-checkout.tar" industry-cam
+    {
+        echo "D2 stand-in (rehearsal merge, NOT D2): $(cat "$D2_FILE")"
+        for k in CANDIDATE WP2 WP4 WP5 LIVE MILL; do echo "$k $(src_get "$k")"; done
+        git log --oneline -5
+    } | tee "$EV/source.txt"
+    ;;
+
+kit)   # WP5 build-kit.sh from the rehearsal tree, then a KIT disk
+    rm -rf "$W/mill" "$W/out"
+    git init -q "$W/mill"
+    git -C "$W/mill" fetch -q --depth 1 https://github.com/jacob-cnc/Mach3-to-LinuxCNC "$(src_get MILL)"
+    git -C "$W/mill" checkout -q FETCH_HEAD
+    timed kit-build "$W/src/scripts/migration/offline-kit/build-kit.sh" "$W/out" "$W/mill" > "$EV/kit-build.log" 2>&1 \
+        || { tail -40 "$EV/kit-build.log"; die "kit build"; }
+    cp "$W/out/kit.ROOT-DIGEST" "$EV/"
+    cp "$W/out/kit/KIT-INFO.json" "$EV/" 2>/dev/null || true
+    mkdir -p "$W/kitroot" && mv "$W/out/kit" "$W/kitroot/kit"
+    kib=$(du -sk "$W/kitroot" | cut -f1)
+    truncate -s $(( (kib * 12 / 10 + 262144) * 1024 )) "$W/vm/kit.raw"
+    mkfs.ext4 -q -L KIT -d "$W/kitroot" "$W/vm/kit.raw"
+    say "kit root digest $(cat "$EV/kit.ROOT-DIGEST"), $(du -sh "$W/kitroot" | cut -f1)"
+    ;;
+
+before)   # a Bookworm VM shaped like the lathe
+    cd "$W/vm"
+    base=https://cloud.debian.org/images/cloud/bookworm/latest
+    curl -fsSLO "$base/debian-12-genericcloud-amd64.qcow2"
+    curl -fsSL "$base/SHA512SUMS" | grep ' debian-12-genericcloud-amd64.qcow2$' | sha512sum -c -
+    qemu-img convert -O qcow2 debian-12-genericcloud-amd64.qcow2 lathe.qcow2
+    qemu-img resize -q lathe.qcow2 32G
+    cat > user-data <<EOF
+#cloud-config
+hostname: lathe
+fqdn: lathe
+manage_etc_hosts: true
+users:
+  - name: jacob
+    groups: [sudo, dialout, audio, video, plugdev, netdev]
+    shell: /bin/bash
+    sudo: "ALL=(ALL) NOPASSWD:ALL"
+    ssh_authorized_keys: ["$(cat "$SSHKEY.pub")"]
+package_update: true
+packages: [network-manager, git, ethtool, pciutils, iproute2, python3, python3-pip, python3-pyqt5, rsync]
+runcmd:
+  - touch /etc/rehearsal-vm
+EOF
+    cat > network-config <<'EOF'
+version: 2
+ethernets:
+  enp2s0: {dhcp4: true}
+EOF
+    cloud-localds seed.img user-data network-config
+    truncate -s 8G external.raw
+    mkfs.ext4 -q -L EXTERNAL -d "$W/external-root" external.raw
+    cp /usr/share/OVMF/OVMF_VARS_4M.fd before-vars.fd
+    boot_before() { vm_start before-1 before-vars.fd online lathe.qcow2 seed.img external.raw && vm_wait_ssh 900 \
+        && vssh 'cloud-init status --wait >/dev/null; cloud-init status'; }
+    timed before-boot boot_before
+    vscp -q -r "$HERE" jacob@127.0.0.1:/home/jacob/rehearsal
+    vssh "sudo mkdir -p /media/external && sudo mount LABEL=EXTERNAL /media/external && sudo chown jacob: /media/external/capture"
+    timed before-seed vssh "bash $G/seed-bookworm-lathe.sh /media/external/source/industry-cam.bundle $(src_get LIVE)" \
+        2>&1 | tee "$EV/before-seed.txt"
+    vm_reboot
+    vssh "sudo mount LABEL=EXTERNAL /media/external; nmcli -f NAME,DEVICE con show --active; ip -br addr; ip route" | tee "$EV/before-network.txt"
+    grep -q 'Mesa 7i96s' "$EV/before-network.txt" || die "before VM: Mesa profile not active"
+    ;;
+
+capture)   # phase 1.1 with the staged reviewed capture script (D2 stand-in's copy)
+    vssh "rm -rf ~/staged && mkdir ~/staged && cd ~/staged && git clone -q --no-checkout /media/external/source/industry-cam.bundle d2 && \
+          git -C d2 checkout -q --detach $(cat "$D2_FILE") -- && cp -r d2/scripts/migration . && rm -rf d2"
+    vssh 'cd ~/linuxcnc/configs/industry-cam && { echo "I1 $(sha256sum tool.tbl)"; echo "I2 $(sha256sum industry-cam.var)";
+          echo "I4 HEAD $(git rev-parse HEAD) status: $(git status --porcelain | tr "\n" " ")"; echo "I6 $(sha256sum ~/7i96s_7i85sd.bin)"; }' \
+        | tee "$EV/inventory-before.txt"
+    set +e
+    timed phase1.1-capture vssh 'CONFIG_DIR="$HOME/linuxcnc/configs/industry-cam" bash ~/staged/migration/capture-lathe-state.sh /media/external/capture' \
+        > "$EV/capture.log" 2>&1
+    rc=$?
+    set -e
+    tail -15 "$EV/capture.log"
+    [ "$rc" = 0 ] || die "capture exit $rc"
+    vssh 'ls -la /media/external/capture; sync'
+    vm_poweroff
+    # Off-machine verification of the copy on the external drive (host Python).
+    sudo mkdir -p "$W/extmnt" && sudo mount -o ro,loop "$W/vm/external.raw" "$W/extmnt"
+    a=$(ls "$W"/extmnt/capture/lathe-state-*.tar.gz | head -1)
+    timed phase1.1-offmachine-verify python3 -I "$W/src/scripts/migration/lathe_backup.py" verify "$a" --require-sidecar \
+        2>&1 | tail -5 | tee "$EV/capture-verify.txt"
+    du -h "$a" | tee -a "$EV/capture-verify.txt"
+    sudo umount "$W/extmnt"
+    ;;
+
+image)   # phase 1.3 raw fallback, the procedure's own block, on the powered-off disk
+    sudo qemu-nbd --connect=/dev/nbd0 -f qcow2 "$W/vm/lathe.qcow2"
+    sleep 2
+    mkdir -p "$W/imgstore" && sudo mount --bind "$W/imgstore" "$W/imgstore" && sudo chown "$USER" "$W/imgstore"
+    python3 -I - "$W/src/docs/migration/procedure.md" > "$W/image-block.sh" <<'PY'
+import re, sys
+t = open(sys.argv[1]).read()
+i = t.index("After the owner confirms the above")
+print(re.search(r"~~~bash\n(.*?)\n~~~", t[i:], re.S).group(1))
+PY
+    cp "$W/image-block.sh" "$EV/"
+    export SOURCE=/dev/nbd0 EXTERNAL_DIR="$W/imgstore"
+    { lsblk -o NAME,TYPE,SIZE,MODEL,SERIAL,MOUNTPOINTS /dev/nbd0; swapon --show; findmnt --mountpoint "$EXTERNAL_DIR"; df -h "$EXTERNAL_DIR"; } \
+        | tee "$EV/image-preflight.txt"
+    timed phase1.3-raw-image bash "$W/image-block.sh" 2>&1 | grep -v '^[0-9]* bytes' | tail -5 | tee "$EV/image.txt"
+    grep -q 'Verified raw image' "$EV/image.txt" || die "raw image block did not verify"
+    sudo umount "$W/imgstore" && sudo mount --bind "$W/imgstore" "$W/imgstore"
+    d=$(ls -d "$W"/imgstore/lathe-image.*/ | head -1)
+    (cd "$d" && timed phase1.3-remount-checksum sha256sum -c SHA256SUMS) | tee -a "$EV/image.txt"
+    ls -la "$d" | tee -a "$EV/image.txt"
+    sudo qemu-nbd --disconnect /dev/nbd0
+    ;;
+
+install)   # phase 2: Debian 13 netinst onto the SAME disk, LAN on (owner decision)
+    cd "$W/vm"
+    base=https://cdimage.debian.org/debian-cd/current/amd64/iso-cd
+    curl -fsSLO "$base/SHA256SUMS" && curl -fsSLO "$base/SHA256SUMS.sign"
+    iso=$(grep -o 'debian-13[.0-9]*-amd64-netinst.iso' SHA256SUMS | head -1)
+    [ -n "$iso" ] || die "no Debian 13 netinst in $base"
+    export GNUPGHOME="$W/gnupg"; mkdir -p -m 700 "$GNUPGHOME"
+    gpg -q --keyserver hkps://keyring.debian.org --recv-keys DF9B9C49EAA9298432589D76DA87E80D6294BE9B
+    gpg --verify SHA256SUMS.sign SHA256SUMS 2>&1 | tee "$EV/iso-verify.txt"
+    grep -q 'Good signature' "$EV/iso-verify.txt" && grep -q 'DF9B 9C49 EAA9 2984 3258  9D76 DA87 E80D 6294 BE9B' "$EV/iso-verify.txt"
+    curl -fsSLO "$base/$iso"
+    grep " $iso\$" SHA256SUMS | sha256sum -c - | tee -a "$EV/iso-verify.txt"
+    xorriso -osirrox on -indev "$iso" -extract /install.amd/vmlinuz vmlinuz -extract /install.amd/initrd.gz initrd.gz 2>/dev/null
+    rm -rf pre && mkdir pre && cp "$HERE/preseed-trixie.cfg" pre/preseed.cfg && cp "$SSHKEY.pub" pre/rehearsal_authorized_keys
+    cp initrd.gz initrd-preseed.gz && (cd pre && find . | cpio -H newc -o --quiet | gzip) >> initrd-preseed.gz
+    cp /usr/share/OVMF/OVMF_VARS_4M.fd trixie-vars.fd
+    VM_EXTRA=(-kernel vmlinuz -initrd initrd-preseed.gz -drive "file=$iso,media=cdrom,readonly=on"
+              -append "auto=true priority=critical preseed/file=/preseed.cfg netcfg/choose_interface=enp2s0 console=ttyS0,115200n8 --- console=ttyS0,115200n8")
+    echo "$iso" > "$EV/iso.txt"
+    run_install() { vm_start install trixie-vars.fd online lathe.qcow2 && vm_wait_exit 5400; }
+    timed phase2-install run_install
+    VM_EXTRA=()
+    grep -E 'Debian GNU/Linux|tasksel|Installation complete|ERROR|error' "$EV/serial-install.log" | tail -15 || true
+    ;;
+
+failures)   # recovery rehearsals on a throwaway overlay of the fresh install
+    cd "$W/vm"
+    qemu-img create -q -f qcow2 -b lathe.qcow2 -F qcow2 fail.qcow2
+    cp trixie-vars.fd fail-vars.fd
+    root=$(cat "$EV/kit.ROOT-DIGEST")
+    vm_start failures fail-vars.fd offline fail.qcow2 kit.raw external.raw
+    vm_wait_ssh 600
+    vscp -q -r "$HERE" jacob@127.0.0.1:/home/jacob/rehearsal
+    P="bash $G/trixie-phase.sh"
+    vssh "$P mount-media && $P stage-checkout $(cat "$D2_FILE")"
+    timed failure-kit-interrupt-recover vssh "$P kit-interrupt $root" || say "kit interruption rehearsal FAILED (see evidence)"
+    timed failure-venv-interrupt vssh "$P venv-interrupt" || say "venv interruption rehearsal FAILED (see evidence)"
+    mkdir -p "$EV/failures" && vscp -q -r jacob@127.0.0.1:/home/jacob/evidence/. "$EV/failures/" || true
+    vm_poweroff
+    rm -f fail.qcow2 fail-vars.fd
+    ;;
+
+migrate)   # phases 3-7 on the real reinstalled disk, offline
+    cd "$W/vm"
+    root=$(cat "$EV/kit.ROOT-DIGEST"); d2=$(cat "$D2_FILE")
+    P="bash $G/trixie-phase.sh"
+    first_boot() { vm_start trixie-1 trixie-vars.fd offline lathe.qcow2 kit.raw external.raw && vm_wait_ssh 600; }
+    timed first-boot first_boot
+    vscp -q -r "$HERE" jacob@127.0.0.1:/home/jacob/rehearsal
+    vm_screendump "$EV/first-boot-display.ppm"
+    rc=0
+    run() { timed "$1" vssh "$P ${*:2}" || { rc=1; say "phase $1 FAILED"; }; }
+    run media mount-media
+    run prereq prereq
+    run phase3.3-stage-checkout stage-checkout "$d2"
+    run phase3-5-kit-simulate kit-simulate "$root"
+    run phase3-5-kit-apply kit-apply "$root"
+    run phase3.3-verify-checkout verify-checkout "$d2"
+    run phase3.2-grub grub
+    run phase6.1-restore-verify-plan restore-verify
+    run phase3.3-network network
+    run phase3.3-tuning tuning
+    timed phase3.4-reboot vm_reboot
+    run media-2 mount-media
+    run phase3.4-7.1-7.4-checks after-reboot
+    run phase4-halcompile halcompile
+    run phase5-6.1-restore restore-apply
+    run phase6.2-venv venv
+    run phase6.3-verify verify
+    run phase6.4-suite suite
+    run phase7.5-gui gui
+    run inventory-after inventory-after
+    mkdir -p "$EV/trixie" && vscp -q -r jacob@127.0.0.1:/home/jacob/evidence/. "$EV/trixie/" || true
+    vm_screendump "$EV/final-display.ppm"
+    vm_poweroff
+    exit "$rc"
+    ;;
+
+rollback)   # the rollback: restore the phase 1.3 image to a SPARE disk, boot it, check
+    cd "$W/vm"
+    d=$(ls -d "$W"/imgstore/lathe-image.*/ | head -1)
+    qemu-img create -q -f qcow2 spare.qcow2 32G
+    sudo qemu-nbd --connect=/dev/nbd1 -f qcow2 spare.qcow2; sleep 2
+    timed rollback-write-image bash -c "set -o pipefail; gzip -dc '$d/disk.img.gz' | sudo dd of=/dev/nbd1 bs=64M conv=fsync status=none"
+    timed rollback-verify-image bash -c "set -o pipefail; gzip -dc '$d/disk.img.gz' | sudo cmp - /dev/nbd1"
+    sudo qemu-nbd --disconnect /dev/nbd1
+    cp /usr/share/OVMF/OVMF_VARS_4M.fd spare-vars.fd   # a new disk's firmware has no boot entry yet
+    rb_boot() { vm_start rollback spare-vars.fd offline spare.qcow2 && vm_wait_ssh 600; }
+    timed rollback-boot rb_boot
+    timed rollback-checks vssh 'cd ~/linuxcnc/configs/industry-cam && { echo "I1 $(sha256sum tool.tbl)"; echo "I2 $(sha256sum industry-cam.var)";
+          echo "I4 HEAD $(git rev-parse HEAD) status: $(git status --porcelain | tr "\n" " ")"; echo "I6 $(sha256sum ~/7i96s_7i85sd.bin)"; }' \
+        > "$EV/inventory-rollback.txt"
+    vssh 'echo "os $(cat /etc/debian_version) kernel $(uname -r)"; nmcli -f NAME,DEVICE con show --active; ip route get 192.168.1.121' \
+        | tee "$EV/rollback-system.txt"
+    vm_poweroff
+    if diff "$EV/inventory-before.txt" "$EV/inventory-rollback.txt"; then
+        say "rollback: I1, I2, I4, I6 equal the phase 1 values"
+    else
+        die "rollback inventory differs from phase 1"
+    fi
+    ;;
+
+report)
+    python3 -I "$HERE/report.py" "$EV" | tee "$EV/report.md"
+    [ -n "${GITHUB_STEP_SUMMARY:-}" ] && cat "$EV/report.md" >> "$GITHUB_STEP_SUMMARY"
+    for f in "$EV"/*.ppm; do [ -e "$f" ] && pnmtopng "$f" > "${f%.ppm}.png" 2>/dev/null && rm -f "$f"; done
+    ;;
+
+*) die "unknown step $step" ;;
+esac
