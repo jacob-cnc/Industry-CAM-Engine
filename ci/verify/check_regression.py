@@ -16,12 +16,18 @@ What fails:
 - a generated program whose bytes differ from the recorded file anywhere except
   the one generation-time comment (masked by a strict full-line pattern, at the
   same line, never anywhere else);
-- a refusal that generated, a program that refused, or a refusal whose dialog no
-  longer names the recorded reason;
-- any recorded result field that differs (generated, status, dialogs, notes,
-  rapids, areas, wkt), even when the bytes match; only wall time and the input
-  path are ignored;
-- a fixture or the tool table whose sha256 differs from the manifest.
+- an incomplete run: a missing .ngc (a refusal writes an empty one) or
+  result.json, `generated` not a boolean or disagreeing with the bytes;
+- a refusal that generated, a program that refused, or a refusal whose text
+  (dialogs, status, structured refusal/errors) no longer names the recorded reason;
+- any result.json field that differs from the record, or is present on one side
+  only, even when the bytes match; only wall time and the input path are ignored,
+  and only an expected refusal's dialog has its traceback stripped;
+- a manifest without well-formed fixture and tool-table sha256s, or a fixture or
+  the tool table whose sha256 differs from them.
+
+Each case is classed byte-identical, timing-only (only the generation-time
+number differs), expected-refusal or different; timing-only is reported apart.
 
 The rules follow docs/migration/qualification/regression-evidence.md section 4
 (byte rule and diagnostic rule). scripts/regression/compare.py is a machinist's
@@ -55,13 +61,17 @@ CI = REPO / "ci" / "regression"
 # may differ, and only as a whole line: a motion word on the same line is a difference.
 TIMING = re.compile(rb"; Generation time: [0-9]+\.[0-9] ms")
 TIMING_MASK = b"; Generation time: <masked> ms"
-# result.json fields compared exactly (docs/migration/qualification/regression-evidence.md
-# section 4, diagnostic rule). Only `seconds` (wall time) and `program` (input path) may differ.
-RESULT_FIELDS = ("generated", "status", "dialogs", "notes", "rapids", "areas", "wkt")
-# A refusal dialog carries the Python traceback, whose paths, line numbers and
-# caret markers depend on the checkout and the interpreter, not on the program.
-# It is replaced, never the message before it (spec: "identical after the
-# traceback is stripped").
+# result.json is compared field by field and EXACTLY (docs/migration/qualification/
+# regression-evidence.md section 4, diagnostic rule): every key the run wrote, so a
+# field a newer regen.py adds (e.g. structured `refusal` / `errors`) is compared too.
+# Only `seconds` (wall time) and `program` (input path) are left out.
+EXCLUDED_FIELDS = frozenset({"seconds", "program"})
+HEX64 = re.compile(r"[0-9a-f]{64}")
+# An expected refusal's dialog carries the Python traceback, whose paths, line
+# numbers and caret markers depend on the checkout and the interpreter. Only in
+# an expected refusal's `dialogs` is it replaced, never the message before it
+# (spec: "identical after the traceback is stripped"). Generated cases and every
+# other field stay exact.
 TRACEBACK = re.compile(r"Traceback \(most recent call last\):.*?(?= \(rejected, headless\)|$)", re.S)
 
 
@@ -71,6 +81,65 @@ def strip_tracebacks(value):
     if isinstance(value, list):
         return [strip_tracebacks(v) for v in value]
     return value
+
+
+def comparable(result: dict, case: dict) -> dict:
+    out = {k: v for k, v in result.items() if k not in EXCLUDED_FIELDS}
+    if case["expect"] == "refused" and "dialogs" in out:
+        out["dialogs"] = strip_tracebacks(out["dialogs"])
+    return out
+
+
+def _texts(value) -> list[str]:
+    if isinstance(value, str):
+        return [value]
+    if isinstance(value, dict):
+        return [t for v in value.values() for t in _texts(v)]
+    if isinstance(value, list):
+        return [t for v in value for t in _texts(v)]
+    return []
+
+
+def refusal_texts(result: dict) -> list[str]:
+    """Where a refusal may name its reason: the dialogs, the status line, and the
+    structured `refusal` / `errors` fields newer regen.py versions write."""
+    return [t for k in ("dialogs", "status", "refusal", "errors") for t in _texts(result.get(k))]
+
+
+def check_artifact(name: str, case: dict, out: Path) -> tuple[list[str], dict | None, bytes]:
+    """The run's own output for one case must be complete and self-consistent,
+    whatever the recorded baseline says: result.json present and a JSON object,
+    an .ngc file present (zero bytes for a refusal), `generated` a real boolean
+    that agrees with the bytes and with the expected outcome, and for a refusal
+    the recorded reason named somewhere in the refusal text."""
+    ngc, res = out / f"{name}.ngc", out / f"{name}.result.json"
+    if not res.is_file():
+        return [f"{name}: no result.json from regen.py (crashed or not run)"], None, b""
+    try:
+        result = json.loads(res.read_text())
+    except ValueError as e:
+        return [f"{name}: result.json is not JSON: {e}"], None, b""
+    if not isinstance(result, dict):
+        return [f"{name}: result.json is not an object"], None, b""
+    problems = []
+    if not ngc.is_file():
+        problems.append(f"{name}: MISSING {name}.ngc in the run output (a refusal writes an empty file)")
+    got = ngc.read_bytes() if ngc.is_file() else b""
+    gen = result.get("generated")
+    if not isinstance(gen, bool):
+        problems.append(f"{name}: `generated` is {gen!r}, not a boolean")
+    elif gen != bool(got):
+        problems.append(f"{name}: generated={gen} but the .ngc has {len(got)} bytes")
+    if case["expect"] == "refused":
+        if gen is not False or got:
+            problems.append(f"{name}: expected a refusal but it GENERATED")
+        reason = case.get("reason_contains") or ""
+        texts = refusal_texts(result)
+        if not reason or not any(reason in t for t in texts):
+            problems.append(f"{name}: refusal does not name {reason!r}; refusal text: {texts}")
+    elif gen is not True or not got:
+        problems.append(f"{name}: expected G-code but it REFUSED: {refusal_texts(result)}")
+    return problems, result, got
 
 
 def load_manifest(repo: Path = REPO) -> dict:
@@ -100,7 +169,9 @@ def plan(repo: Path = REPO, manifest: dict | None = None) -> tuple[list[str], li
     table = repo / m["tool_table"]
     if not table.is_file():
         problems.append(f"MISSING tool table {m['tool_table']}")
-    elif m.get("tool_table_sha256") and sha256(table) != m["tool_table_sha256"]:
+    elif not HEX64.fullmatch(str(m.get("tool_table_sha256", ""))):
+        problems.append("manifest lacks a well-formed tool_table_sha256: record it with bless")
+    elif sha256(table) != m["tool_table_sha256"]:
         problems.append(f"tool table {m['tool_table']} changed (sha256 {sha256(table)}, recorded "
                         f"{m['tool_table_sha256']}): re-record deliberately")
     for name, e in names.items():
@@ -108,7 +179,9 @@ def plan(repo: Path = REPO, manifest: dict | None = None) -> tuple[list[str], li
             problems.append(f"corpus entry {e} has no case in ci/regression/manifest.json")
         elif cases[name]["path"] != e:
             problems.append(f"case {name!r}: manifest path {cases[name]['path']!r} != corpus {e!r}")
-        elif (repo / e).is_file() and cases[name].get("sha256") and sha256(repo / e) != cases[name]["sha256"]:
+        elif not HEX64.fullmatch(str(cases[name].get("sha256", ""))):
+            problems.append(f"case {name!r}: manifest lacks a well-formed sha256 for {e}: record it with bless")
+        elif (repo / e).is_file() and sha256(repo / e) != cases[name]["sha256"]:
             problems.append(f"fixture {e} changed (sha256 differs from the manifest): re-record deliberately")
     for name in cases:
         if name not in names:
@@ -140,27 +213,18 @@ def sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def compare_case(name: str, case: dict, out: Path, expected_dir: Path) -> list[str]:
-    ngc, res = out / f"{name}.ngc", out / f"{name}.result.json"
+def compare_case(name: str, case: dict, out: Path, expected_dir: Path) -> tuple[list[str], str]:
+    """Return (problems, class). class is 'byte-identical', 'timing-only',
+    'expected-refusal' or 'different'."""
+    problems, result, got = check_artifact(name, case, out)
+    if result is None:
+        return problems, "different"
     meta_path = expected_dir / f"{name}.meta.json"
-    if not res.is_file():
-        return [f"{name}: no result from regen.py (it crashed or was not run on this case)"]
     if not meta_path.is_file():
-        return [f"{name}: MISSING recorded result ci/regression/expected/{name}.meta.json"]
-    result = json.loads(res.read_text())
+        return problems + [f"{name}: MISSING recorded result ci/regression/expected/{name}.meta.json"], "different"
     want_meta = json.loads(meta_path.read_text())
-    got = ngc.read_bytes() if ngc.is_file() else b""
-    problems = []
-    if case["expect"] == "refused":
-        if result.get("generated") or got:
-            problems.append(f"{name}: expected a refusal but it GENERATED")
-        reason = case["reason_contains"]
-        texts = list(result.get("dialogs") or []) + [result.get("status") or ""]
-        if not reason or not any(reason in t for t in texts):
-            problems.append(f"{name}: refusal does not name {reason!r}; dialogs/status: {texts}")
-    elif not result.get("generated") or not got:
-        return [f"{name}: expected G-code but it REFUSED: {result.get('dialogs')} {result.get('status')!r}"]
-    else:
+    klass = "expected-refusal"
+    if case["expect"] == "generated" and got:
         want = (expected_dir / f"{name}.ngc").read_bytes()
         a, ha = mask(want)
         b, hb = mask(got)
@@ -174,51 +238,59 @@ def compare_case(name: str, case: dict, out: Path, expected_dir: Path) -> list[s
                 if x != y:
                     problems.append(f"{name}: G-code differs at line {i}: recorded {x[:120]!r} got {y[:120]!r}")
                     break
-    for key in RESULT_FIELDS:
-        if key not in want_meta:
-            problems.append(f"{name}: recorded result lacks {key!r}; re-record it")
-        elif strip_tracebacks(want_meta[key]) != strip_tracebacks(result.get(key)):
-            w, g = json.dumps(want_meta[key])[:160], json.dumps(result.get(key))[:160]
-            problems.append(f"{name}: DIAGNOSTIC {key} differs: recorded {w} got {g}")
-    return problems
+        klass = "byte-identical" if got == want else "timing-only"
+    w, g = comparable(want_meta, case), comparable(result, case)
+    for key in sorted(w.keys() | g.keys()):
+        if key not in g:
+            problems.append(f"{name}: result lacks recorded field {key!r}")
+        elif key not in w:
+            problems.append(f"{name}: result has field {key!r} the record lacks; re-record deliberately")
+        elif w[key] != g[key]:
+            problems.append(f"{name}: DIAGNOSTIC {key} differs: recorded {json.dumps(w[key])[:160]} "
+                            f"got {json.dumps(g[key])[:160]}")
+    return problems, ("different" if problems else klass)
 
 
 def compare(out: Path, repo: Path = REPO) -> list[str]:
+    return compare_classes(out, repo)[0]
+
+
+def compare_classes(out: Path, repo: Path = REPO) -> tuple[list[str], dict[str, str]]:
     m = load_manifest(repo)
     problems, _ = plan(repo, m)
+    classes = {}
     for name, case in sorted(m["cases"].items()):
-        problems += compare_case(name, case, out, repo / "ci" / "regression" / "expected")
-    return problems
+        p, classes[name] = compare_case(name, case, out, repo / "ci" / "regression" / "expected")
+        problems += p
+    return problems, classes
 
 
 def bless(out: Path, repo: Path = REPO) -> None:
     """Record OUT as the expected results, and the fixture and tool-table hashes in
     the manifest. Run on Bookworm output only; review the diff before committing.
-    Every case is validated before anything is written, so a refused bless
-    leaves the recorded set untouched."""
+    The whole run is validated first (every file present, typed, consistent, every
+    refusal naming its reason); if anything is wrong nothing at all is written."""
     mpath = repo / "ci" / "regression" / "manifest.json"
     m = json.loads(mpath.read_text())
+    problems, results = [], {}
+    for name, case in sorted(m["cases"].items()):
+        p, result, got = check_artifact(name, case, out)
+        problems += p
+        results[name] = (result, got)
+        if not (repo / case["path"]).is_file():
+            problems.append(f"MISSING fixture {case['path']}")
+    if not (repo / m["tool_table"]).is_file():
+        problems.append(f"MISSING tool table {m['tool_table']}")
+    if problems:
+        raise SystemExit("refusing to record; nothing was written:\n" + "\n".join(problems))
     dest = repo / "ci" / "regression" / "expected"
     dest.mkdir(parents=True, exist_ok=True)
     for name, case in sorted(m["cases"].items()):
-        result = json.loads((out / f"{name}.result.json").read_text())
-        texts = list(result.get("dialogs") or []) + [result.get("status") or ""]
-        if case["expect"] == "generated" and not result.get("generated"):
-            raise SystemExit(f"{name} did not generate; refusing to record an empty program")
-        if case["expect"] == "refused" and (result.get("generated")
-                                            or not any(case["reason_contains"] in t for t in texts)):
-            raise SystemExit(f"{name} is an expected refusal but did not refuse naming {case['reason_contains']!r}")
-    for name, case in sorted(m["cases"].items()):
-        result = json.loads((out / f"{name}.result.json").read_text())
+        result, got = results[name]
         if case["expect"] == "generated":
-            if not result.get("generated"):
-                raise SystemExit(f"{name} did not generate; refusing to record an empty program")
-            shutil.copyfile(out / f"{name}.ngc", dest / f"{name}.ngc")
-        elif result.get("generated") or not any(case["reason_contains"] in t for t in
-                                                 list(result.get("dialogs") or []) + [result.get("status") or ""]):
-            raise SystemExit(f"{name} is an expected refusal but did not refuse naming {case['reason_contains']!r}")
+            (dest / f"{name}.ngc").write_bytes(got)
         (dest / f"{name}.meta.json").write_text(
-            json.dumps({k: strip_tracebacks(result.get(k)) for k in RESULT_FIELDS}, indent=1, ensure_ascii=False) + "\n")
+            json.dumps(comparable(result, case), indent=1, ensure_ascii=False) + "\n")
         case["sha256"] = sha256(repo / case["path"])
         print(f"recorded {name} ({case['expect']})")
     m["tool_table_sha256"] = sha256(repo / m["tool_table"])
@@ -239,7 +311,12 @@ def main(argv: list[str] | None = None) -> int:
         m = load_manifest()
         print(f"corpus: {len(local)} repository programs, {m['machine_only_count']} machine-only (lathe Desktop, not run here)")
     elif a.mode == "compare":
-        problems = compare(Path(a.out))
+        problems, classes = compare_classes(Path(a.out))
+        counts = {k: sum(v == k for v in classes.values())
+                  for k in ("byte-identical", "timing-only", "expected-refusal", "different")}
+        print("classes: " + ", ".join(f"{k} {n}" for k, n in counts.items()))
+        for n, k in sorted(classes.items()):
+            print(f"  {k:16s} {n}")
     else:
         bless(Path(a.out))
         return 0
@@ -249,6 +326,9 @@ def main(argv: list[str] | None = None) -> int:
         m = load_manifest()
         gen = sum(c["expect"] == "generated" for c in m["cases"].values())
         with open(a.summary, "a") as f:
+            if a.mode == "compare":
+                f.write("**Regression classes:** " + ", ".join(f"{k} {n}" for k, n in counts.items())
+                        + " (timing-only is reported apart from byte-identical)\n\n")
             f.write(f"**Regression ({a.mode}):** {gen} generated + {len(m['cases']) - gen} refusals recorded, "
                     f"{m['machine_only_count']} machine-only not run here; "
                     f"{'no differences' if not problems else f'{len(problems)} problem(s)'}\n\n")
