@@ -129,7 +129,9 @@ def test_installed_version_matches_lathe(name, version):
     assert got == version, f"{name}: {got} installed, lathe runs {version}"
 
 
-@pytest.mark.skipif(REC.get("KIND") != "venv", reason="origins are enforced on the venv runtime")
+@pytest.mark.skipif(REC.get("KIND") != "venv",
+                    reason="not-applicable:system-user-site - venv-only check (Bookworm has no venv); "
+                           "not a missing dependency")
 def test_venv_holds_exactly_the_lock():
     import sysconfig
     packages = Path(sysconfig.get_paths()["purelib"]).resolve()

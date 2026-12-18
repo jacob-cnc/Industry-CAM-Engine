@@ -57,8 +57,6 @@ lock_sha="$(sha256sum "$ICAM_LOCK" | cut -d' ' -f1)" || { icam_fail 5 "cannot re
 
 got="$("$base" -I -c 'import sys; print("%d.%d" % sys.version_info[:2])' 2>/dev/null)"
 [[ "$got" == "$want" ]] || { icam_fail 5 "$base is Python '${got:-missing}', expected $want"; exit; }
-"$base" -I -c 'import ensurepip, venv' 2>/dev/null \
-    || { icam_fail 5 "$base cannot create a venv" "sudo apt install python3-venv"; exit; }
 
 [[ "$runtime_path" == /* ]] || { icam_fail 5 "INDUSTRY_CAM_VENV must be an absolute path, got '$runtime_path'"; exit; }
 if [[ -z "$target" ]]; then
@@ -82,6 +80,9 @@ if (( activate )) && [[ -e "$runtime_path" && ! -L "$runtime_path" ]]; then
         "build without --activate, or move that environment aside deliberately first"
     exit
 fi
+# Checked after the target guards, so a missing ensurepip never hides them.
+"$base" -I -c 'import ensurepip, venv' 2>/dev/null \
+    || { icam_fail 5 "$base cannot create a venv" "sudo apt install python3-venv"; exit; }
 if [[ -n "$wheelhouse" && ! -d "$wheelhouse" ]]; then
     icam_fail 5 "wheelhouse $wheelhouse is not a directory"
     exit

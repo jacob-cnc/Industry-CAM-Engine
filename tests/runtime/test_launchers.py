@@ -57,6 +57,15 @@ def _fake_debian(where: Path, *, linuxcnc=True, pyqt="5.15.11"):
         (where / "linuxcnc.py").write_text("STUB = True\n")
         (where / "_hal.py").write_text("STUB = True\n")
         (where / "hal.py").write_text("from _hal import *\n")
+    else:
+        # "Absent" must not depend on the host: on a Debian with LinuxCNC
+        # installed the real bindings are visible through the system site.
+        # Shadow them with modules that fail to import, inside the fixture's
+        # Debian root, so find_spec still resolves there (offline passes the
+        # production origin check) and the live import fails as if missing.
+        for mod in ("linuxcnc", "_hal"):
+            (where / f"{mod}.py").write_text(
+                f"raise ImportError('fixture: {mod} is absent')\n")
     (where / "PyQt5").mkdir(exist_ok=True)
     (where / "PyQt5" / "__init__.py").write_text("")
     (where / "PyQt5" / "QtCore.py").write_text(f"PYQT_VERSION_STR = {pyqt!r}\n")
