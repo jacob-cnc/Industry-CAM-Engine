@@ -107,10 +107,25 @@ kit-interrupt)   # kit-interrupt ROOT : kill dpkg mid-install, then the document
     sudo rm -f /var/lib/dpkg/lock /var/lib/dpkg/lock-frontend /var/cache/apt/archives/lock
     sudo dpkg --configure -a >"$E/kit-interrupt-configure.log" 2>&1 || {
         echo "dpkg --configure -a failed:" | tee -a "$E/kit-interrupt.txt"; tail -20 "$E/kit-interrupt-configure.log" | tee -a "$E/kit-interrupt.txt"; }
+    set +e
     sudo scripts/migration/offline-kit/install-offline.sh --kit "$KIT" --expect-root "$root" --apply \
         >"$E/kit-interrupt-3.log" 2>&1
     rc=$?
     tail -3 "$E/kit-interrupt-3.log" | tee -a "$E/kit-interrupt.txt"
+    if [ "$rc" != 0 ]; then
+        gap "after an interrupted kit install, the documented recovery (dpkg --configure -a, re-run) is not enough: $(sudo dpkg --audit 2>&1 | grep -E '^ [a-z0-9]' | awk '{print $1}' | tr '\n' ' ')needs reinstalling and install-offline.sh refuses while dpkg --audit is not empty"
+        echo "--- REHEARSAL REMEDY (not reviewed): dpkg -i the half-installed packages from the kit pool, then re-run" | tee -a "$E/kit-interrupt.txt"
+        for p in $(sudo dpkg --audit 2>&1 | grep -E '^ [a-z0-9]' | awk '{print $1}' | sed 's/:amd64$//'); do
+            deb=$(ls "$KIT"/apt/repo/pool/"${p}"_*.deb 2>/dev/null | head -1)
+            echo "  $p -> ${deb:-NOT IN KIT}" | tee -a "$E/kit-interrupt.txt"
+            [ -n "$deb" ] && sudo dpkg -i "$deb" >>"$E/kit-interrupt-remedy.log" 2>&1
+        done
+        sudo dpkg --configure -a >>"$E/kit-interrupt-remedy.log" 2>&1
+        sudo scripts/migration/offline-kit/install-offline.sh --kit "$KIT" --expect-root "$root" --apply \
+            >"$E/kit-interrupt-4.log" 2>&1
+        rc=$?
+        tail -2 "$E/kit-interrupt-4.log" | tee -a "$E/kit-interrupt.txt"
+    fi
     exit "$rc"
     ;;
 
@@ -245,6 +260,7 @@ venv)   # 6.2 via the kit (offline-kit.md), WP2 builder
     ;;
 
 venv-interrupt)   # a killed build is refused by the launchers and blocks a blind rebuild
+    set +e +o pipefail
     cd "$CFG"
     t="$H/.venvs/industry-cam-interrupted"
     scripts/runtime/build-venv.sh --target "$t" --wheelhouse "$KIT/python/wheels" \
@@ -257,7 +273,7 @@ venv-interrupt)   # a killed build is refused by the launchers and blocks a blin
         if INDUSTRY_CAM_VENV="$t" scripts/runtime/verify.sh --mode tests >/tmp/vi.txt 2>&1; then
             echo "UNEXPECTED: verify accepted the interrupted venv"
         else
-            echo "verify refuses the interrupted venv:"; grep -m3 'FAIL' /tmp/vi.txt
+            echo "verify refuses the interrupted venv:"; grep -m3 'FAIL' /tmp/vi.txt || tail -3 /tmp/vi.txt
         fi
         if scripts/runtime/build-venv.sh --target "$t" --wheelhouse "$KIT/python/wheels" \
                 --hashes "$KIT/python/requirements-lathe-trixie.hashes.txt" >/tmp/vr.txt 2>&1; then
@@ -292,7 +308,7 @@ gui)   # 7.5 as far as a VM can: offline launch stays up 45 s; fonts resolve
     {
         fc-match 'JetBrains Mono'; fc-match 'Inter'
         set +e
-        QT_QPA_PLATFORM=offscreen QT_FONT_DPI=96 timeout 45 ./launch_gui.sh > "$E/gui-launch.log" 2>&1
+        QT_QPA_PLATFORM=offscreen QT_FONT_DPI=96 timeout -k 10 45 ./launch_gui.sh > "$E/gui-launch.log" 2>&1
         rc=$?
         set -e
         echo "launch_gui.sh offscreen: exit $rc (124 = still running when stopped at 45 s)"
