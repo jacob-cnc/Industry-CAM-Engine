@@ -281,11 +281,20 @@ restore-apply)   # restore-apply D2 : 6.1 with R6 (lathe_restore.py, #78), its p
     # Refusals before any write.
     step short-sha 64 "full 40-hex" -- /usr/bin/python3 -I scripts/migration/lathe_restore.py "$a" --config "$CFG" --home "$H" --deploy-commit "${d2:0:12}" --apply
     step as-root 1 "BLOCKED" -- sudo /usr/bin/python3 -I scripts/migration/lathe_restore.py "$a" --config "$CFG" --home "$H" --deploy-commit "$d2" "${X[@]}" --apply
-    ( sleep 40 | halrun > "$E/r6-halrun.txt" 2>&1 ) &
+    # A real LinuxCNC realtime process: halrun with a loaded thread keeps rtapi_app up.
+    # The check runs the no-write plan (a), so a missed block can never write.
+    ( { echo "loadrt threads name1=rehearsal period1=1000000"; sleep 60; } | halrun > "$E/r6-halrun.txt" 2>&1 ) &
     for _ in $(seq 1 30); do pgrep -x rtapi_app >/dev/null && break; sleep 1; done
-    echo "running: $(pgrep -a -x rtapi_app || echo 'no rtapi_app')" | tee -a "$out"
-    step linuxcnc-running 1 "BLOCKED" -- "${R[@]}" "${X[@]}" --apply
+    if pgrep -x rtapi_app >/dev/null; then
+        echo "running: $(pgrep -a -x rtapi_app)" | tee -a "$out"
+        step linuxcnc-running 1 "BLOCKED" -- "${R[@]}" "${X[@]}"
+    else
+        echo "linuxcnc-running       NOT RUN: rtapi_app did not start" | tee -a "$out"; bad=1
+    fi
     halrun -U >/dev/null 2>&1 || true; wait || true
+    pgrep -x rtapi_app >/dev/null && { echo "rtapi_app still running" | tee -a "$out"; bad=1; }
+    # Nothing may have been written by now.
+    [ ! -e "$CFG/industry-cam.var" ] || { echo "UNEXPECTED: a file was written before the apply" | tee -a "$out"; bad=1; }
     # (b) interrupted apply: SIGKILL after the 3rd replacement (the module's own test hook), then resume.
     set +e
     /usr/bin/python3 -I -c 'import os, signal, sys
@@ -299,10 +308,10 @@ sys.exit(r.main(sys.argv[1:]))' "$a" --config "$CFG" --home "$H" --deploy-commit
         > "$E/r6-b-killed.txt" 2>&1
     rc=$?; set -e
     echo "b-killed               exit $rc (SIGKILL = 137) | $(grep -c '^  wrote' "$E/r6-b-killed.txt") file(s) written before the kill" | tee -a "$out"
-    [ "$rc" = 137 ] || bad=1
+    [ "$rc" = 137 ] && grep -q '^  wrote' "$E/r6-b-killed.txt" || bad=1
     step b-resume 0 "resumed from the journal" -- "${R[@]}" "${X[@]}" --apply --dispositions "$E/dispositions.json" --json "$E/r6-apply.json"
     grep -E '^(APPLIED|QUALIFIED|COPY COMPLETE)' "$E/r6-b-resume.txt" | tee -a "$out"
-    step b-repeat 0 "APPLIED: 0 file(s) written" -- "${R[@]}" "${X[@]}" --apply --dispositions "$E/dispositions.json"
+    step b-repeat 0 "APPLIED: 0 file(s) written." -- "${R[@]}" "${X[@]}" --apply --dispositions "$E/dispositions.json"
     step b-no-dispositions 3 "COPY COMPLETE, NOT QUALIFIED." -- "${R[@]}" "${X[@]}" --apply
     # Drift after the restore: an edited restored file is refused, nothing written.
     f="$CFG/industry-cam.var"; cp -p "$f" /tmp/var.good; echo "5999 1.0" >> "$f"
