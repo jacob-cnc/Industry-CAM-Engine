@@ -149,8 +149,7 @@ EOF
 capture)   # phase 1.1 with the staged reviewed capture script (D2 stand-in's copy)
     vssh "rm -rf ~/staged && mkdir ~/staged && cd ~/staged && git clone -q --no-checkout /media/external/source/industry-cam.bundle d2 && \
           git -C d2 checkout -q --detach $(cat "$D2_FILE") -- && cp -r d2/scripts/migration . && rm -rf d2"
-    vssh 'cd ~/linuxcnc/configs/industry-cam && { echo "I1 $(sha256sum tool.tbl)"; echo "I2 $(sha256sum industry-cam.var)";
-          echo "I4 HEAD $(git rev-parse HEAD) status: $(git status --porcelain | tr "\n" " ")"; echo "I6 $(sha256sum ~/7i96s_7i85sd.bin)"; }' \
+    vssh "bash $G/inventory-i1-i6.sh ~/linuxcnc/configs/industry-cam $(src_get LIVE) $(cat "$D2_FILE")" \
         | tee "$EV/inventory-before.txt"
     set +e
     timed phase1.1-capture vssh 'CONFIG_DIR="$HOME/linuxcnc/configs/industry-cam" bash ~/staged/migration/capture-lathe-state.sh /media/external/capture' \
@@ -275,6 +274,8 @@ migrate)   # phases 3-7 on the real reinstalled disk, offline
     LIMIT=3000 run phase6.4-suite suite
     run phase7.5-gui gui
     run inventory-after inventory-after
+    vssh "bash $G/inventory-i1-i6.sh ~/linuxcnc/configs/industry-cam $(src_get LIVE) $d2" > "$EV/inventory-after-i1-i6.txt" 2>&1 || true
+    python3 -I "$HERE/compare_inventory.py" "$EV/inventory-before.txt" "$EV/inventory-after-i1-i6.txt" | tee "$EV/inventory-compare.txt" || rc=1
     mkdir -p "$EV/trixie" && vscp -q -r jacob@127.0.0.1:/home/jacob/evidence/. "$EV/trixie/" || true
     vm_screendump "$EV/final-display.ppm"
     vm_poweroff
@@ -286,7 +287,8 @@ rollback)   # the rollback: restore the phase 1.3 image to a SPARE disk, boot it
     d=$(ls -d "$W"/imgstore/lathe-image.*/ | head -1)
     export EXPECT_BYTES; EXPECT_BYTES=$(cat "$W/source-bytes.identity")
     cp "$W/external-root/rehearsal-blocks/1.4-raw-restore.sh" "$W/restore-block.sh"
-    timed phase1.4-refusals bash "$HERE/restore-refusals.sh" "$W" "${d%/}" "$W/restore-block.sh" "$EV"
+    timed phase1.4-refusals bash "$HERE/restore-refusals.sh" "$W" "${d%/}" "$W/restore-block.sh" "$EV" \
+        || say "1.4 refusal cases: at least one NOT refused as expected (see restore-refusals.txt)"
     # The spare is LARGER than the source (34 vs 32 GiB), as a real spare usually is.
     qemu-img create -q -f qcow2 spare.qcow2 34G
     # Zero runs are not stored in the qcow2 (the image is mostly zeros); every
@@ -296,15 +298,15 @@ rollback)   # the rollback: restore the phase 1.3 image to a SPARE disk, boot it
     export TARGET=/dev/nbd1 IMAGE_DIR="${d%/}"
     { lsblk -o NAME,TYPE,SIZE,MODEL,SERIAL,MOUNTPOINTS; swapon --show; findmnt --mountpoint "$IMAGE_DIR" || findmnt --target "$IMAGE_DIR"; } \
         > "$EV/restore-preflight.txt" 2>&1 || true
-    timed phase1.4-raw-restore bash "$W/restore-block.sh" > "$EV/restore.log" 2>&1 || true
-    grep -v '^[0-9]* bytes' "$EV/restore.log" | tail -6 | tee "$EV/restore.txt"
+    echo "block started $(date -Is)" > "$EV/restore.log"
+    timed phase1.4-raw-restore bash "$W/restore-block.sh" >> "$EV/restore.log" 2>&1 || true
+    grep -E '^block started|^WRITING|^Restored|STOP|OK$|^[a-z]+:' "$EV/restore.log" | tail -12 | tee "$EV/restore.txt"
     sudo qemu-nbd --disconnect /dev/nbd1
     grep -q 'Restored and compared' "$EV/restore.txt" || die "procedure 1.4 restore block did not complete"
     cp /usr/share/OVMF/OVMF_VARS_4M.fd spare-vars.fd   # a new disk's firmware has no boot entry yet
     rb_boot() { vm_start rollback spare-vars.fd offline spare.qcow2 && vm_wait_ssh 600; }
     timed rollback-boot rb_boot
-    timed rollback-checks vssh 'cd ~/linuxcnc/configs/industry-cam && { echo "I1 $(sha256sum tool.tbl)"; echo "I2 $(sha256sum industry-cam.var)";
-          echo "I4 HEAD $(git rev-parse HEAD) status: $(git status --porcelain | tr "\n" " ")"; echo "I6 $(sha256sum ~/7i96s_7i85sd.bin)"; }' \
+    timed rollback-checks vssh "bash $G/inventory-i1-i6.sh ~/linuxcnc/configs/industry-cam $(src_get LIVE) $(cat "$D2_FILE")" \
         > "$EV/inventory-rollback.txt"
     vssh 'echo "os $(cat /etc/debian_version) kernel $(uname -r)"; nmcli -f NAME,DEVICE con show --active; ip route get 192.168.1.121' \
         | tee "$EV/rollback-system.txt"
