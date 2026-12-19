@@ -202,7 +202,8 @@ def test_repeat_apply_changes_nothing(world, capsys):
     assert run(world, "--dispositions", disp, apply=True)[0] == 0
     after = snapshot(world["home"])
     rc, out = run(world, "--dispositions", disp, apply=True, capsys=capsys)
-    assert rc == 0 and "APPLIED: 0 file(s) written" in out
+    assert rc == 0 and "APPLIED: 0 file(s) written (this restore had already completed)." in out
+    assert "resumed" not in out
     assert snapshot(world["home"]) == after
 
 

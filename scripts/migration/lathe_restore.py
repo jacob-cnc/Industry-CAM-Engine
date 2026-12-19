@@ -366,7 +366,8 @@ def apply(ap: dict, roots: dict[str, Path], log=print) -> dict:
     jdir.mkdir(mode=0o700, parents=True, exist_ok=True)
     ident = {k: ap[k] for k in ("archive_sha256", "inventory_sha256", "deploy_commit", "targets")}
     j = _load_journal(jdir)
-    resumed = j is not None
+    resumed = j is not None and not j.get("completed")
+    repeat = j is not None and bool(j.get("completed"))
     if j is not None:
         if {k: j.get(k) for k in ident} != ident:
             raise Drift(f"{_journal_path(jdir)} belongs to another restore "
@@ -438,7 +439,7 @@ def apply(ap: dict, roots: dict[str, Path], log=print) -> dict:
     j["completed"] = j.get("completed") or lb.now_iso()
     _save_journal(jdir, j)
     shutil.rmtree(jdir / "staged", ignore_errors=True)
-    return {"changed": changed, "resumed": resumed}
+    return {"changed": changed, "resumed": resumed, "already_complete": repeat}
 
 
 # ----------------------------------------------------------------------- CLI
@@ -504,7 +505,9 @@ def cmd(a) -> int:
         else:
             result["applied"] = res
             print(f"APPLIED: {res['changed']} file(s) written"
-                  + (" (resumed from the journal)" if res["resumed"] else "") + ".")
+                  + (" (resumed from the journal)" if res["resumed"] else "")
+                  + (" (this restore had already completed)" if res["already_complete"] else "")
+                  + ".")
             post = lb.restore_plan(archive, inv, inv_sha, roots, require_sidecar=True,
                                    deploy_commit=a.deploy_commit)
             q = lb.qualify(post, disp)
