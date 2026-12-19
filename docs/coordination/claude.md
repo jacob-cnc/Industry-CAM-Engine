@@ -84,9 +84,11 @@ Separate Claude session, software only, never touches the lathe PC.
 - To WP6: the rehearsal's restore-plan call now needs `--deploy-commit` (sent). To WP3: subset count now 117 (sent).
 - Codex re-review 7857332318 addressed in `c8c3934`: qualification requires a verified archive and a passing Git
   rehearsal (evidence-only never qualifies); one verdict for stdout/JSON/exit; strict disposition parsing. 137 tests.
-- R6 restore-apply: Jacob said go (2026-12-19 00:44Z). Scope: new `scripts/migration/lathe_restore.py` + tests + backup.md
-  section, branch `claude/wp4-restore-apply` (on #72), separate draft PR. Writes only reviewed copy items; dev/VM only.
-- Waiting on: Debian evidence for 137 (WP3), Jacob's R6 go, owner review of PR #72.
+- R6 restore-apply: **draft PR #78** (`claude/wp4-restore-apply` @ `d6ca794`, base #72's branch), Jacob's go
+  2026-12-19. `scripts/migration/lathe_restore.py`: no-write default, --apply with pinned D2 + verified tarball +
+  preflight, only reviewed copy items, journalled atomic writes, resume/repeat/drift, post-restore qualify. 159 tests.
+- To WP6: invocation and proof list sent; WP6 replaces its copy helper with it. To WP3: subset 159 at d6ca794.
+- Waiting on: Codex review of #78, Debian evidence (WP3), WP6 VM proof, owner review. Do not merge.
 
 ## Cloud thread session: WP3 permanent dual-platform CI (2026-12-18 07:25 UTC)
 
