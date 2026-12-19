@@ -14,6 +14,7 @@ synthetic fixtures only (`tests/migration/test_lathe_backup.py`).
 | `scripts/migration/lathe-inventory.json` | The reviewed list of what must be preserved, each entry `mandatory`, `conditional` or `optional`, with a restore mode. Change it in a PR, never on the machine. |
 | `scripts/migration/capture-lathe-state.sh` | Phase 1.1. Captures network, system facts and Python runtime itself, then hands the inventory to `lathe_backup.py capture`, packages the result and verifies it. |
 | `scripts/migration/lathe_backup.py` | Standard library only; runs on Bookworm's Python 3.11 and Trixie's 3.13. `capture`, `verify`, `restore-plan`. |
+| `scripts/migration/lathe_restore.py` | Phase 6.1. The reviewed restore-apply: a no-write plan by default; with `--apply`, writes only reviewed `copy` items, journalled and atomic, then qualifies. Same inventory and rules as `restore-plan`. |
 
 The tooling is **Linux-only** (POSIX paths; its tests skip elsewhere). Its evidence of record is the Debian CI run, not a Windows run.
 
@@ -225,6 +226,89 @@ from the verifier's reviewed inventory, not from the archive.
 but are reapplied by hand under the named procedure step, never copied back
 blindly. File modes and ownership are recorded in the manifest but not
 compared.
+
+## Restore apply (`lathe_restore.py`)
+
+`restore-plan` only compares. `lathe_restore.py` is the one reviewed tool that
+writes a restore, and only onto a **new** system during phase 6.1, never onto
+the running Bookworm controller. Run it as jacob, with LinuxCNC stopped, from
+the reviewed checkout:
+
+~~~sh
+R="/usr/bin/python3 -I scripts/migration/lathe_restore.py $ARCHIVE \
+   --config ~/linuxcnc/configs/industry-cam --home ~ --deploy-commit $D2"
+$R --json plan.json                     # no-write plan (the default)
+$R --apply --dispositions disp.json --json apply.json
+~~~
+
+It never takes a plan file as authority. Every run re-verifies the archive
+(the `.sha256` sidecar is required; a directory is refused), re-checks that the
+checkout's HEAD is the pinned D2 and that the Git rehearsal passes, and runs a
+fresh preflight. Any of the following blocks it with exit 1 before anything is
+written:
+
+- no LinuxCNC process may be running;
+- it must be run as the owner of the target home, so not as root;
+- the home and checkout roots must not be reached through a link;
+- there must be free space for the staged copy, the preserved files and the
+  temporary files, plus 64 MiB.
+
+**What it writes.** Only entries that the reviewed inventory marks `copy`
+(after ownership by destination), and only inside the target home or
+checkout. It never writes `deploy` (D2), `manual`, `evidence` or system
+files, the network profiles, SSH host keys or `authorized_keys`, an operator
+`--extra`, or a corpus alias. An `--extra` is listed as `not-applied` and
+must be restored by hand; the qualification then proves it arrived.
+
+**What refuses the whole apply** (exit 3, nothing written):
+
+- a link in a destination path;
+- a duplicate or ambiguous destination;
+- unverified ownership;
+- any existing target that is not:
+  - absent;
+  - already identical;
+  - the D2 version of an `overrides_deploy` item (the live `tool.tbl`); or
+  - listed in a reviewed `--expected-existing FILE` (the dispositions format:
+    target, target_sha256, reason, by).
+
+An `--expected-existing` entry that matches nothing is stale and also refuses.
+
+**How it writes.** It first records the plan in a journal, by default
+`~/.local/state/lathe-restore/<archive digest>/journal.json`. Each needed
+archive member is staged there and checked against the verified manifest
+SHA-256. Each file it will replace is copied first to `preserved/`. Then, one
+file at a time, it:
+
+1. creates any missing parent directories;
+2. writes a temporary file beside the target, then fsyncs it and checks its hash;
+3. **rechecks the target immediately before replacing it**;
+4. renames the temporary file over the target atomically;
+5. fsyncs the directory;
+6. marks the file done in the journal.
+
+**Interrupted, repeated, drifted.** Rerunning the same command resumes from
+the journal:
+
+- a file already replaced is recognised;
+- a leftover temporary file is removed;
+- any target that is neither its recorded prior state nor the archive version
+  stops the apply (exit 1) or refuses it (exit 3), with nothing further written.
+
+A repeat after completion writes zero files. A journal from another archive,
+D2 or target is refused; move it aside only after review.
+
+**Copy is not qualification.** After writing, it runs the same qualification
+as `restore-plan --deploy-commit D2 --qualify --dispositions` (above). It
+prints `QUALIFIED` and exits 0 only if that passes. Otherwise it prints
+`COPY COMPLETE, NOT QUALIFIED.` and exits 3.
+
+| Code | `lathe_restore.py` |
+|---|---|
+| 0 | no-write plan clean, or applied (or nothing to do) and qualified |
+| 1 | archive, D2, Git rehearsal or preflight blocked; drift or I/O error during apply |
+| 3 | apply refused by the plan, or copy complete but not qualified |
+| 64 | usage (short SHA, directory archive, bad `--expected-existing` / `--dispositions`) |
 
 ## Exit status
 
