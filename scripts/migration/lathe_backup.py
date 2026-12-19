@@ -1273,7 +1273,8 @@ def _git_rehearsal(r: ArchiveReader, roots: dict[str, Path]) -> dict:
 
 
 def restore_plan(path: Path, inventory: dict, inv_sha: str, roots: dict[str, Path],
-                 evidence_only=False, include_evidence=False, require_sidecar=False) -> dict:
+                 evidence_only=False, include_evidence=False, require_sidecar=False,
+                 deploy_commit: str | None = None) -> dict:
     v = verify(path, inventory, inv_sha, require_sidecar)
     plan: dict = {"archive": str(path), "verified": v.passed, "verify_failures": v.failures,
                   "evidence_only": not v.passed, "targets": {k: str(p) for k, p in roots.items()},
@@ -1285,8 +1286,10 @@ def restore_plan(path: Path, inventory: dict, inv_sha: str, roots: dict[str, Pat
     # The restore mode is the verifier's reviewed inventory's, not the archive's.
     reviewed = {i["id"]: i for i in inventory["items"]}
     oh = m.get("operator_home", inventory["operator_home"])
-    deploy = _deploy_state(roots["config"])
+    deploy = _deploy_state(roots["config"], deploy_commit)
     plan["deploy"] = {k: v for k, v in deploy.items() if k != "tracked"}
+    overrides = {i["path"] for i in inventory["items"]
+                 if i["root"] == "config" and i.get("overrides_deploy")}
     for f in m.get("files", []):
         item = items.get(f.get("item"))
         if item is None or item.get("kind") == "git" or item["id"].startswith("extra-git."):
@@ -1298,18 +1301,24 @@ def restore_plan(path: Path, inventory: dict, inv_sha: str, roots: dict[str, Pat
         target = _target_for(item, f, roots, oh, (m.get("roots") or {}).get("home"))
         if target is None:
             continue
-        rel = None
-        if item.get("root") == "config" and f["path"].startswith("files/config/"):
-            rel = f["path"][len("files/config/"):]
-        # A tracked checkout file the inventory says to copy, without saying it
-        # deliberately overrides the deploy commit, is held at the deploy commit.
-        if (mode == "copy" and rel is not None and rel in deploy["tracked"]
-                and not rv.get("overrides_deploy")):
-            mode = "deploy"
+        # Ownership is decided by DESTINATION: anything landing inside the
+        # target checkout that the deploy commit's tree owns is held at the
+        # deploy commit, whichever item (an --extra included) carries it.
+        # Only a reviewed inventory override of that exact path is copied.
+        rel = _under(target, roots["config"])
+        if rel is not None and mode in ("copy", "deploy"):
+            if rel in deploy["tracked"]:
+                if not (rel in overrides and rv.get("overrides_deploy")
+                        and item.get("root") == "config"):
+                    mode = "deploy"
         action, got = _compare(target, f["sha256"])
         entry = {"item": item["id"], "restore": mode, "critical": item.get("critical", False),
                  "archive_path": f["path"], "target": str(target), "action": action,
                  "archive_sha256": f["sha256"], "target_sha256": got}
+        if rel is not None and mode == "copy" and deploy["commit"] is None:
+            # Inside the checkout, but the deploy tree could not be read, so
+            # nobody can say this file is not D2's: fail closed.
+            entry["ownership_unverified"] = True
         if mode == "deploy":
             entry["archive_action"] = action
             entry["action"] = _deploy_action(roots["config"], rel, action, deploy)
@@ -1327,6 +1336,22 @@ def restore_plan(path: Path, inventory: dict, inv_sha: str, roots: dict[str, Pat
         if f["path"].endswith(".var") and item["id"] == "config.var":
             plan["var"] = _var_diff(r.content(f["path"]), readable)
             plan["var"]["target_action"] = action
+    # Two archive files restored onto one destination is ambiguous: refuse
+    # both, unless they are the same bytes under the same rule from the
+    # reviewed inventory (a corpus input is also inside its Desktop tree). An
+    # operator --extra may never alias another item's destination.
+    by_target: dict[str, list] = {}
+    for e in plan["entries"]:
+        by_target.setdefault(os.path.abspath(e["target"]), []).append(e)
+    for dup in (v for v in by_target.values() if len(v) > 1):
+        same = (len({d["archive_sha256"] for d in dup}) == 1
+                and len({d["restore"] for d in dup}) == 1
+                and not any(d["item"].startswith("extra.") for d in dup))
+        if same:
+            continue
+        for e in dup:
+            e["action"] = "conflict-duplicate-destination"
+            e["duplicates"] = [d["item"] for d in dup]
     for item in m.get("items", []):
         for link in item.get("symlinks") or []:
             plan["entries"].append({"item": item["id"], "restore": item.get("restore"),
@@ -1346,33 +1371,67 @@ def _git_out(repo: Path, *args) -> str | None:
     return cp.stdout.decode("utf-8", "surrogateescape") if cp.returncode == 0 else None
 
 
-def _deploy_state(cfg: Path) -> dict:
-    """The target checkout's deploy commit and the files it tracks."""
-    head = None
-    tracked: set[str] = set()
-    if _linked_component(cfg / ".git") is None and (cfg / ".git").exists():
-        h = _git_out(cfg, "rev-parse", "HEAD")
-        head = h.strip() if h else None
-        ls = _git_out(cfg, "ls-files", "-z")
-        if ls:
-            tracked = {x for x in ls.split("\0") if x}
-    return {"checkout": str(cfg), "head": head, "tracked": tracked}
+FULL_SHA = re.compile(r"^[0-9a-f]{40}$")
+
+
+def _deploy_state(cfg: Path, pinned: str | None) -> dict:
+    """The deploy commit the target checkout is judged against, and the files
+    its TREE owns (git ls-tree on the commit, never the index, so a staged
+    removal cannot hand a file back to the archive).
+
+    pinned is the full D2 SHA from the independent readiness record. With it,
+    HEAD must equal it and every blob comes from it. Without it the plan is
+    diagnostic only: judged against HEAD and marked unpinned."""
+    st = {"checkout": str(cfg), "pinned": pinned, "head": None, "commit": None,
+          "tracked": set(), "error": None}
+    if pinned is not None and not FULL_SHA.match(pinned):
+        st["error"] = f"--deploy-commit {pinned!r} is not a full 40-hex commit"
+        return st
+    if _linked_component(cfg / ".git") is not None or not (cfg / ".git").exists():
+        st["error"] = f"{cfg} is not a git checkout (or is reached through a link)"
+        return st
+    h = _git_out(cfg, "rev-parse", "--verify", "HEAD^{commit}")
+    st["head"] = h.strip() if h else None
+    if st["head"] is None:
+        st["error"] = "cannot read the target checkout's HEAD"
+        return st
+    if pinned is not None and st["head"] != pinned:
+        st["error"] = f"target HEAD {st['head']} is not the approved deploy commit {pinned}"
+        return st
+    commit = pinned or st["head"]
+    ls = _git_out(cfg, "ls-tree", "-r", "-z", "--name-only", "--full-tree", commit)
+    if ls is None:
+        st["error"] = f"cannot list the tree of {commit}"
+        return st
+    st["commit"] = commit
+    st["tracked"] = {x for x in ls.split("\0") if x}
+    return st
 
 
 def _deploy_action(cfg: Path, rel: str | None, action: str, deploy: dict) -> str:
     """For a file the deploy commit owns, the target must equal that commit's
-    blob (I3), whatever the archived live copy says."""
+    blob (I3), whatever the archived live copy says. Fails closed."""
     if action.startswith("conflict") or action == "unreadable":
         return action
-    if deploy["head"] is None or rel is None:
+    if deploy["commit"] is None or rel is None:
         return "deploy-unverifiable"
     if action == "create":
         return "deploy-missing"
-    want = _git_out(cfg, "rev-parse", f"HEAD:{rel}")
+    want = _git_out(cfg, "rev-parse", "--verify", f"{deploy['commit']}:{rel}")
     got = _git_out(cfg, "hash-object", "--", rel)
-    if want is None:
-        return "deploy-untracked"
-    return "matches-deploy" if got is not None and got.strip() == want.strip() else "deploy-modified"
+    if want is None or got is None:
+        return "deploy-unverifiable"
+    if got.strip() != want.strip():
+        return "deploy-modified"
+    return "matches-deploy" if deploy["pinned"] else "matches-head-unpinned"
+
+
+def _under(target: Path, root: Path) -> str | None:
+    """target's path relative to root, if it lies inside it (lexically)."""
+    t, r = os.path.abspath(target), os.path.abspath(root)
+    if t == r or not t.startswith(r.rstrip("/") + "/"):
+        return None
+    return os.path.relpath(t, r).replace(os.sep, "/")
 
 
 def _read_text(p: Path) -> str | None:
@@ -1404,6 +1463,90 @@ def _var_diff(archived: bytes | None, target: Path | None) -> dict:
             "changed_count": len(changed), "target_present": t_text is not None}
 
 
+STRICT_OK = ("identical", "matches-deploy")
+
+
+def strict_failures(p: dict) -> list[str]:
+    """Forensic comparison: every restorable file byte-equal to the archive,
+    every deploy-owned file equal to the PINNED deploy commit. Nothing waived."""
+    out = []
+    for e in p["entries"]:
+        if e["action"] not in STRICT_OK or e.get("ownership_unverified"):
+            out.append(f"{e['action']}{' (ownership unverified)' if e.get('ownership_unverified') else ''}"
+                       f" [{e['restore']}] {e['target']}")
+    return out
+
+
+def load_dispositions(path: Path | None) -> list[dict]:
+    """Reviewed, signed-off differences. Each entry names the target, the
+    exact target SHA-256 reviewed (or null for an absent target / recorded
+    symlink), a reason and who decided. A disposition never changes a file."""
+    if path is None:
+        return []
+    data = json.loads(Path(path).read_text(encoding="utf-8"))
+    if not isinstance(data, list):
+        raise UsageError("--dispositions must be a JSON list")
+    for d in data:
+        if not isinstance(d, dict) or not d.get("target") or not str(d.get("reason", "")).strip() \
+                or not str(d.get("by", "")).strip() or "target_sha256" not in d:
+            raise UsageError("each disposition needs target, target_sha256, reason and by")
+    return data
+
+
+def qualify(p: dict, dispositions: list[dict]) -> dict:
+    """The qualification outcome (distinct from the strict forensic one):
+    copy files identical and deploy files equal to the pinned D2, exactly;
+    a manual-item difference, a recorded symlink or a live file that D2
+    differs from passes only with an explicit disposition of that exact
+    target state. Evidence is not judged."""
+    failures, accepted = [], []
+    d = p.get("deploy") or {}
+    if not d.get("pinned"):
+        failures.append("no approved deploy commit given (--deploy-commit): not a qualification")
+    if d.get("error"):
+        failures.append(f"deploy commit: {d['error']}")
+    disp = {(os.path.abspath(x["target"]), x.get("target_sha256")): x for x in dispositions}
+    used = set()
+
+    def disposed(e, why) -> bool:
+        key = (os.path.abspath(e["target"]), e.get("target_sha256"))
+        if key in disp:
+            used.add(key)
+            accepted.append({"target": e["target"], "item": e["item"], "was": why,
+                             "reason": disp[key]["reason"], "by": disp[key]["by"]})
+            return True
+        return False
+
+    for e in p["entries"]:
+        mode, act = e["restore"], e["action"]
+        if mode == "evidence":
+            continue
+        if e.get("ownership_unverified"):
+            failures.append(f"ownership unverified: {e['target']}")
+        elif act == "symlink-not-captured":
+            if not disposed(e, act):
+                failures.append(f"recorded symlink needs a disposition: {e['target']}")
+        elif mode == "copy":
+            if act != "identical":
+                failures.append(f"{act} [copy] {e['target']}")
+        elif mode == "deploy":
+            if act != "matches-deploy":
+                failures.append(f"{act} [deploy] {e['target']}")
+            elif e.get("live_differs_from_deploy") and not disposed(e, "live-differs"):
+                failures.append(f"live file differs from D2, needs a disposition: {e['target']}")
+        elif mode == "manual":
+            if act == "identical":
+                continue
+            if act.startswith("conflict") or act == "unreadable":
+                failures.append(f"{act} [manual] {e['target']}")
+            elif not disposed(e, act):
+                failures.append(f"{act} [manual] needs a disposition: {e['target']}")
+    stale = [k[0] for k in disp if k not in used]
+    for t in stale:
+        failures.append(f"disposition matches no current difference (stale or wrong hash): {t}")
+    return {"passed": not failures, "failures": failures, "accepted": accepted}
+
+
 def _print_plan(p: dict):
     print(f"Restore plan (DRY RUN - nothing is written) for {p['archive']}")
     for k, t in p["targets"].items():
@@ -1418,14 +1561,20 @@ def _print_plan(p: dict):
             return
         print("*** EVIDENCE ONLY: this plan may not be used for a restore. ***")
     d = p.get("deploy") or {}
-    print(f"Deploy commit at target checkout: {d.get('head') or 'NONE (not a git checkout)'}")
+    if d.get("error"):
+        print(f"Deploy commit: UNVERIFIED - {d['error']}")
+    elif d.get("pinned"):
+        print(f"Deploy commit: {d['commit']} (pinned, target HEAD matches)")
+    else:
+        print(f"Deploy commit: {d.get('commit')} = target HEAD, UNPINNED (diagnostic only; "
+              f"pass --deploy-commit to judge against the approved D2)")
     counts: dict[str, int] = {}
     for e in p["entries"]:
         counts[e["action"]] = counts.get(e["action"], 0) + 1
         if e.get("live_differs_from_deploy"):
             print(f"  {'live-differs':<18} [deploy] {e['target']}  (the captured live file "
                   f"differs from the deploy commit: confirm D2 explains it; NOT copied back)")
-        if e["action"] not in ("identical", "matches-deploy"):
+        if e["action"] not in STRICT_OK or e.get("ownership_unverified"):
             flag = " CRITICAL" if e["critical"] else ""
             print(f"  {e['action']:<18} [{e['restore']}]{flag} {e['target']}")
     print("Summary: " + ", ".join(f"{k} {v}" for k, v in sorted(counts.items())))
@@ -1456,17 +1605,31 @@ def _print_plan(p: dict):
 def cmd_restore_plan(a) -> int:
     inv, inv_sha = load_inventory(a.inventory)
     roots = {"config": Path(a.config), "home": Path(a.home), "system": Path(a.system_root)}
+    if a.qualify and not a.deploy_commit:
+        raise UsageError("--qualify needs --deploy-commit (the approved D2, full SHA)")
+    disp = load_dispositions(Path(a.dispositions) if a.dispositions else None)
     p = restore_plan(Path(a.archive), inv, inv_sha, roots, a.evidence_only,
-                     a.include_evidence, a.require_sidecar)
+                     a.include_evidence, a.require_sidecar, a.deploy_commit)
+    if a.qualify:
+        p["qualification"] = qualify(p, disp)
     _print_plan(p)
+    if a.qualify:
+        q = p["qualification"]
+        for x in q["accepted"]:
+            print(f"  disposed: {x['was']} {x['target']} - {x['reason']} ({x['by']})")
+        for f in q["failures"]:
+            print(f"  NOT QUALIFIED: {f}")
+        print("QUALIFIED: restore matches the archive and the approved deploy commit."
+              if q["passed"] else "NOT QUALIFIED.")
     if a.json:
         Path(a.json).write_text(json.dumps(p, indent=2) + "\n")
     if not p["verified"]:
         return EXIT_FAIL
     if p["git"] is not None and not p["git"]["ok"]:
         return EXIT_FAIL
-    if a.expect_identical and any(e["action"] not in ("identical", "matches-deploy")
-                                  for e in p["entries"]):
+    if a.expect_identical and strict_failures(p):
+        return EXIT_DIFF
+    if a.qualify and not p["qualification"]["passed"]:
         return EXIT_DIFF
     return EXIT_OK
 
@@ -1510,6 +1673,14 @@ def build_parser() -> argparse.ArgumentParser:
                            help="list an unverified archive's contents as evidence; exit stays 1")
             s.add_argument("--include-evidence", action="store_true",
                            help="also compare items kept only as evidence")
+            s.add_argument("--deploy-commit", metavar="SHA",
+                           help="approved D2 (full SHA): target HEAD must equal it; D2-owned "
+                                "files are judged against its tree")
+            s.add_argument("--qualify", action="store_true",
+                           help="exit 3 unless copies are identical, D2 files match the pinned "
+                                "commit, and every manual/live/symlink difference has a disposition")
+            s.add_argument("--dispositions", metavar="FILE",
+                           help="JSON list of reviewed differences: target, target_sha256, reason, by")
             s.add_argument("--expect-identical", action="store_true",
                            help="exit 3 unless every restorable file is identical, and every deploy-owned file equals the deploy commit")
 

@@ -846,10 +846,15 @@ class TestVerify:
 
 # --------------------------------------------------------------- restore plan
 
-def plan(archive, roots, *extra):
+def plan(archive, roots, *extra, deploy_commit=None):
     inv, sha = lb.load_inventory(lb.DEFAULT_INVENTORY)
     flags = {k: True for k in extra}
-    return lb.restore_plan(archive, inv, sha, roots, **flags)
+    return lb.restore_plan(archive, inv, sha, roots, deploy_commit=deploy_commit, **flags)
+
+
+def head(repo: Path) -> str:
+    return subprocess.run(["git", "-C", str(repo), "rev-parse", "HEAD"], check=True,
+                          stdout=subprocess.PIPE).stdout.decode().strip()
 
 
 class TestRestorePlan:
@@ -867,11 +872,11 @@ class TestRestorePlan:
         # at its own commit: deploy-owned files do not match it.
         assert lb.main(args) == lb.EXIT_DIFF
         assert snap() == before
-        p = plan(tar, machine)
+        p = plan(tar, machine, deploy_commit=head(machine["config"]))
         bad = [(e["item"], e["action"]) for e in p["entries"]
                if e["action"] not in ("identical", "matches-deploy")]
         assert bad == [("config.custom-hal", "deploy-modified")]
-        assert p["deploy"]["head"]
+        assert p["deploy"]["pinned"] == p["deploy"]["head"]
 
     def _deploy_d2(self, tmp_path, machine, good) -> Path:
         """Stage a correct restore onto a fresh D2 checkout: D2 is the live
@@ -888,10 +893,23 @@ class TestRestorePlan:
             (d2 / rel).write_bytes((good / "files/config" / rel).read_bytes())
         return d2
 
+    def _rp(self, archive, machine, cfg, *more):
+        return lb.main(["restore-plan", str(archive), "--config", str(cfg),
+                        "--home", str(machine["home"]), "--system-root", str(machine["system"]),
+                        *more])
+
+    def _disp(self, tmp_path, p, *items) -> Path:
+        out = [{"target": e["target"], "target_sha256": e["target_sha256"],
+                "reason": "reviewed in test", "by": "test"}
+               for e in p["entries"] if e["item"] in items]
+        f = tmp_path / "dispositions.json"
+        f.write_text(json.dumps(out))
+        return f
+
     def test_correct_restore_onto_deploy_commit_passes(self, tmp_path, machine, good):
         d2 = self._deploy_d2(tmp_path, machine, good)
-        roots = {**machine, "config": d2}
-        p = plan(good, roots)
+        sha = head(d2)
+        p = plan(good, {**machine, "config": d2}, deploy_commit=sha)
         by = {e["item"]: e for e in p["entries"]}
         assert by["config.display-launcher"]["restore"] == "deploy"
         assert by["config.display-launcher"]["action"] == "matches-deploy"
@@ -901,21 +919,92 @@ class TestRestorePlan:
         assert by["config.ini"]["action"] == "matches-deploy"
         assert by["config.ini"]["live_differs_from_deploy"] is False
         assert by["config.tool-table"]["restore"] == "copy" and by["config.tool-table"]["action"] == "identical"
-        rc = lb.main(["restore-plan", str(good), "--config", str(d2), "--home", str(machine["home"]),
-                      "--system-root", str(machine["system"]), "--expect-identical"])
+        assert self._rp(good, machine, d2, "--deploy-commit", sha, "--expect-identical") == 0
+        # Qualification also needs each live difference explicitly disposed of.
+        assert self._rp(good, machine, d2, "--deploy-commit", sha, "--qualify") == lb.EXIT_DIFF
+        disp = self._disp(tmp_path, p, "config.display-launcher", "config.custom-hal")
+        assert self._rp(good, machine, d2, "--deploy-commit", sha, "--qualify",
+                        "--dispositions", str(disp)) == 0
+
+    def test_unpinned_plan_is_diagnostic_only(self, tmp_path, machine, good):
+        d2 = self._deploy_d2(tmp_path, machine, good)
+        p = plan(good, {**machine, "config": d2})
+        assert {e["action"] for e in p["entries"] if e["restore"] == "deploy"} == {"matches-head-unpinned"}
+        assert self._rp(good, machine, d2, "--expect-identical") == lb.EXIT_DIFF
+        assert self._rp(good, machine, d2, "--qualify") == lb.EXIT_USAGE
+
+    def test_wrong_clean_head_is_not_the_deploy_commit(self, tmp_path, machine, good):
+        d2 = self._deploy_d2(tmp_path, machine, good)
+        sha = head(d2)
+        _git(d2, "checkout", "-q", "HEAD~1", "--", ".")
+        _git(d2, "checkout", "-q", "--detach", "HEAD~1")
+        p = plan(good, {**machine, "config": d2}, deploy_commit=sha)
+        assert "is not the approved deploy commit" in p["deploy"]["error"]
+        assert {e["action"] for e in p["entries"] if e["restore"] == "deploy"} == {"deploy-unverifiable"}
+        assert self._rp(good, machine, d2, "--deploy-commit", sha, "--expect-identical") == lb.EXIT_DIFF
+
+    def test_staged_removal_does_not_hand_a_file_back(self, tmp_path, machine, good):
+        d2 = self._deploy_d2(tmp_path, machine, good)
+        sha = head(d2)
+        _git(d2, "rm", "-q", "--cached", "display_gui.sh")      # index no longer lists it
+        p = plan(good, {**machine, "config": d2}, deploy_commit=sha)
+        e = next(e for e in p["entries"] if e["item"] == "config.display-launcher")
+        assert e["restore"] == "deploy" and e["action"] == "matches-deploy"
+
+    def test_failed_tree_read_fails_closed(self, tmp_path, machine, good, monkeypatch):
+        d2 = self._deploy_d2(tmp_path, machine, good)
+        sha = head(d2)
+        real = lb._git_out
+        monkeypatch.setattr(lb, "_git_out",
+                            lambda repo, *a: None if a and a[0] == "ls-tree" else real(repo, *a))
+        p = plan(good, {**machine, "config": d2}, deploy_commit=sha)
+        assert "cannot list the tree" in p["deploy"]["error"]
+        tool = next(e for e in p["entries"] if e["item"] == "config.tool-table")
+        assert tool.get("ownership_unverified") is True
+        assert lb.strict_failures(p)
+        assert not lb.qualify(p, [])["passed"]
+
+    def test_extra_aliasing_a_launcher_is_refused(self, tmp_path, machine):
+        rc, dest = capture(tmp_path, machine, "--extra", str(machine["config"] / "display_gui.sh"))
         assert rc == 0
+        p = plan(dest, machine, deploy_commit=head(machine["config"]))
+        alias = [e for e in p["entries"] if e["target"] == str(machine["config"] / "display_gui.sh")]
+        assert len(alias) == 2
+        assert {e["action"] for e in alias} == {"conflict-duplicate-destination"}
+        assert {e["restore"] for e in alias} == {"deploy"}      # extra is held at D2 too
+
+    def test_manual_difference_needs_a_disposition(self, tmp_path, machine, good):
+        d2 = self._deploy_d2(tmp_path, machine, good)
+        sha = head(d2)
+        grub = machine["system"] / "etc/default/grub"
+        grub.write_text('GRUB_CMDLINE_LINUX_DEFAULT="quiet isolcpus=2,3 debian13"\n')
+        p = plan(good, {**machine, "config": d2}, deploy_commit=sha)
+        g = next(e for e in p["entries"] if e["item"] == "system.grub")
+        assert g["restore"] == "manual" and g["action"] == "differs"
+        live = ("config.display-launcher", "config.custom-hal")
+        # Strict forensic comparison still reports it.
+        assert self._rp(good, machine, d2, "--deploy-commit", sha, "--expect-identical") == lb.EXIT_DIFF
+        disp = self._disp(tmp_path, p, *live)
+        assert self._rp(good, machine, d2, "--deploy-commit", sha, "--qualify",
+                        "--dispositions", str(disp)) == lb.EXIT_DIFF
+        disp = self._disp(tmp_path, p, *live, "system.grub")
+        assert self._rp(good, machine, d2, "--deploy-commit", sha, "--qualify",
+                        "--dispositions", str(disp)) == 0
+        assert grub.read_text().endswith('debian13"\n')                  # never overwritten
+        grub.write_text("changed after review\n")                        # disposition goes stale
+        assert self._rp(good, machine, d2, "--deploy-commit", sha, "--qualify",
+                        "--dispositions", str(disp)) == lb.EXIT_DIFF
 
     def test_old_launcher_copied_back_fails(self, tmp_path, machine, good):
         """The rehearsal's R5: copying the Bookworm launcher back undoes the
         venv startup. That must not pass."""
         d2 = self._deploy_d2(tmp_path, machine, good)
+        sha = head(d2)
         (d2 / "display_gui.sh").write_bytes((good / "files/config/display_gui.sh").read_bytes())
-        p = plan(good, {**machine, "config": d2})
+        p = plan(good, {**machine, "config": d2}, deploy_commit=sha)
         e = next(e for e in p["entries"] if e["item"] == "config.display-launcher")
         assert e["archive_action"] == "identical" and e["action"] == "deploy-modified"
-        rc = lb.main(["restore-plan", str(good), "--config", str(d2), "--home", str(machine["home"]),
-                      "--system-root", str(machine["system"]), "--expect-identical"])
-        assert rc == lb.EXIT_DIFF
+        assert self._rp(good, machine, d2, "--deploy-commit", sha, "--expect-identical") == lb.EXIT_DIFF
 
     def test_tracked_copy_item_is_held_at_deploy_unless_it_overrides(self, tmp_path, machine, good):
         """commissioning_state.json is a copy item; if D2 tracks it, D2 owns it."""

@@ -143,25 +143,57 @@ and its reason in the sign-off, and compare its destination with a separate
 `restore-plan` run whose roots point at the real directory.
 
 It opens target files read-only and writes nothing outside its temporary
-directory. `--expect-identical` exits 3 unless every restored file is
-`identical` to the archive and every deploy-owned file is `matches-deploy`;
-recorded symlinks count as differences. Use it after a restore (phase 6.1, or
-a rehearsal VM) with `--config` pointing at the D2 checkout.
+directory. It has two outcomes, both exit 3 on failure:
+
+- `--expect-identical`, the **strict forensic** comparison: every restored
+  file `identical` to the archive and every deploy-owned file
+  `matches-deploy`. Nothing is waived, manual files and recorded symlinks
+  included.
+- `--qualify` (needs `--deploy-commit`), the **qualification** outcome for
+  phase 6.1: `copy` files exactly `identical`, D2 files exactly
+  `matches-deploy`, and every other difference (a `manual` file that differs,
+  a recorded symlink, a D2 file that differs from the captured live one)
+  explicitly disposed of in `--dispositions FILE`. Evidence is not judged.
+
+A dispositions file is a JSON list of reviewed differences:
+
+~~~json
+[{"target": "/etc/default/grub", "target_sha256": "<sha256 of the reviewed file>",
+  "reason": "Debian 13 grub with the phase 3.2 boot arguments", "by": "Jacob"}]
+~~~
+
+Each one matches only that exact target state: if the file changes after
+review, the disposition is stale and qualification fails. A disposition that
+matches no current difference also fails. A disposition never changes a file,
+and nothing is waived silently.
 
 **Files the deploy commit owns (`deploy`).** The INI and HAL files, the
 x-vernier and commissioning configs, `xvernier.comp` and both launchers
 (`display_gui.sh`, `launch_gui.sh`) come from D2, **never from the archive**.
 Copying the Bookworm launchers back would undo the new venv startup, and the
 live `custom.hal` line would contradict D2 (rehearsal finding R5, PR #77).
-For these the plan checks the target against the **target checkout's own
-commit**, not against the archive:
+For these the plan checks the target against the **approved deploy commit**,
+not against the archive. Pass it with `--deploy-commit <full D2 SHA>`, taken
+from the independent readiness record: the target checkout's HEAD must equal
+it, and ownership and blobs come from that commit's **tree** (`git ls-tree`),
+never the index, so a staged removal cannot hand a file back to the archive.
+Without `--deploy-commit` the plan is diagnostic only.
 
 | Action | Meaning |
 |---|---|
-| `matches-deploy` | The target equals D2's committed file (I3). Passes `--expect-identical`. |
+| `matches-deploy` | The target equals the pinned D2's committed file (I3). |
+| `matches-head-unpinned` | Equal to whatever HEAD is checked out; no D2 was given. Diagnostic, fails both outcomes. |
 | `deploy-modified` | The target differs from D2's file, for instance an old launcher copied back. Fails. |
 | `deploy-missing` | D2's file is absent from the target. Fails. |
-| `deploy-unverifiable` | The target config directory is not a git checkout, so D2 cannot be read. Fails. |
+| `deploy-unverifiable` | Not a git checkout, HEAD is not the pinned D2, or a git read failed. Fails closed. |
+
+**Ownership is by destination.** Every file that would land inside the target
+checkout is checked against D2's tree, whichever item carries it, an
+`--extra` included. Two archive files bound for one destination are
+`conflict-duplicate-destination` unless they are the same bytes under the same
+rule from the reviewed inventory; an `--extra` may never alias another item. If
+D2's tree cannot be read, `copy` files inside the checkout are marked
+`ownership_unverified` and fail.
 
 When D2's file differs from the captured live one the plan also says
 `live-differs` (`live_differs_from_deploy` in JSON). That is expected for the
