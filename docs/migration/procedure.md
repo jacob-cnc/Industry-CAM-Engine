@@ -254,7 +254,51 @@ Do **not** add any third-party apt source during the install.
 
 ## Phase 3 — Real-time kernel and boot arguments
 
+### Migration-day order (offline) · the one path from here on
+
+On migration day the controller is rebuilt **from the offline kit**
+([offline-kit.md](offline-kit.md)), not from the network. This list is the order;
+the subsections below hold each step's detail and checks. The `apt` commands in
+3.1, 4 and 5 are marked **online alternative** and are **not run** on the day:
+the kit apply in step 3 performs those installs, and their checks still apply.
+
+1. **Phase 2** install, as written.
+2. **3.3 · stage the checkout** from the verified D2 tarball (digest checked, path
+   new). Run nothing from it yet except step 3.
+3. **Kit simulate, then apply**: `install-offline.sh --kit … --expect-root …`, then the
+   same with `--apply`, as in [offline-kit.md](offline-kit.md). It installs the RT
+   kernel metapackage and headers, LinuxCNC 2.9.10 and `-dev`, `build-essential`,
+   `mesaflash`, Python 3.13, PyQt5 and venv, fonts and GL libraries,
+   `openssh-server`, `git`, the tuning script's tools, Chrome and `gh`, plus the
+   LinuxCNC pin, the three third-party keyrings and their `.sources`. An
+   interrupted apply is recovered only with `--recover --apply`.
+4. **3.3 · git checks** right after the apply: HEAD = D2, clean status, `fsck`.
+5. **3.1 checks** (no install): `apt-mark showhold` empty;
+   `dpkg-query -W linux-image-rt-amd64 linux-headers-rt-amd64` installed.
+6. **3.2** boot arguments.
+7. **3.3 · network roles and tuning unit**, as written, with LinuxCNC stopped.
+8. **Reboot**, then **3.4** display, and `uname -r` / `/proc/cmdline` (7.1).
+9. **Phase 4 checks** (no install): the keyring fingerprint
+   (`gpg --show-keys --with-fingerprint /etc/apt/keyrings/linuxcnc-archive-2025.gpg`),
+   `apt-cache policy linuxcnc-uspace` shows the pin, the `dpkg-query` and import
+   **Check** block; then **Rebuild the realtime component** (`halcompile`, from the
+   kit's `build-essential`).
+10. **Phase 5 non-package items**: restore the bitfile, `IO_Map_from_mesact` and the
+    hygiene files; record the font versions the kit installed. **SSH:** the new
+    install has **fresh host keys** (owner decision on #72): read the new
+    fingerprints at the console (`ssh-keygen -lf` on each
+    `/etc/ssh/ssh_host_*_key.pub`), record them, and only then update clients;
+    host-key checking stays on.
+11. **Phase 6**: 6.1 restore, 6.2 venv **from the kit** (the `--wheelhouse` and
+    `--hashes` form of `build-venv.sh`), 6.3 `verify.sh`, 6.4 suite.
+12. **Phase 7**, then **phase 8**.
+
+Online alternatives exist only for an online rebuild, such as a later reinstall
+with the shop LAN trusted. Do not mix the two paths on one install.
+
 ### 3.1 The metapackage, not a versioned image
+
+**Online alternative, not run on migration day** (kit step 3 installs these):
 
 ~~~sh
 sudo apt update
@@ -409,7 +453,10 @@ Sequoia (`sqv`), which rejects DSA and SHA-1 outright, so copying the old key
 forward cannot work — apt fails `NO_PUBKEY E43B5A8E78CC2927`.
 
 Use the key and pin files already vendored, verified and digest-published in the
-mill repository (`commissioning/pc/files/`), rather than re-deriving them:
+mill repository (`commissioning/pc/files/`), rather than re-deriving them.
+**Online alternative, not run on migration day:** the kit apply installs the same
+key, pin and sources and LinuxCNC itself; on the day run only the fingerprint check
+and the **Check** block below.
 
 ~~~sh
 sudo install -d -m 0755 /etc/apt/keyrings
@@ -483,6 +530,8 @@ the INI, so the module is loaded only when the owner enables them.
 ---
 
 ## Phase 5 — Mesa tools, fonts, desktop
+
+**Online alternative, not run on migration day** (kit step 3 installs these):
 
 ~~~sh
 sudo apt install mesaflash    # NOT mesact - dropped, D4
