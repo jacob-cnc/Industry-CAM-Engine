@@ -251,28 +251,75 @@ restore-verify)   # restore-verify D2 : 6.1, the initial no-write plan against t
     sed -n '/^Summary/,$p' "$E/restore-plan-before.txt"
     ;;
 
-restore-apply)   # restore-apply D2 : 6.1 copy (rehearsal helper until R6), then the qualification verdict
+restore-apply)   # restore-apply D2 : 6.1 with R6 (lathe_restore.py, #78), its proofs, then the #72 verdicts
     d2=${1:?}; cd "$CFG"
     a=$(ls "$EXT"/capture/lathe-state-*.tar.gz | grep -v INCOMPLETE | head -1)
-    root=$(ls -d "$H"/restore-work/lathe-state-*/ | head -1)
-    /usr/bin/python3 -I "$H/rehearsal/guest/restore_apply.py" "$E/restore-plan-before.json" "$root" "$CFG" \
-        "$E/restore-applied.json" 2>&1 | tee "$E/restore-apply.txt"
     RP=(/usr/bin/python3 -I scripts/migration/lathe_backup.py restore-plan "$a" --require-sidecar
         --config "$CFG" --home "$H" --system-root / --deploy-commit "$d2")
+    R=(/usr/bin/python3 -I scripts/migration/lathe_restore.py "$a" --config "$CFG" --home "$H" --deploy-commit "$d2")
+    out="$E/restore-apply.txt"; : > "$out"; bad=0
+    step() {  # step NAME WANT_EXIT WANT_TEXT -- CMD...
+        local name=$1 want=$2 text=$3; shift 4
+        set +e; "$@" > "$E/r6-$name.txt" 2>&1; local rc=$?; set -e
+        local ok=PASS; { [ "$rc" = "$want" ] && grep -qF -- "$text" "$E/r6-$name.txt"; } || { ok=FAIL; bad=1; }
+        printf '%-22s exit %-3s (want %-3s) %s | %s\n' "$name" "$rc" "$want" "$ok" "$(grep -m1 -F -- "$text" "$E/r6-$name.txt" || tail -1 "$E/r6-$name.txt")" | tee -a "$out"
+    }
+    # Dispositions for the manual / live-differs items (the apply never writes those,
+    # so their state is the same before and after the copy).
+    set +e; "${RP[@]}" --qualify --json "$E/restore-plan-pre-qualify.json" > "$E/restore-plan-pre-qualify.txt" 2>&1; set -e
+    /usr/bin/python3 -I "$H/rehearsal/guest/make_dispositions.py" "$E/restore-plan-pre-qualify.json" "$E/dispositions.json" | tee -a "$out"
+    # (a) the no-write plan; a fresh install's own files are refused until reviewed.
+    set +e; "${R[@]}" --json "$E/r6-plan-raw.json" > "$E/r6-plan-raw.txt" 2>&1; rc=$?; set -e
+    echo "plan without --expected-existing: exit $rc" | tee -a "$out"; grep -E '^(BLOCKED|REFUSED)' "$E/r6-plan-raw.txt" | tee -a "$out" || true
+    X=()
+    if grep -q 'unexpected existing content' "$E/r6-plan-raw.txt"; then
+        /usr/bin/python3 -I "$H/rehearsal/guest/make_dispositions.py" --expected-existing "$E/r6-plan-raw.json" "$E/expected-existing.json" | tee -a "$out"
+        X=(--expected-existing "$E/expected-existing.json")
+    fi
+    step a-plan 0 "NO-WRITE PLAN" -- "${R[@]}" "${X[@]}" --json "$E/r6-plan.json"
+    sed -n '/^Summary/p' "$E/r6-a-plan.txt" | tee -a "$out"
+    # Refusals before any write.
+    step short-sha 64 "full 40-hex" -- /usr/bin/python3 -I scripts/migration/lathe_restore.py "$a" --config "$CFG" --home "$H" --deploy-commit "${d2:0:12}" --apply
+    step as-root 1 "BLOCKED" -- sudo /usr/bin/python3 -I scripts/migration/lathe_restore.py "$a" --config "$CFG" --home "$H" --deploy-commit "$d2" "${X[@]}" --apply
+    ( sleep 40 | halrun > "$E/r6-halrun.txt" 2>&1 ) &
+    for _ in $(seq 1 30); do pgrep -x rtapi_app >/dev/null && break; sleep 1; done
+    echo "running: $(pgrep -a -x rtapi_app || echo 'no rtapi_app')" | tee -a "$out"
+    step linuxcnc-running 1 "BLOCKED" -- "${R[@]}" "${X[@]}" --apply
+    halrun -U >/dev/null 2>&1 || true; wait || true
+    # (b) interrupted apply: SIGKILL after the 3rd replacement (the module's own test hook), then resume.
+    set +e
+    /usr/bin/python3 -I -c 'import os, signal, sys
+sys.path.insert(0, "scripts/migration")
+import lathe_restore as r
+def cp(stage, n):
+    if stage == "replaced" and n >= 3:
+        os.kill(os.getpid(), signal.SIGKILL)
+r._crash_point = cp
+sys.exit(r.main(sys.argv[1:]))' "$a" --config "$CFG" --home "$H" --deploy-commit "$d2" "${X[@]}" --apply --dispositions "$E/dispositions.json" \
+        > "$E/r6-b-killed.txt" 2>&1
+    rc=$?; set -e
+    echo "b-killed               exit $rc (SIGKILL = 137) | $(grep -c '^  wrote' "$E/r6-b-killed.txt") file(s) written before the kill" | tee -a "$out"
+    [ "$rc" = 137 ] || bad=1
+    step b-resume 0 "resumed from the journal" -- "${R[@]}" "${X[@]}" --apply --dispositions "$E/dispositions.json" --json "$E/r6-apply.json"
+    grep -E '^(APPLIED|QUALIFIED|COPY COMPLETE)' "$E/r6-b-resume.txt" | tee -a "$out"
+    step b-repeat 0 "APPLIED: 0 file(s) written" -- "${R[@]}" "${X[@]}" --apply --dispositions "$E/dispositions.json"
+    step b-no-dispositions 3 "COPY COMPLETE, NOT QUALIFIED." -- "${R[@]}" "${X[@]}" --apply
+    # Drift after the restore: an edited restored file is refused, nothing written.
+    f="$CFG/industry-cam.var"; cp -p "$f" /tmp/var.good; echo "5999 1.0" >> "$f"
+    step drift-refused 3 "unexpected existing content" -- "${R[@]}" "${X[@]}" --apply --dispositions "$E/dispositions.json"
+    cp -p /tmp/var.good "$f"
+    # (c) the #72 verdicts on the restored state.
     set +e
     "${RP[@]}" --expect-identical --json "$E/restore-plan-strict.json" > "$E/restore-plan-strict.txt" 2>&1
-    echo "strict (--expect-identical) exit $?" | tee -a "$E/restore-apply.txt"
-    "${RP[@]}" --qualify --json "$E/restore-plan-undisposed.json" > "$E/restore-plan-undisposed.txt" 2>&1
-    echo "qualify without dispositions exit $?" | tee -a "$E/restore-apply.txt"
-    /usr/bin/python3 -I "$H/rehearsal/guest/make_dispositions.py" "$E/restore-plan-undisposed.json" "$E/dispositions.json" \
-        | tee -a "$E/restore-apply.txt"
+    echo "strict (--expect-identical) exit $?: $(tail -1 "$E/restore-plan-strict.txt")" | tee -a "$out"
     "${RP[@]}" --qualify --dispositions "$E/dispositions.json" --json "$E/restore-plan-after.json" > "$E/restore-plan-after.txt" 2>&1
     rc=$?
     set -e
-    sed -n '/^Summary/,$p' "$E/restore-plan-after.txt"
-    echo "qualify with dispositions exit $rc: $(tail -1 "$E/restore-plan-after.txt")" | tee -a "$E/restore-apply.txt"
+    echo "qualify with dispositions exit $rc: $(tail -1 "$E/restore-plan-after.txt")" | tee -a "$out"
     git -C "$CFG" status --porcelain | tee "$E/checkout-after-restore.txt"
-    [ "$rc" = 0 ] || gap "6.1 qualification did not pass after the restore (exit $rc)"
+    [ "$rc" = 0 ] || { bad=1; gap "6.1 qualification did not pass after the R6 restore (exit $rc)"; }
+    [ "$bad" = 0 ] || gap "an R6 restore step did not behave as expected (restore-apply.txt)"
+    [ "$bad" = 0 ]
     ;;
 
 verdict-negatives)   # verdict-negatives D2 : #72's negative verdict cases (wp4/verdict-negative-cases.md)
