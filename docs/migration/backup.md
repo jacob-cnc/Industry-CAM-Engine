@@ -143,7 +143,9 @@ and its reason in the sign-off, and compare its destination with a separate
 `restore-plan` run whose roots point at the real directory.
 
 It opens target files read-only and writes nothing outside its temporary
-directory. It has two outcomes, both exit 3 on failure:
+directory. It has two outcomes, both exit 3 on a difference. Either exits 1,
+and never passes, if the archive failed verification (an `--evidence-only`
+inspection included) or the Git rehearsal failed:
 
 - `--expect-identical`, the **strict forensic** comparison: every restored
   file `identical` to the archive and every deploy-owned file
@@ -153,7 +155,13 @@ directory. It has two outcomes, both exit 3 on failure:
   phase 6.1: `copy` files exactly `identical`, D2 files exactly
   `matches-deploy`, and every other difference (a `manual` file that differs,
   a recorded symlink, a D2 file that differs from the captured live one)
-  explicitly disposed of in `--dispositions FILE`. Evidence is not judged.
+  explicitly disposed of in `--dispositions FILE`. The verdict itself also
+  requires a verified archive and a successful Git rehearsal, so an
+  evidence-only inspection never qualifies. Evidence items are not judged.
+
+The verdict is decided once, before anything is printed or written: the
+printed `QUALIFIED` / `NOT QUALIFIED` line, the `--json` file (`exit_code`,
+`qualification.passed`, `strict.passed`) and the exit code always agree.
 
 A dispositions file is a JSON list of reviewed differences:
 
@@ -162,6 +170,11 @@ A dispositions file is a JSON list of reviewed differences:
   "reason": "Debian 13 grub with the phase 3.2 boot arguments", "by": "Jacob"}]
 ~~~
 
+Every entry needs exactly these four keys: `target` an absolute path,
+`target_sha256` 64 lowercase hex or `null` (absent target or recorded
+symlink), and `reason` and `by` non-blank strings. A malformed entry, a key
+repeated inside an entry, or two entries for the same target are refused
+with exit 64, not coerced or overwritten.
 Each one matches only that exact target state: if the file changes after
 review, the disposition is stale and qualification fails. A disposition that
 matches no current difference also fails. A disposition never changes a file,

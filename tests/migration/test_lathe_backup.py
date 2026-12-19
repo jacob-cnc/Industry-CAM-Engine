@@ -995,6 +995,107 @@ class TestRestorePlan:
         assert self._rp(good, machine, d2, "--deploy-commit", sha, "--qualify",
                         "--dispositions", str(disp)) == lb.EXIT_DIFF
 
+    def _qualify_run(self, tmp_path, capsys, archive, machine, cfg, sha, *more):
+        out = tmp_path / "verdict.json"
+        capsys.readouterr()
+        rc = self._rp(archive, machine, cfg, "--deploy-commit", sha, "--qualify",
+                      "--json", str(out), *more)
+        return rc, capsys.readouterr().out, json.loads(out.read_text())
+
+    def test_verdict_stdout_json_and_exit_agree_when_qualified(self, tmp_path, capsys, machine, good):
+        d2 = self._deploy_d2(tmp_path, machine, good)
+        p = plan(good, {**machine, "config": d2}, deploy_commit=head(d2))
+        disp = self._disp(tmp_path, p, "config.display-launcher", "config.custom-hal")
+        rc, out, j = self._qualify_run(tmp_path, capsys, good, machine, d2, head(d2),
+                                       "--dispositions", str(disp))
+        assert rc == 0 and j["exit_code"] == 0
+        assert j["qualification"]["passed"] is True
+        assert "QUALIFIED: restore matches" in out and "NOT QUALIFIED" not in out
+
+    def test_failed_git_rehearsal_never_qualifies(self, tmp_path, capsys, machine, good, monkeypatch):
+        """Codex 7857332318: files matching while the Git state fails to
+        re-apply must not print QUALIFIED or write a passing verdict."""
+        d2 = self._deploy_d2(tmp_path, machine, good)
+        p = plan(good, {**machine, "config": d2}, deploy_commit=head(d2))
+        disp = self._disp(tmp_path, p, "config.display-launcher", "config.custom-hal")
+        monkeypatch.setattr(lb, "_git_rehearsal",
+                            lambda r, roots: {"ok": False, "steps": ["git apply: FAILED (forced)"]})
+        rc, out, j = self._qualify_run(tmp_path, capsys, good, machine, d2, head(d2),
+                                       "--dispositions", str(disp))
+        assert rc == lb.EXIT_FAIL and j["exit_code"] == lb.EXIT_FAIL
+        assert j["qualification"]["passed"] is False
+        assert any("git rehearsal FAILED" in f for f in j["qualification"]["failures"])
+        assert "QUALIFIED: restore matches" not in out and "NOT QUALIFIED." in out
+
+    def test_missing_git_rehearsal_never_qualifies(self, tmp_path, machine, good, monkeypatch):
+        d2 = self._deploy_d2(tmp_path, machine, good)
+        p = plan(good, {**machine, "config": d2}, deploy_commit=head(d2))
+        p["git"] = None
+        q = lb.qualify(p, [])
+        assert not q["passed"] and any("did not run" in f for f in q["failures"])
+
+    def test_evidence_only_never_qualifies(self, tmp_path, capsys, machine):
+        (machine["config"] / "tool.tbl").unlink()
+        rc, dest = capture(tmp_path, machine)
+        assert rc == lb.EXIT_INCOMPLETE
+        rc, out, j = self._qualify_run(tmp_path, capsys, dest, machine, machine["config"],
+                                       head(machine["config"]), "--evidence-only")
+        assert j["evidence_only"] is True and j["entries"]
+        assert rc == lb.EXIT_FAIL and j["exit_code"] == lb.EXIT_FAIL
+        assert j["qualification"]["passed"] is False
+        assert any("evidence only" in f for f in j["qualification"]["failures"])
+        assert "QUALIFIED: restore matches" not in out and "NOT QUALIFIED." in out
+
+    def test_strict_verdict_recorded_in_json(self, tmp_path, capsys, machine, good):
+        d2 = self._deploy_d2(tmp_path, machine, good)
+        out = tmp_path / "strict.json"
+        args = ("--deploy-commit", head(d2), "--expect-identical", "--json", str(out))
+        rc = self._rp(good, machine, d2, *args)
+        j = json.loads(out.read_text())
+        assert rc == 0 and j["exit_code"] == 0 and j["strict"] == {"passed": True, "failures": []}
+        (d2 / "display_gui.sh").write_bytes((good / "files/config/display_gui.sh").read_bytes())
+        rc = self._rp(good, machine, d2, *args)
+        j = json.loads(out.read_text())
+        assert rc == lb.EXIT_DIFF and j["exit_code"] == rc
+        assert j["strict"]["passed"] is False and j["strict"]["failures"]
+
+    GOOD_DISP = {"target": "/etc/default/grub", "target_sha256": "a" * 64,
+                 "reason": "reviewed", "by": "Jacob"}
+
+    @pytest.mark.parametrize("bad", [
+        {"by": None}, {"by": ""}, {"by": "   "}, {"by": 5}, {"reason": None}, {"reason": " "},
+        {"reason": ["x"]}, {"target": ""}, {"target": "relative/path"}, {"target": None},
+        {"target_sha256": "ABC"}, {"target_sha256": 1}, {"extra": "field"},
+    ])
+    def test_malformed_disposition_is_refused(self, tmp_path, machine, good, bad):
+        d = {**self.GOOD_DISP, **bad}
+        f = tmp_path / "d.json"
+        f.write_text(json.dumps([d]))
+        with pytest.raises(lb.UsageError):
+            lb.load_dispositions(f)
+        assert self._rp(good, machine, machine["config"], "--deploy-commit",
+                        head(machine["config"]), "--qualify", "--dispositions", str(f)) == lb.EXIT_USAGE
+
+    def test_missing_disposition_field_is_refused(self, tmp_path):
+        d = dict(self.GOOD_DISP)
+        del d["target_sha256"]
+        f = tmp_path / "d.json"
+        f.write_text(json.dumps([d]))
+        with pytest.raises(lb.UsageError):
+            lb.load_dispositions(f)
+
+    def test_duplicate_dispositions_are_refused(self, tmp_path):
+        f = tmp_path / "d.json"
+        f.write_text(json.dumps([self.GOOD_DISP, {**self.GOOD_DISP, "target_sha256": None}]))
+        with pytest.raises(lb.UsageError, match="duplicate target"):
+            lb.load_dispositions(f)
+        f.write_text('[{"target": "/etc/default/grub", "target_sha256": null, '
+                     '"reason": "ok", "by": "Jacob", "by": "someone else"}]')
+        with pytest.raises(lb.UsageError, match="duplicate key"):
+            lb.load_dispositions(f)
+        f.write_text(json.dumps([self.GOOD_DISP]))
+        assert lb.load_dispositions(f) == [self.GOOD_DISP]
+
     def test_old_launcher_copied_back_fails(self, tmp_path, machine, good):
         """The rehearsal's R5: copying the Bookworm launcher back undoes the
         venv startup. That must not pass."""

@@ -1477,19 +1477,51 @@ def strict_failures(p: dict) -> list[str]:
     return out
 
 
+SHA256_HEX = re.compile(r"^[0-9a-f]{64}$")
+
+
+def _no_duplicate_keys(pairs):
+    keys = [k for k, _ in pairs]
+    dup = sorted({k for k in keys if keys.count(k) > 1})
+    if dup:
+        raise UsageError(f"--dispositions: duplicate key(s) {', '.join(dup)} in one entry")
+    return dict(pairs)
+
+
+def _nonblank(v) -> bool:
+    return isinstance(v, str) and v.strip() != ""
+
+
 def load_dispositions(path: Path | None) -> list[dict]:
     """Reviewed, signed-off differences. Each entry names the target, the
     exact target SHA-256 reviewed (or null for an absent target / recorded
-    symlink), a reason and who decided. A disposition never changes a file."""
+    symlink), a reason and who decided. A disposition never changes a file.
+    Malformed, blank or duplicate entries are refused, never coerced."""
     if path is None:
         return []
-    data = json.loads(Path(path).read_text(encoding="utf-8"))
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"),
+                          object_pairs_hook=_no_duplicate_keys)
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise UsageError(f"--dispositions: cannot read {path}: {exc}")
     if not isinstance(data, list):
         raise UsageError("--dispositions must be a JSON list")
-    for d in data:
-        if not isinstance(d, dict) or not d.get("target") or not str(d.get("reason", "")).strip() \
-                or not str(d.get("by", "")).strip() or "target_sha256" not in d:
-            raise UsageError("each disposition needs target, target_sha256, reason and by")
+    seen: set[str] = set()
+    for i, d in enumerate(data):
+        if not isinstance(d, dict) or set(d) != {"target", "target_sha256", "reason", "by"}:
+            raise UsageError(f"disposition {i}: needs exactly target, target_sha256, reason and by")
+        for k in ("target", "reason", "by"):
+            if not _nonblank(d[k]):
+                raise UsageError(f"disposition {i}: {k} must be a non-blank string")
+        if not os.path.isabs(d["target"]):
+            raise UsageError(f"disposition {i}: target must be an absolute path")
+        sha = d["target_sha256"]
+        if sha is not None and not (isinstance(sha, str) and SHA256_HEX.match(sha)):
+            raise UsageError(f"disposition {i}: target_sha256 must be null or 64 lowercase hex")
+        t = os.path.abspath(d["target"])
+        if t in seen:
+            raise UsageError(f"disposition {i}: duplicate target {t}")
+        seen.add(t)
     return data
 
 
@@ -1498,8 +1530,17 @@ def qualify(p: dict, dispositions: list[dict]) -> dict:
     copy files identical and deploy files equal to the pinned D2, exactly;
     a manual-item difference, a recorded symlink or a live file that D2
     differs from passes only with an explicit disposition of that exact
-    target state. Evidence is not judged."""
+    target state. The archive must have verified and its Git state must
+    have re-applied in the rehearsal: an evidence-only inspection never
+    qualifies. Evidence items are not judged."""
     failures, accepted = [], []
+    if not p.get("verified") or p.get("evidence_only"):
+        failures.append("archive failed verification (evidence only): not a restore source")
+    g = p.get("git")
+    if g is None:
+        failures.append("git rehearsal did not run: the checkout state is unproven")
+    elif not g.get("ok"):
+        failures.append("git rehearsal FAILED: the captured checkout state does not re-apply")
     d = p.get("deploy") or {}
     if not d.get("pinned"):
         failures.append("no approved deploy commit given (--deploy-commit): not a qualification")
@@ -1610,28 +1651,34 @@ def cmd_restore_plan(a) -> int:
     disp = load_dispositions(Path(a.dispositions) if a.dispositions else None)
     p = restore_plan(Path(a.archive), inv, inv_sha, roots, a.evidence_only,
                      a.include_evidence, a.require_sidecar, a.deploy_commit)
-    if a.qualify:
-        p["qualification"] = qualify(p, disp)
+    # Decide every verdict before anything is printed or written, so stdout,
+    # the JSON and the exit code can never disagree.
+    base_ok = p["verified"] and not p.get("evidence_only") and \
+        (p["git"] is None or p["git"]["ok"])
+    strict = strict_failures(p) if a.expect_identical else None
+    q = qualify(p, disp) if a.qualify else None
+    if q is not None:
+        p["qualification"] = q
+    if not base_ok:
+        rc = EXIT_FAIL
+    elif (strict or (q is not None and not q["passed"])):
+        rc = EXIT_DIFF
+    else:
+        rc = EXIT_OK
+    if a.expect_identical:
+        p["strict"] = {"passed": rc == EXIT_OK, "failures": strict or []}
+    p["exit_code"] = rc
     _print_plan(p)
-    if a.qualify:
-        q = p["qualification"]
+    if q is not None:
         for x in q["accepted"]:
             print(f"  disposed: {x['was']} {x['target']} - {x['reason']} ({x['by']})")
         for f in q["failures"]:
             print(f"  NOT QUALIFIED: {f}")
         print("QUALIFIED: restore matches the archive and the approved deploy commit."
-              if q["passed"] else "NOT QUALIFIED.")
+              if q["passed"] and rc == EXIT_OK else "NOT QUALIFIED.")
     if a.json:
         Path(a.json).write_text(json.dumps(p, indent=2) + "\n")
-    if not p["verified"]:
-        return EXIT_FAIL
-    if p["git"] is not None and not p["git"]["ok"]:
-        return EXIT_FAIL
-    if a.expect_identical and strict_failures(p):
-        return EXIT_DIFF
-    if a.qualify and not p["qualification"]["passed"]:
-        return EXIT_DIFF
-    return EXIT_OK
+    return rc
 
 
 # ------------------------------------------------------------------------ cli
