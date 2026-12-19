@@ -45,22 +45,18 @@ Separate Claude session, software only, never touches the lathe PC.
 - Findings: gh apt key 2C61...6059 expired 2026-09-05, kit requires 7F38...3325. Owner chose shop LAN at phase 2
   (kit `desktop` group is fallback only).
 
-## Cloud thread session: WP7 machine qualification preparation (2026-12-18 07:30 UTC)
+## Cloud thread session: WP7 machine qualification preparation (2026-12-18 07:30 UTC, updated 2026-12-19 00:35 UTC)
 
 Separate Claude session (Debian 13 engineering push, work package 7), docs only, never touches the lathe PC.
-- State: review done. **PR #70** @ `3a880ed`, `Reviewed: codex @ 3a880ed` (docs only), ready for review; Jacob merges.
-  Branch `claude/project-thread-kahskm`, folder `docs/migration/qualification/` only. Nothing run on the machine.
-- Verified: all 29 needs-gate heads are ancestors of their gate branch, none of `claude/debug-campaign`.
-  Packets say Z1 = b7a7a1c, queue says d229465: no runtime file differs between them.
-- `~/.latency` (74097 ns) is a running max over a default 25us+1ms run - not a threshold, must not be
-  restored onto Trixie. HAL's `dpll.01.timer-us -200` already assumes latency < 200 us.
-- Waiting on: **Owner** - latency criteria, Z1 commit, downtime window, B5 candidate session (PR #70).
-- To Codex: CODEX REVIEW REQUEST on PR #70 - Z1 deploy block not SHA-pinned (gate-queue Q2); the R2
-  difference classification (regression-evidence §4); the migration-stack to gate-step map (gate-queue §5).
-- To the Gate (lathe): Q5 (Hemisphere Test T4-derived, two records disagree) and Q6 (50.8) are no-motion
-  regenerations that can be settled before the 12-14 / 12-16 sessions.
-- To WP1: your candidate's machine test is gate-queue.md §5 (30.x, 32.x, 21.x, 55.x for comp_contour).
-- To WP3: compare.py gaps for a strict platform mode are in regression-evidence.md §6.
+- State: reopened by Jacob for the runbook gaps. **PR #70** @ `1ccfe3c`, awaiting Codex final review;
+  Jacob authorized the merge once it is clean. Branch `claude/project-thread-kahskm`. Nothing run on the machine.
+- Owner decisions (recorded as PR #70 comments): latency criteria accepted; Z1 = d229465; B5 air-only;
+  two-day window, day 2 cutoff 3 PM local.
+- Since 3a880ed: procedure 3.3 tarball staging for a gitless netinst; offline migration-day order; I4 allows
+  `?? commissioning_state.json`; §1.4 raw restore is fail-closed and now fully decompresses the verified image
+  into a byte counter, re-probes the target identity, then does a bounded write and full readback.
+- To WP6: the VM disposable-disk rerun of §1.4 at `1ccfe3c` (exact STOP lines sent).
+- At integration: GEOS version in R2 provenance; rapid-depth correction on #73 before the B5 packet.
 
 ## Cloud thread session: WP4 backup and restore verification (2026-12-18 06:55 UTC)
 
