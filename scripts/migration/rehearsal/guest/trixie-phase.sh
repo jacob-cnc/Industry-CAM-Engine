@@ -297,7 +297,7 @@ restore-apply)   # restore-apply D2 : 6.1 with R6 (lathe_restore.py, #78), its p
     [ ! -e "$CFG/industry-cam.var" ] || { echo "UNEXPECTED: a file was written before the apply" | tee -a "$out"; bad=1; }
     # (b) interrupted apply: SIGKILL after the 3rd replacement (the module's own test hook), then resume.
     set +e
-    /usr/bin/python3 -I -c 'import os, signal, sys
+    /usr/bin/python3 -I -u -c 'import os, signal, sys
 sys.path.insert(0, "scripts/migration")
 import lathe_restore as r
 def cp(stage, n):
@@ -309,8 +309,12 @@ sys.exit(r.main(sys.argv[1:]))' "$a" --config "$CFG" --home "$H" --deploy-commit
     rc=$?; set -e
     echo "b-killed               exit $rc (SIGKILL = 137) | $(grep -c '^  wrote' "$E/r6-b-killed.txt") file(s) written before the kill" | tee -a "$out"
     [ "$rc" = 137 ] && grep -q '^  wrote' "$E/r6-b-killed.txt" || bad=1
+    echo "journal after the kill: $(ls -1 "$H"/.local/state/lathe-restore/*/ 2>&1 | tr '\n' ' ')" | tee -a "$out"
     step b-resume 0 "resumed from the journal" -- "${R[@]}" "${X[@]}" --apply --dispositions "$E/dispositions.json" --json "$E/r6-apply.json"
     grep -E '^(APPLIED|QUALIFIED|COPY COMPLETE)' "$E/r6-b-resume.txt" | tee -a "$out"
+    total=$(sed -n 's/^Summary: \([0-9]*\) to write.*/\1/p' "$E/r6-a-plan.txt"); n=$(sed -n 's/^APPLIED: \([0-9]*\) file.*/\1/p' "$E/r6-b-resume.txt")
+    echo "resume wrote $n of the plan's $total (so $(( total - n )) were written before the kill)" | tee -a "$out"
+    [ -n "$n" ] && [ -n "$total" ] && [ "$n" -gt 0 ] && [ "$n" -lt "$total" ] || bad=1
     step b-repeat 0 "APPLIED: 0 file(s) written" -- "${R[@]}" "${X[@]}" --apply --dispositions "$E/dispositions.json"
     step b-no-dispositions 3 "COPY COMPLETE, NOT QUALIFIED." -- "${R[@]}" "${X[@]}" --apply
     # Drift after the restore: an edited restored file is refused, nothing written.
