@@ -113,19 +113,154 @@ is found here or at the worst possible moment.
     sync -f disk.img.gz.partial
     gzip -dc disk.img.gz.partial | sudo cmp - "$SOURCE"
     mv -- disk.img.gz.partial disk.img.gz
-    sha256sum disk.img.gz > SHA256SUMS
+    sudo blockdev --getsize64 "$SOURCE" > SOURCE-BYTES
+    sha256sum disk.img.gz SOURCE-BYTES > SHA256SUMS
     sync -f SHA256SUMS
     sha256sum -c SHA256SUMS
     printf 'Verified raw image in %s\n' "$dest"
 )
 ~~~
 
-Require exit 0, the verification message and a subsequent checksum check after safely remounting the external media. A partial image, missing manifest or failed comparison blocks installation. Record the disk IDs, evidence location and commit. Disconnect the backup medium before installing Debian. Use the matching recovery method for the image format.
+Require exit 0, the verification message and a subsequent checksum check after safely remounting the external media. A partial image, missing manifest or failed comparison blocks installation. Record the disk IDs, evidence location and commit. Disconnect the backup medium before installing Debian. `SOURCE-BYTES` is the
+source disk's exact size. Also write `lsblk -bdno SIZE "$SOURCE"` into the
+identity record kept **outside** the image directory: 1.4 requires the two to agree.
 
 On failure, keep motion inhibited and preserve logs separately. With owner
 authorization, boot recovery media, recheck identities and restore the verified
 original whole-disk image to the confirmed internal disk. Recheck boot, network,
 live state and safety controls before any separate return-to-service decision.
+
+### 1.4 Restoring the image (rollback, and the spare-disk rehearsal)
+
+Use the recovery method that matches the image. A Clonezilla image is restored
+with Clonezilla's own disk restore, with its image check enabled, following the
+same guide. A raw-fallback image (`disk.img.gz`, `SOURCE-BYTES`, `SHA256SUMS`) is
+restored with the block below.
+
+Boot the separate Debian live environment. Mount the external medium read-only and
+set `IMAGE_DIR` to the image's directory. Identify `TARGET` by model, serial and
+size, as in 1.3. For a rollback it is the lathe's internal disk; for the timed
+rehearsal that `readiness.md` and `inventory-and-rollback.md` §3 recommend, it is
+a **spare** disk at least as large as `SOURCE-BYTES`. The direction is the reverse
+of 1.3: the external medium is read, `TARGET` is overwritten.
+
+~~~bash
+lsblk -o NAME,TYPE,SIZE,MODEL,SERIAL,MOUNTPOINTS
+swapon --show
+findmnt --mountpoint "${IMAGE_DIR:?}" || findmnt --target "$IMAGE_DIR"
+~~~
+
+After the owner confirms the exact target disk, run from a local terminal in Bash.
+Set `EXPECT_BYTES` to the source disk size recorded in the phase 1 identity record
+(`lsblk -bdno SIZE` of the source, kept outside the image directory). The block
+writes nothing until every probe has run successfully and passed: target inventory,
+active swap, then mounts (a swap partition shows as `[SWAP]` in lsblk, so swap is
+checked first to stop on the right message), a read-only image medium that is not
+on the target, a manifest of exactly the two expected entries that both verify,
+`SOURCE-BYTES` equal to the recorded size, and a **full decompression preflight**:
+the verified image is decompressed into a byte counter and must yield exactly
+`SOURCE-BYTES` bytes with no gzip error. A checksum only proves the file is the one
+that was written; the preflight proves it decompresses to the right length before
+`TARGET` is opened. `gzip --list` is not used, because it misreports multi-member
+files and sizes past 4 GiB. After that long pass the target is probed again and
+must be the same disk (name, model, serial, size), still unmounted, with no swap.
+Each probe's output is collected by an assignment, so a failing `lsblk`, `swapon`
+or `findmnt` stops the block (`set -e`) instead of reading as "nothing found".
+
+~~~bash
+(
+    set -euo pipefail
+    : "${TARGET:?verified whole disk to overwrite}" "${IMAGE_DIR:?verified image directory}"
+    : "${EXPECT_BYTES:?source disk size in bytes from the phase 1 identity record}"
+    sudo -v
+    probe_target() {    # every probe by assignment: a failing probe stops the block
+        [[ -b "$TARGET" ]] || { echo "TARGET IS NOT A BLOCK DEVICE - STOP"; exit 1; }
+        ttype=$(lsblk -dnro TYPE "$TARGET")
+        [[ "$ttype" == disk ]] || { echo "TARGET IS NOT A WHOLE DISK - STOP"; exit 1; }
+        tid=$(lsblk -dnro NAME,MODEL,SERIAL,SIZE "$TARGET")
+        tdevs=$(lsblk -nrpo NAME "$TARGET")
+        [[ -n "$tdevs" ]] || { echo "EMPTY TARGET INVENTORY - STOP"; exit 1; }
+        swaps=$(swapon --show=NAME --noheadings --raw)
+        while IFS= read -r d; do
+            while IFS= read -r s; do
+                if [[ -n "$s" && "$s" == "$d" ]]; then echo "TARGET HAS ACTIVE SWAP ($s) - STOP"; exit 1; fi
+            done <<< "$swaps"
+        done <<< "$tdevs"
+        tmounts=$(lsblk -nro MOUNTPOINTS "$TARGET")
+        [[ -z "${tmounts//[[:space:]]/}" ]] || { echo "TARGET HAS MOUNTED FILESYSTEMS - STOP"; exit 1; }
+        tbytes=$(sudo blockdev --getsize64 "$TARGET")
+        [[ "$tbytes" =~ ^[0-9]+$ ]] || { echo "TARGET SIZE UNREADABLE - STOP"; exit 1; }
+    }
+    # 1. Target, and the image medium: mounted read-only, not on the target.
+    probe_target
+    tid0=$tid
+    isrc=$(findmnt -nro SOURCE --target "$IMAGE_DIR")
+    iopts=$(findmnt -nro OPTIONS --target "$IMAGE_DIR")
+    [[ ",$iopts," == *,ro,* ]] || { echo "IMAGE MEDIUM IS NOT MOUNTED READ-ONLY - STOP"; exit 1; }
+    while IFS= read -r d; do
+        if [[ "$d" == "$isrc" ]]; then echo "IMAGE IS ON THE TARGET - STOP"; exit 1; fi
+    done <<< "$tdevs"
+    # 2. Manifest: exactly the two expected entries, both verified.
+    cd "$IMAGE_DIR"
+    manifest=$(<SHA256SUMS)
+    nlines=$(wc -l < SHA256SUMS)
+    [[ "$nlines" -eq 2 ]] || { echo "SHA256SUMS MUST HOLD EXACTLY 2 LINES - STOP"; exit 1; }
+    seen=""
+    while IFS= read -r line; do
+        [[ "$line" =~ ^[0-9a-f]{64}\ \ (disk\.img\.gz|SOURCE-BYTES)$ ]] || { echo "UNEXPECTED SHA256SUMS LINE - STOP"; exit 1; }
+        seen="$seen ${BASH_REMATCH[1]}"
+    done <<< "$manifest"
+    [[ "$seen" == " disk.img.gz SOURCE-BYTES" || "$seen" == " SOURCE-BYTES disk.img.gz" ]] || { echo "SHA256SUMS ENTRIES WRONG - STOP"; exit 1; }
+    sha256sum --strict -c SHA256SUMS
+    # 3. Size: positive, equal to the external record, and the target is big enough.
+    bytes=$(<SOURCE-BYTES)
+    [[ "$bytes" =~ ^[1-9][0-9]*$ ]] || { echo "SOURCE-BYTES NOT A POSITIVE INTEGER - STOP"; exit 1; }
+    [[ "$bytes" == "$EXPECT_BYTES" ]] || { echo "SOURCE-BYTES $bytes != recorded $EXPECT_BYTES - STOP"; exit 1; }
+    (( tbytes >= bytes )) || { echo "TARGET SMALLER THAN IMAGE - STOP"; exit 1; }
+    # 4. Full decompression into a byte counter, before TARGET is opened for write.
+    #    gzip --list cannot be trusted here (multi-member, sizes mod 2^32).
+    echo "PREFLIGHT decompress start $(date -Is)"
+    if ! n=$(gzip -dc disk.img.gz | wc -c); then echo "IMAGE DOES NOT DECOMPRESS CLEANLY - STOP"; exit 1; fi
+    [[ "$n" =~ ^[0-9]+$ && "$n" == "$bytes" && "$n" == "$EXPECT_BYTES" ]] || { echo "IMAGE DECOMPRESSES TO $n BYTES, NOT $bytes - STOP"; exit 1; }
+    echo "PREFLIGHT decompress end $(date -Is): $n bytes"
+    # 5. After that long pass: same disk, still nothing mounted, no swap.
+    probe_target
+    [[ "$tid" == "$tid0" ]] || { echo "TARGET IDENTITY CHANGED ($tid0 -> $tid) - STOP"; exit 1; }
+    (( tbytes >= bytes )) || { echo "TARGET SMALLER THAN IMAGE - STOP"; exit 1; }
+    # 6. Write at most $bytes, flush, then compare the whole stream with exactly $bytes of the target.
+    echo "WRITE start $(date -Is): $bytes bytes to $TARGET"
+    gzip -dc disk.img.gz | sudo dd of="$TARGET" bs=64M iflag=fullblock,count_bytes count="$bytes" conv=fsync status=progress
+    sync
+    gzip -dc disk.img.gz | cmp - <(sudo head -c "$bytes" -- "$TARGET")
+    printf 'Restored and compared %s bytes to %s at %s\n' "$bytes" "$TARGET" "$(date -Is)"
+)
+~~~
+
+Require exit 0 and the final message. Any other ending is a refusal; each refusal
+names its reason on a line ending `- STOP`, except a failing probe command, which
+stops on that command's own error. Expected stops for a bad image, all before
+anything is written:
+
+| Image fault (manifest regenerated, sizes unchanged) | Stop message |
+|---|---|
+| Valid gzip, one byte short | `IMAGE DECOMPRESSES TO <n> BYTES, NOT <bytes> - STOP` |
+| Valid gzip, one byte long (extra member) | `IMAGE DECOMPRESSES TO <n> BYTES, NOT <bytes> - STOP` |
+| Truncated `.gz` | `IMAGE DOES NOT DECOMPRESS CLEANLY - STOP` |
+| One byte corrupted | `IMAGE DOES NOT DECOMPRESS CLEANLY - STOP` (a CRC or data error), or the length message if gzip reaches its end with a different length |
+| Manifest not regenerated | `sha256sum` reports `FAILED` and the block stops |
+
+`dd` still writes at most `SOURCE-BYTES` (`count_bytes`), and the readback compares
+the whole stream with exactly `SOURCE-BYTES` of the target, so a larger spare
+disk's trailing bytes are never compared. These stay as the second line of defence
+if the medium changes between the preflight and the write. `dd` writes to a block
+device here, so `conv=fsync` is valid, unlike the pipe case in
+`../context/machine-facts.md` §9. Record the `PREFLIGHT` start and end times and the
+`WRITE start` and final times separately: on the spare disk they are the measured
+restore time the two-day window needs, and the preflight is part of it.
+
+Then remove the live medium, boot the restored disk and run the checks in
+`qualification/inventory-and-rollback.md` §3. Return to service stays a separate,
+written owner decision.
 
 ---
 
@@ -154,7 +289,62 @@ Do **not** add any third-party apt source during the install.
 
 ## Phase 3 — Real-time kernel and boot arguments
 
+### Migration-day order (offline) · the one path from here on
+
+On migration day the controller is rebuilt **from the offline kit**
+([offline-kit.md](offline-kit.md)), not from the network. This list is the order;
+the subsections below hold each step's detail and checks. The `apt` commands in
+3.1, 4 and 5 are marked **online alternative** and are **not run** on the day:
+the kit apply in step 3 performs those installs, and their checks still apply.
+
+1. **Phase 2** install, as written.
+2. **3.3 · stage the checkout** from the verified D2 tarball (digest checked, path
+   new). Run nothing from it yet except step 3.
+3. **Kit simulate, then apply**: `install-offline.sh --kit … --expect-root …`, then the
+   same with `--apply`, as in [offline-kit.md](offline-kit.md). The default groups
+   (`core`, `third-party`) install the RT kernel metapackage and headers, LinuxCNC
+   2.9.10 and `-dev`, `build-essential`, `mesaflash`, Python 3.13, `python3-pip`,
+   PyQt5 and venv, fonts and GL libraries, `openssh-server`, `git`,
+   `ca-certificates`, `gnupg`, `sqv`, the tuning script's tools (`iproute2`,
+   `procps`, `util-linux`), Chrome and `gh`, with Recommends. They also place the
+   LinuxCNC pin, the three third-party keyrings and their `.sources` **for later
+   online use only**; the apply itself reads only the kit. It does not touch GRUB,
+   choose the boot kernel, enable services or build the venv. Opt-in groups
+   (`--groups core,third-party,…`): `firmware` (Realtek NIC, Intel graphics,
+   microcode) if the netinst left the NIC or display without firmware;
+   `linuxcnc-docs`; `desktop` only if the netinst was done without a network. The
+   latency protocol uses LinuxCNC's own tools, so `latency-tools` is not needed.
+   An interrupted apply is recovered only with `--recover --apply`.
+4. **3.3 · git checks** right after the apply: HEAD = D2, clean status, `fsck`.
+5. **3.1 checks** (no install): `apt-mark showhold` empty;
+   `dpkg-query -W linux-image-rt-amd64 linux-headers-rt-amd64` installed.
+6. **3.2** boot arguments.
+7. **3.3 · network roles and tuning unit**, as written, with LinuxCNC stopped.
+8. **Reboot**, then confirm the RT kernel is what booted by default: `uname -r`
+   matches `6.12.*+deb13-rt-amd64` and `/proc/cmdline` carries the 3.2 arguments
+   (7.1). If not, stop and fix the GRUB default before anything else. Then **3.4**
+   display.
+9. **Phase 4 checks** (no install): the keyring fingerprint
+   (`gpg --show-keys --with-fingerprint /etc/apt/keyrings/linuxcnc-archive-2025.gpg`),
+   `apt-cache policy linuxcnc-uspace` shows the pin, the `dpkg-query` and import
+   **Check** block; then **Rebuild the realtime component** (`halcompile`, from the
+   kit's `build-essential`).
+10. **Phase 5 non-package items**: restore the bitfile, `IO_Map_from_mesact` and the
+    hygiene files; record the font versions the kit installed. **SSH:** the new
+    install has **fresh host keys** (owner decision on #72): read the new
+    fingerprints at the console (`ssh-keygen -lf` on each
+    `/etc/ssh/ssh_host_*_key.pub`), record them, and only then update clients;
+    host-key checking stays on.
+11. **Phase 6**: 6.1 restore, 6.2 venv **from the kit** (the `--wheelhouse` and
+    `--hashes` form of `build-venv.sh`), 6.3 `verify.sh`, 6.4 suite.
+12. **Phase 7**, then **phase 8**.
+
+Online alternatives exist only for an online rebuild, such as a later reinstall
+with the shop LAN trusted. Do not mix the two paths on one install.
+
 ### 3.1 The metapackage, not a versioned image
+
+**Online alternative, not run on migration day** (kit step 3 installs these):
 
 ~~~sh
 sudo apt update
@@ -184,7 +374,78 @@ mill's EliteDesk. Reason and evidence: [machine-state.md](machine-state.md).
 
 ### 3.3 Stage the checkout and restore the two network roles
 
-Install git, ca-certificates, gnupg, iproute2, procps and util-linux. Restore the reviewed source from the offline copy into `~/linuxcnc/configs/industry-cam`. From that directory verify `git rev-parse HEAD` equals D2 and `git status --porcelain` is empty. Confirm the service, script, component and reviewed Python lock are available. Stop if anything differs.
+**A fresh Debian 13 netinst has no `git`** (it has `python3` and `sqv`; WP6
+rehearsal, `rehearsal.md` R2). `git` arrives with the offline kit, and the kit
+installer runs from the checkout. So the checkout is staged as a verified tarball
+first, and the `git` checks run immediately after the kit is installed. See
+[offline-kit.md](offline-kit.md) for the kit itself.
+
+**Before migration day, on a trusted networked machine** (phase 0, not the lathe).
+Build the tarball from a clean clone at D2, never from the live checkout: the live
+directory carries a modified `tool.tbl` and untracked files, which come back from
+the phase 1 archive instead.
+
+~~~bash
+(
+    set -euo pipefail
+    : "${D2:?full 40-character deployment SHA}" "${OUT:?output directory}"
+    [[ "$D2" =~ ^[0-9a-f]{40}$ ]] || exit 1
+    stage=$(mktemp -d)
+    git clone --no-checkout https://github.com/jacob-cnc/Industry-CAM-Engine "$stage/industry-cam"
+    git -C "$stage/industry-cam" checkout --detach "$D2"
+    head=$(git -C "$stage/industry-cam" rev-parse HEAD)
+    [[ "$head" == "$D2" ]] || { echo "CLONE HEAD $head != D2 - STOP"; exit 1; }
+    st=$(git -C "$stage/industry-cam" status --porcelain --untracked-files=all)
+    [[ -z "$st" ]] || { echo "CLONE NOT CLEAN - STOP"; printf '%s\n' "$st"; exit 1; }
+    git -C "$stage/industry-cam" fsck --full --no-dangling
+    tar -C "$stage" -czf "$OUT/industry-cam-$D2.tar.gz" industry-cam
+    (cd "$OUT" && sha256sum "industry-cam-$D2.tar.gz")
+)
+~~~
+
+Record the printed SHA-256 out of band, next to D2 and the kit's root digest, in
+the readiness sign-off record. Copy the tarball to the kit medium. The recorded
+digest, not the medium, is what authenticates it.
+
+**On the new install, as jacob, LinuxCNC not installed yet:**
+
+~~~bash
+(
+    set -euo pipefail
+    : "${D2:?}" "${TARBALL:?path on the kit medium}" "${TARBALL_SHA256:?recorded digest}"
+    dest="$HOME/linuxcnc/configs/industry-cam"
+    test ! -e "$dest" && test ! -L "$dest" || { echo "CHECKOUT PATH EXISTS - STOP"; exit 1; }
+    echo "$TARBALL_SHA256  $TARBALL" | sha256sum -c -
+    mkdir -p "$HOME/linuxcnc/configs"
+    tar -C "$HOME/linuxcnc/configs" -xzf "$TARBALL"
+)
+~~~
+
+Until `git` exists, that digest is the only thing that authenticates the checkout,
+and therefore the kit installer inside it. Run nothing else from the checkout
+before the kit. Next, install the kit from the checkout exactly as
+[offline-kit.md](offline-kit.md) gives it (`install-offline.sh` simulate, then
+`--apply`, against the recorded root digest). In this offline flow that one apply
+also performs the package installs that 3.1, 4 and 5 show as online `apt` commands;
+a single ordered offline runbook is still open (`rehearsal.md` R3).
+
+**Immediately after the kit apply passes**, before anything else uses the checkout:
+
+~~~bash
+(
+    set -euo pipefail
+    cd "$HOME/linuxcnc/configs/industry-cam"
+    head=$(git rev-parse HEAD)
+    [[ "$head" == "${D2:?}" ]] || { echo "HEAD $head != D2 - STOP"; exit 1; }
+    st=$(git status --porcelain --untracked-files=all)
+    [[ -z "$st" ]] || { echo "CHECKOUT NOT CLEAN - STOP"; printf '%s\n' "$st"; exit 1; }
+    git fsck --full --no-dangling
+    echo "OK: checkout at $D2, clean, objects intact"
+)
+~~~
+
+Stop if anything differs. Then confirm the service, script, component and reviewed
+Python lock are present in the checkout.
 
 Follow the [profile restoration and route checks](network.md) with LinuxCNC stopped. Resolve stale or duplicate profiles before enabling the tuning service.
 
@@ -238,7 +499,10 @@ Sequoia (`sqv`), which rejects DSA and SHA-1 outright, so copying the old key
 forward cannot work — apt fails `NO_PUBKEY E43B5A8E78CC2927`.
 
 Use the key and pin files already vendored, verified and digest-published in the
-mill repository (`commissioning/pc/files/`), rather than re-deriving them:
+mill repository (`commissioning/pc/files/`), rather than re-deriving them.
+**Online alternative, not run on migration day:** the kit apply installs the same
+key, pin and sources and LinuxCNC itself; on the day run only the fingerprint check
+and the **Check** block below.
 
 ~~~sh
 sudo install -d -m 0755 /etc/apt/keyrings
@@ -312,6 +576,8 @@ the INI, so the module is loaded only when the owner enables them.
 ---
 
 ## Phase 5 — Mesa tools, fonts, desktop
+
+**Online alternative, not run on migration day** (kit step 3 installs these):
 
 ~~~sh
 sudo apt install mesaflash    # NOT mesact - dropped, D4
