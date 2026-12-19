@@ -61,7 +61,7 @@ Separate Claude session (Debian 13 engineering push, work package 7), docs only,
 ## Cloud thread session: WP4 backup and restore verification (2026-12-18 06:55 UTC)
 
 Separate Claude session, software only, never touches the lathe PC.
-- State: review. **Draft PR #72** @ `f0f4c78` (`claude/project-thread-6zc7pi`, base `main` b8b5381), software-only.
+- State: review. **Draft PR #72** @ `c8c3934` (`claude/project-thread-6zc7pi`, base `main` b8b5381), software-only.
 - Delivers: `lathe-inventory.json` (reviewed mandatory/conditional/optional list), `lathe_backup.py`
   (`capture` / `verify` / `restore-plan`, stdlib, `/usr/bin/python3 -I`), capture script wired to it,
   `docs/migration/backup.md`. 80 synthetic-fixture tests pass on 3.11 and 3.13, incl. the shell script end to end.
@@ -82,7 +82,10 @@ Separate Claude session, software only, never touches the lathe PC.
   decided by destination (aliasing extras and duplicate destinations refused), and there are two outcomes:
   `--expect-identical` (strict) and `--qualify --dispositions` (phase 6.1). 117 tests pass on 3.11/3.13.
 - To WP6: the rehearsal's restore-plan call now needs `--deploy-commit` (sent). To WP3: subset count now 117 (sent).
-- Waiting on: Codex re-review of f0f4c78, owner review of PR #72. R6 (restore-apply tool) stays a separate PR.
+- Codex re-review 7857332318 addressed in `c8c3934`: qualification requires a verified archive and a passing Git
+  rehearsal (evidence-only never qualifies); one verdict for stdout/JSON/exit; strict disposition parsing. 137 tests.
+- R6 restore-apply (separate PR on #72): asked for by Codex review; awaiting Jacob's confirmation in the project thread.
+- Waiting on: Debian evidence for 137 (WP3), Jacob's R6 go, owner review of PR #72.
 
 ## Cloud thread session: WP3 permanent dual-platform CI (2026-12-18 07:25 UTC)
 
