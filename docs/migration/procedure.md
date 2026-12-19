@@ -154,11 +154,18 @@ After the owner confirms the exact target disk, run from a local terminal in Bas
 Set `EXPECT_BYTES` to the source disk size recorded in the phase 1 identity record
 (`lsblk -bdno SIZE` of the source, kept outside the image directory). The block
 writes nothing until every probe has run successfully and passed: target inventory,
-mounts, swap, a read-only image medium that is not on the target, a manifest of
-exactly the two expected entries that both verify, and `SOURCE-BYTES` equal to the
-recorded size. Each probe's output is collected by an assignment, so a failing
-`lsblk`, `swapon` or `findmnt` stops the block (`set -e`) instead of reading as
-"nothing found".
+active swap, then mounts (a swap partition shows as `[SWAP]` in lsblk, so swap is
+checked first to stop on the right message), a read-only image medium that is not
+on the target, a manifest of exactly the two expected entries that both verify,
+`SOURCE-BYTES` equal to the recorded size, and a **full decompression preflight**:
+the verified image is decompressed into a byte counter and must yield exactly
+`SOURCE-BYTES` bytes with no gzip error. A checksum only proves the file is the one
+that was written; the preflight proves it decompresses to the right length before
+`TARGET` is opened. `gzip --list` is not used, because it misreports multi-member
+files and sizes past 4 GiB. After that long pass the target is probed again and
+must be the same disk (name, model, serial, size), still unmounted, with no swap.
+Each probe's output is collected by an assignment, so a failing `lsblk`, `swapon`
+or `findmnt` stops the block (`set -e`) instead of reading as "nothing found".
 
 ~~~bash
 (
@@ -166,28 +173,34 @@ recorded size. Each probe's output is collected by an assignment, so a failing
     : "${TARGET:?verified whole disk to overwrite}" "${IMAGE_DIR:?verified image directory}"
     : "${EXPECT_BYTES:?source disk size in bytes from the phase 1 identity record}"
     sudo -v
-    # 1. Target: a whole disk, inventoried, nothing mounted, no active swap.
-    [[ -b "$TARGET" ]] || { echo "TARGET IS NOT A BLOCK DEVICE - STOP"; exit 1; }
-    ttype=$(lsblk -dnro TYPE "$TARGET")
-    [[ "$ttype" == disk ]] || { echo "TARGET IS NOT A WHOLE DISK - STOP"; exit 1; }
-    tdevs=$(lsblk -nrpo NAME "$TARGET")
-    [[ -n "$tdevs" ]] || { echo "EMPTY TARGET INVENTORY - STOP"; exit 1; }
-    tmounts=$(lsblk -nro MOUNTPOINTS "$TARGET")
-    [[ -z "${tmounts//[[:space:]]/}" ]] || { echo "TARGET HAS MOUNTED FILESYSTEMS - STOP"; exit 1; }
-    swaps=$(swapon --show=NAME --noheadings --raw)
-    while IFS= read -r d; do
-        while IFS= read -r s; do
-            [[ -n "$s" && "$s" == "$d" ]] && { echo "TARGET HAS ACTIVE SWAP ($s) - STOP"; exit 1; }
-        done <<< "$swaps"
-    done <<< "$tdevs"
-    # 2. Image medium: mounted read-only, and not on the target.
+    probe_target() {    # every probe by assignment: a failing probe stops the block
+        [[ -b "$TARGET" ]] || { echo "TARGET IS NOT A BLOCK DEVICE - STOP"; exit 1; }
+        ttype=$(lsblk -dnro TYPE "$TARGET")
+        [[ "$ttype" == disk ]] || { echo "TARGET IS NOT A WHOLE DISK - STOP"; exit 1; }
+        tid=$(lsblk -dnro NAME,MODEL,SERIAL,SIZE "$TARGET")
+        tdevs=$(lsblk -nrpo NAME "$TARGET")
+        [[ -n "$tdevs" ]] || { echo "EMPTY TARGET INVENTORY - STOP"; exit 1; }
+        swaps=$(swapon --show=NAME --noheadings --raw)
+        while IFS= read -r d; do
+            while IFS= read -r s; do
+                if [[ -n "$s" && "$s" == "$d" ]]; then echo "TARGET HAS ACTIVE SWAP ($s) - STOP"; exit 1; fi
+            done <<< "$swaps"
+        done <<< "$tdevs"
+        tmounts=$(lsblk -nro MOUNTPOINTS "$TARGET")
+        [[ -z "${tmounts//[[:space:]]/}" ]] || { echo "TARGET HAS MOUNTED FILESYSTEMS - STOP"; exit 1; }
+        tbytes=$(sudo blockdev --getsize64 "$TARGET")
+        [[ "$tbytes" =~ ^[0-9]+$ ]] || { echo "TARGET SIZE UNREADABLE - STOP"; exit 1; }
+    }
+    # 1. Target, and the image medium: mounted read-only, not on the target.
+    probe_target
+    tid0=$tid
     isrc=$(findmnt -nro SOURCE --target "$IMAGE_DIR")
     iopts=$(findmnt -nro OPTIONS --target "$IMAGE_DIR")
     [[ ",$iopts," == *,ro,* ]] || { echo "IMAGE MEDIUM IS NOT MOUNTED READ-ONLY - STOP"; exit 1; }
     while IFS= read -r d; do
-        [[ "$d" == "$isrc" ]] && { echo "IMAGE IS ON THE TARGET - STOP"; exit 1; }
+        if [[ "$d" == "$isrc" ]]; then echo "IMAGE IS ON THE TARGET - STOP"; exit 1; fi
     done <<< "$tdevs"
-    # 3. Manifest: exactly the two expected entries, both verified.
+    # 2. Manifest: exactly the two expected entries, both verified.
     cd "$IMAGE_DIR"
     manifest=$(<SHA256SUMS)
     nlines=$(wc -l < SHA256SUMS)
@@ -199,14 +212,23 @@ recorded size. Each probe's output is collected by an assignment, so a failing
     done <<< "$manifest"
     [[ "$seen" == " disk.img.gz SOURCE-BYTES" || "$seen" == " SOURCE-BYTES disk.img.gz" ]] || { echo "SHA256SUMS ENTRIES WRONG - STOP"; exit 1; }
     sha256sum --strict -c SHA256SUMS
-    # 4. Size: a positive integer equal to the recorded source size, and the target is big enough.
+    # 3. Size: positive, equal to the external record, and the target is big enough.
     bytes=$(<SOURCE-BYTES)
     [[ "$bytes" =~ ^[1-9][0-9]*$ ]] || { echo "SOURCE-BYTES NOT A POSITIVE INTEGER - STOP"; exit 1; }
     [[ "$bytes" == "$EXPECT_BYTES" ]] || { echo "SOURCE-BYTES $bytes != recorded $EXPECT_BYTES - STOP"; exit 1; }
-    tbytes=$(sudo blockdev --getsize64 "$TARGET")
-    [[ "$tbytes" =~ ^[0-9]+$ ]] && (( tbytes >= bytes )) || { echo "TARGET SMALLER THAN IMAGE - STOP"; exit 1; }
-    # 5. Write at most $bytes, then compare the whole stream with exactly $bytes of the target.
-    echo "WRITING $bytes bytes to $TARGET at $(date -Is)"
+    (( tbytes >= bytes )) || { echo "TARGET SMALLER THAN IMAGE - STOP"; exit 1; }
+    # 4. Full decompression into a byte counter, before TARGET is opened for write.
+    #    gzip --list cannot be trusted here (multi-member, sizes mod 2^32).
+    echo "PREFLIGHT decompress start $(date -Is)"
+    if ! n=$(gzip -dc disk.img.gz | wc -c); then echo "IMAGE DOES NOT DECOMPRESS CLEANLY - STOP"; exit 1; fi
+    [[ "$n" =~ ^[0-9]+$ && "$n" == "$bytes" && "$n" == "$EXPECT_BYTES" ]] || { echo "IMAGE DECOMPRESSES TO $n BYTES, NOT $bytes - STOP"; exit 1; }
+    echo "PREFLIGHT decompress end $(date -Is): $n bytes"
+    # 5. After that long pass: same disk, still nothing mounted, no swap.
+    probe_target
+    [[ "$tid" == "$tid0" ]] || { echo "TARGET IDENTITY CHANGED ($tid0 -> $tid) - STOP"; exit 1; }
+    (( tbytes >= bytes )) || { echo "TARGET SMALLER THAN IMAGE - STOP"; exit 1; }
+    # 6. Write at most $bytes, flush, then compare the whole stream with exactly $bytes of the target.
+    echo "WRITE start $(date -Is): $bytes bytes to $TARGET"
     gzip -dc disk.img.gz | sudo dd of="$TARGET" bs=64M iflag=fullblock,count_bytes count="$bytes" conv=fsync status=progress
     sync
     gzip -dc disk.img.gz | cmp - <(sudo head -c "$bytes" -- "$TARGET")
@@ -214,14 +236,27 @@ recorded size. Each probe's output is collected by an assignment, so a failing
 )
 ~~~
 
-Require exit 0 and the final message. `dd` writes at most `SOURCE-BYTES`
-(`count_bytes`), so a longer stream cannot write past the image's extent: `gzip`
-is cut off and `pipefail` fails the block. A shorter stream fails the comparison,
-which reads the whole stream against exactly `SOURCE-BYTES` of the target, so a
-larger spare disk's trailing bytes are never compared. `dd` writes to a block
+Require exit 0 and the final message. Any other ending is a refusal; each refusal
+names its reason on a line ending `- STOP`, except a failing probe command, which
+stops on that command's own error. Expected stops for a bad image, all before
+anything is written:
+
+| Image fault (manifest regenerated, sizes unchanged) | Stop message |
+|---|---|
+| Valid gzip, one byte short | `IMAGE DECOMPRESSES TO <n> BYTES, NOT <bytes> - STOP` |
+| Valid gzip, one byte long (extra member) | `IMAGE DECOMPRESSES TO <n> BYTES, NOT <bytes> - STOP` |
+| Truncated `.gz` | `IMAGE DOES NOT DECOMPRESS CLEANLY - STOP` |
+| One byte corrupted | `IMAGE DOES NOT DECOMPRESS CLEANLY - STOP` (a CRC or data error), or the length message if gzip reaches its end with a different length |
+| Manifest not regenerated | `sha256sum` reports `FAILED` and the block stops |
+
+`dd` still writes at most `SOURCE-BYTES` (`count_bytes`), and the readback compares
+the whole stream with exactly `SOURCE-BYTES` of the target, so a larger spare
+disk's trailing bytes are never compared. These stay as the second line of defence
+if the medium changes between the preflight and the write. `dd` writes to a block
 device here, so `conv=fsync` is valid, unlike the pipe case in
-`../context/machine-facts.md` §9. The two printed times are the measured restore
-time the two-day window needs, when the target is the spare disk.
+`../context/machine-facts.md` §9. Record the `PREFLIGHT` start and end times and the
+`WRITE start` and final times separately: on the spare disk they are the measured
+restore time the two-day window needs, and the preflight is part of it.
 
 Then remove the live medium, boot the restored disk and run the checks in
 `qualification/inventory-and-rollback.md` §3. Return to service stays a separate,
