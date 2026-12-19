@@ -311,7 +311,7 @@ sys.exit(r.main(sys.argv[1:]))' "$a" --config "$CFG" --home "$H" --deploy-commit
     [ "$rc" = 137 ] && grep -q '^  wrote' "$E/r6-b-killed.txt" || bad=1
     step b-resume 0 "resumed from the journal" -- "${R[@]}" "${X[@]}" --apply --dispositions "$E/dispositions.json" --json "$E/r6-apply.json"
     grep -E '^(APPLIED|QUALIFIED|COPY COMPLETE)' "$E/r6-b-resume.txt" | tee -a "$out"
-    step b-repeat 0 "APPLIED: 0 file(s) written." -- "${R[@]}" "${X[@]}" --apply --dispositions "$E/dispositions.json"
+    step b-repeat 0 "APPLIED: 0 file(s) written" -- "${R[@]}" "${X[@]}" --apply --dispositions "$E/dispositions.json"
     step b-no-dispositions 3 "COPY COMPLETE, NOT QUALIFIED." -- "${R[@]}" "${X[@]}" --apply
     # Drift after the restore: an edited restored file is refused, nothing written.
     f="$CFG/industry-cam.var"; cp -p "$f" /tmp/var.good; echo "5999 1.0" >> "$f"
