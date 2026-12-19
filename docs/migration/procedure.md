@@ -266,18 +266,29 @@ the kit apply in step 3 performs those installs, and their checks still apply.
 2. **3.3 · stage the checkout** from the verified D2 tarball (digest checked, path
    new). Run nothing from it yet except step 3.
 3. **Kit simulate, then apply**: `install-offline.sh --kit … --expect-root …`, then the
-   same with `--apply`, as in [offline-kit.md](offline-kit.md). It installs the RT
-   kernel metapackage and headers, LinuxCNC 2.9.10 and `-dev`, `build-essential`,
-   `mesaflash`, Python 3.13, PyQt5 and venv, fonts and GL libraries,
-   `openssh-server`, `git`, the tuning script's tools, Chrome and `gh`, plus the
-   LinuxCNC pin, the three third-party keyrings and their `.sources`. An
-   interrupted apply is recovered only with `--recover --apply`.
+   same with `--apply`, as in [offline-kit.md](offline-kit.md). The default groups
+   (`core`, `third-party`) install the RT kernel metapackage and headers, LinuxCNC
+   2.9.10 and `-dev`, `build-essential`, `mesaflash`, Python 3.13, `python3-pip`,
+   PyQt5 and venv, fonts and GL libraries, `openssh-server`, `git`,
+   `ca-certificates`, `gnupg`, `sqv`, the tuning script's tools (`iproute2`,
+   `procps`, `util-linux`), Chrome and `gh`, with Recommends. They also place the
+   LinuxCNC pin, the three third-party keyrings and their `.sources` **for later
+   online use only**; the apply itself reads only the kit. It does not touch GRUB,
+   choose the boot kernel, enable services or build the venv. Opt-in groups
+   (`--groups core,third-party,…`): `firmware` (Realtek NIC, Intel graphics,
+   microcode) if the netinst left the NIC or display without firmware;
+   `linuxcnc-docs`; `desktop` only if the netinst was done without a network. The
+   latency protocol uses LinuxCNC's own tools, so `latency-tools` is not needed.
+   An interrupted apply is recovered only with `--recover --apply`.
 4. **3.3 · git checks** right after the apply: HEAD = D2, clean status, `fsck`.
 5. **3.1 checks** (no install): `apt-mark showhold` empty;
    `dpkg-query -W linux-image-rt-amd64 linux-headers-rt-amd64` installed.
 6. **3.2** boot arguments.
 7. **3.3 · network roles and tuning unit**, as written, with LinuxCNC stopped.
-8. **Reboot**, then **3.4** display, and `uname -r` / `/proc/cmdline` (7.1).
+8. **Reboot**, then confirm the RT kernel is what booted by default: `uname -r`
+   matches `6.12.*+deb13-rt-amd64` and `/proc/cmdline` carries the 3.2 arguments
+   (7.1). If not, stop and fix the GRUB default before anything else. Then **3.4**
+   display.
 9. **Phase 4 checks** (no install): the keyring fingerprint
    (`gpg --show-keys --with-fingerprint /etc/apt/keyrings/linuxcnc-archive-2025.gpg`),
    `apt-cache policy linuxcnc-uspace` shows the pin, the `dpkg-query` and import
