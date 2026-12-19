@@ -242,28 +242,81 @@ capture-extract)   # verify the capture off its medium and extract it (the netwo
     tar -xzf "$a" -C "$H/restore-work"
     ;;
 
-restore-verify)   # 6.1: the initial dry-run plan against the new system
-    cd "$CFG"
+restore-verify)   # restore-verify D2 : 6.1, the initial no-write plan against the new system, pinned to D2
+    d2=${1:?}; cd "$CFG"
     a=$(ls "$EXT"/capture/lathe-state-*.tar.gz | grep -v INCOMPLETE | head -1)
     /usr/bin/python3 -I scripts/migration/lathe_backup.py restore-plan "$a" --require-sidecar \
-        --config "$CFG" --home "$H" --json "$E/restore-plan-before.json" > "$E/restore-plan-before.txt" 2>&1 || true
+        --config "$CFG" --home "$H" --system-root / --deploy-commit "$d2" \
+        --json "$E/restore-plan-before.json" > "$E/restore-plan-before.txt" 2>&1 || true
     sed -n '/^Summary/,$p' "$E/restore-plan-before.txt"
     ;;
 
-restore-apply)
-    cd "$CFG"
+restore-apply)   # restore-apply D2 : 6.1 copy (rehearsal helper until R6), then the qualification verdict
+    d2=${1:?}; cd "$CFG"
+    a=$(ls "$EXT"/capture/lathe-state-*.tar.gz | grep -v INCOMPLETE | head -1)
     root=$(ls -d "$H"/restore-work/lathe-state-*/ | head -1)
     /usr/bin/python3 -I "$H/rehearsal/guest/restore_apply.py" "$E/restore-plan-before.json" "$root" "$CFG" \
         "$E/restore-applied.json" 2>&1 | tee "$E/restore-apply.txt"
+    RP=(/usr/bin/python3 -I scripts/migration/lathe_backup.py restore-plan "$a" --require-sidecar
+        --config "$CFG" --home "$H" --system-root / --deploy-commit "$d2")
     set +e
-    /usr/bin/python3 -I scripts/migration/lathe_backup.py restore-plan "$(ls "$EXT"/capture/lathe-state-*.tar.gz | head -1)" \
-        --require-sidecar --config "$CFG" --home "$H" --expect-identical --json "$E/restore-plan-after.json" \
-        > "$E/restore-plan-after.txt" 2>&1
+    "${RP[@]}" --expect-identical --json "$E/restore-plan-strict.json" > "$E/restore-plan-strict.txt" 2>&1
+    echo "strict (--expect-identical) exit $?" | tee -a "$E/restore-apply.txt"
+    "${RP[@]}" --qualify --json "$E/restore-plan-undisposed.json" > "$E/restore-plan-undisposed.txt" 2>&1
+    echo "qualify without dispositions exit $?" | tee -a "$E/restore-apply.txt"
+    /usr/bin/python3 -I "$H/rehearsal/guest/make_dispositions.py" "$E/restore-plan-undisposed.json" "$E/dispositions.json" \
+        | tee -a "$E/restore-apply.txt"
+    "${RP[@]}" --qualify --dispositions "$E/dispositions.json" --json "$E/restore-plan-after.json" > "$E/restore-plan-after.txt" 2>&1
     rc=$?
     set -e
     sed -n '/^Summary/,$p' "$E/restore-plan-after.txt"
-    echo "restore-plan --expect-identical exit $rc" | tee -a "$E/restore-apply.txt"
+    echo "qualify with dispositions exit $rc: $(tail -1 "$E/restore-plan-after.txt")" | tee -a "$E/restore-apply.txt"
     git -C "$CFG" status --porcelain | tee "$E/checkout-after-restore.txt"
+    [ "$rc" = 0 ] || gap "6.1 qualification did not pass after the restore (exit $rc)"
+    ;;
+
+verdict-negatives)   # verdict-negatives D2 : #72's negative verdict cases (wp4/verdict-negative-cases.md)
+    d2=${1:?}; cd "$CFG"
+    a=$(ls "$EXT"/capture/lathe-state-*.tar.gz | grep -v INCOMPLETE | head -1)
+    RP=(/usr/bin/python3 -I scripts/migration/lathe_backup.py restore-plan "$a" --require-sidecar
+        --config "$CFG" --home "$H" --system-root / )
+    D="$E/dispositions.json"; out="$E/verdict-negatives.txt"; : > "$out"; bad=0; w=/tmp/vn; rm -rf $w; mkdir -p $w
+    vcase() {  # vcase NAME EXPECTED_EXIT EXPECTED_TEXT -- ARGS...
+        local name=$1 want=$2 text=$3; shift 4
+        set +e; "$@" > "$w/$name.txt" 2>&1; local rc=$?; set -e
+        local j="-"; [ -s "$w/$name.json" ] && j=$(python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d.get("exit_code"), (d.get("qualification") or {}).get("passed"), (d.get("strict") or {}).get("passed"))' "$w/$name.json" 2>&1)
+        local ok=PASS
+        [ "$rc" = "$want" ] && grep -qF -- "$text" "$w/$name.txt" || { ok=FAIL; bad=1; }
+        if [ "$j" != "-" ] && [ "${j%% *}" != "$rc" ]; then ok="FAIL(json exit_code $j != $rc)"; bad=1; fi
+        printf '%-2s %-24s exit %-3s (want %s) json[exit q s]=%s %s | %s\n' "$name" "" "$rc" "$want" "$j" "$ok" "$(tail -1 "$w/$name.txt")" | tee -a "$out"
+        cp "$w/$name.txt" "$E/verdict-$name.txt"
+    }
+    vcase 0 0 "QUALIFIED: restore matches" -- "${RP[@]}" --deploy-commit "$d2" --qualify --dispositions "$D" --json "$w/0.json"
+    vcase 1 64 "--qualify needs --deploy-commit" -- "${RP[@]}" --qualify
+    vcase 2 3 "matches-head-unpinned" -- "${RP[@]}" --expect-identical --json "$w/2.json"
+    vcase 3 3 "NOT QUALIFIED" -- "${RP[@]}" --deploy-commit "$(git rev-parse HEAD~1)" --qualify --dispositions "$D" --json "$w/3.json"
+    # 4: the old Bookworm launcher copied back over D2's
+    root=$(ls -d "$H"/restore-work/lathe-state-*/ | head -1)
+    ap=$(python3 -I -c 'import json,sys; print(next(e["archive_path"] for e in json.load(open(sys.argv[1]))["entries"] if e["target"].endswith("/display_gui.sh")))' "$E/restore-plan-before.json")
+    cp "$root/$ap" display_gui.sh
+    vcase 4 3 "deploy-modified [deploy]" -- "${RP[@]}" --deploy-commit "$d2" --qualify --dispositions "$D" --json "$w/4.json"
+    git checkout -- display_gui.sh
+    # 5: drift in a disposed manual target makes its disposition stale
+    t=$(python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); ts=[x["target"] for x in d]; print("/etc/default/grub" if "/etc/default/grub" in ts else next(x for x in ts if x.startswith("/etc/")))' "$D")
+    sudo cp -p "$t" /tmp/vn-drift.bak; sudo sh -c "echo '# drift' >> '$t'"
+    vcase 5 3 "disposition matches no current difference" -- "${RP[@]}" --deploy-commit "$d2" --qualify --dispositions "$D" --json "$w/5.json"
+    sudo cp -p /tmp/vn-drift.bak "$t"
+    echo "   (case 5 drifted $t, restored)" | tee -a "$out"
+    python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); d[0]["by"]=""; json.dump(d,open(sys.argv[2],"w"))' "$D" $w/bad.json
+    vcase 6 64 "by must be a non-blank string" -- "${RP[@]}" --deploy-commit "$d2" --qualify --dispositions $w/bad.json --json "$w/6.json"
+    python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); json.dump(d+[d[0]],open(sys.argv[2],"w"))' "$D" $w/dup.json
+    vcase 7 64 "duplicate target" -- "${RP[@]}" --deploy-commit "$d2" --qualify --dispositions $w/dup.json --json "$w/7.json"
+    head -c -4096 "$a" > $w/bad.tar.gz; cp "$a.sha256" $w/bad.tar.gz.sha256 2>/dev/null || true
+    vcase 8 1 "NOT QUALIFIED" -- /usr/bin/python3 -I scripts/migration/lathe_backup.py restore-plan $w/bad.tar.gz --require-sidecar \
+        --config "$CFG" --home "$H" --system-root / --evidence-only --deploy-commit "$d2" --qualify --json "$w/8.json"
+    vcase 0b 0 "QUALIFIED: restore matches" -- "${RP[@]}" --deploy-commit "$d2" --qualify --dispositions "$D" --json "$w/0b.json"   # state restored
+    [ "$bad" = 0 ] || gap "a #72 negative verdict case did not behave as expected (verdict-negatives.txt)"
+    [ "$bad" = 0 ]
     ;;
 
 venv)   # 6.2 via the kit (offline-kit.md), WP2 builder

@@ -264,8 +264,9 @@ migrate)   # phases 3-7 on the real reinstalled disk, offline
     run order8-phase3.4-7.1-checks after-reboot
     run order9-phase4-checks-halcompile halcompile
     run order10-phase5-items phase5-items
-    run order11-phase6.1-dry-run restore-verify
-    run order11-phase6.1-restore restore-apply
+    run order11-phase6.1-dry-run restore-verify "$d2"
+    run order11-phase6.1-restore-qualify restore-apply "$d2"
+    run order11-phase6.1-verdict-negatives verdict-negatives "$d2"
     run phase6.2-venv venv || true
     if ! vssh "test -e /home/jacob/.venvs/industry-cam/industry-cam-runtime.json"; then
         run phase6.2-venv-after-workaround venv --after-workaround
