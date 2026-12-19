@@ -300,7 +300,7 @@ rollback)   # the rollback: restore the phase 1.3 image to a SPARE disk, boot it
         > "$EV/restore-preflight.txt" 2>&1 || true
     echo "block started $(date -Is)" > "$EV/restore.log"
     timed phase1.4-raw-restore bash "$W/restore-block.sh" >> "$EV/restore.log" 2>&1 || true
-    grep -E '^block started|^WRITING|^Restored|STOP|OK$|^[a-z]+:' "$EV/restore.log" | tail -12 | tee "$EV/restore.txt"
+    grep -E '^block started|^PREFLIGHT|^WRITE|^Restored|STOP|OK$|^[a-z]+:' "$EV/restore.log" | tail -12 | tee "$EV/restore.txt"
     sudo qemu-nbd --disconnect /dev/nbd1
     grep -q 'Restored and compared' "$EV/restore.txt" || die "procedure 1.4 restore block did not complete"
     cp /usr/share/OVMF/OVMF_VARS_4M.fd spare-vars.fd   # a new disk's firmware has no boot entry yet
