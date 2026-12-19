@@ -122,7 +122,8 @@ is found here or at the worst possible moment.
 ~~~
 
 Require exit 0, the verification message and a subsequent checksum check after safely remounting the external media. A partial image, missing manifest or failed comparison blocks installation. Record the disk IDs, evidence location and commit. Disconnect the backup medium before installing Debian. `SOURCE-BYTES` is the
-source disk's exact size; the restore below compares exactly that many bytes.
+source disk's exact size. Also write `lsblk -bdno SIZE "$SOURCE"` into the
+identity record kept **outside** the image directory: 1.4 requires the two to agree.
 
 On failure, keep motion inhibited and preserve logs separately. With owner
 authorization, boot recovery media, recheck identities and restore the verified
@@ -149,37 +150,78 @@ swapon --show
 findmnt --mountpoint "${IMAGE_DIR:?}" || findmnt --target "$IMAGE_DIR"
 ~~~
 
-After the owner confirms the target, run from a local terminal in Bash. It
-overwrites every byte of `TARGET` up to the image size, then reads the image a
-second time and compares it with what was written.
+After the owner confirms the exact target disk, run from a local terminal in Bash.
+Set `EXPECT_BYTES` to the source disk size recorded in the phase 1 identity record
+(`lsblk -bdno SIZE` of the source, kept outside the image directory). The block
+writes nothing until every probe has run successfully and passed: target inventory,
+mounts, swap, a read-only image medium that is not on the target, a manifest of
+exactly the two expected entries that both verify, and `SOURCE-BYTES` equal to the
+recorded size. Each probe's output is collected by an assignment, so a failing
+`lsblk`, `swapon` or `findmnt` stops the block (`set -e`) instead of reading as
+"nothing found".
 
 ~~~bash
 (
     set -euo pipefail
     : "${TARGET:?verified whole disk to overwrite}" "${IMAGE_DIR:?verified image directory}"
-    [[ -b "$TARGET" && "$(lsblk -dnro TYPE "$TARGET")" == disk ]] || exit 1
-    if lsblk -nro MOUNTPOINTS "$TARGET" | grep -q .; then echo "TARGET HAS MOUNTED FILESYSTEMS - STOP"; exit 1; fi
-    if swapon --show=NAME --noheadings --raw | grep -Fxf <(lsblk -nrpo NAME "$TARGET"); then echo "TARGET HAS ACTIVE SWAP - STOP"; exit 1; fi
+    : "${EXPECT_BYTES:?source disk size in bytes from the phase 1 identity record}"
+    sudo -v
+    # 1. Target: a whole disk, inventoried, nothing mounted, no active swap.
+    [[ -b "$TARGET" ]] || { echo "TARGET IS NOT A BLOCK DEVICE - STOP"; exit 1; }
+    ttype=$(lsblk -dnro TYPE "$TARGET")
+    [[ "$ttype" == disk ]] || { echo "TARGET IS NOT A WHOLE DISK - STOP"; exit 1; }
+    tdevs=$(lsblk -nrpo NAME "$TARGET")
+    [[ -n "$tdevs" ]] || { echo "EMPTY TARGET INVENTORY - STOP"; exit 1; }
+    tmounts=$(lsblk -nro MOUNTPOINTS "$TARGET")
+    [[ -z "${tmounts//[[:space:]]/}" ]] || { echo "TARGET HAS MOUNTED FILESYSTEMS - STOP"; exit 1; }
+    swaps=$(swapon --show=NAME --noheadings --raw)
+    while IFS= read -r d; do
+        while IFS= read -r s; do
+            [[ -n "$s" && "$s" == "$d" ]] && { echo "TARGET HAS ACTIVE SWAP ($s) - STOP"; exit 1; }
+        done <<< "$swaps"
+    done <<< "$tdevs"
+    # 2. Image medium: mounted read-only, and not on the target.
+    isrc=$(findmnt -nro SOURCE --target "$IMAGE_DIR")
+    iopts=$(findmnt -nro OPTIONS --target "$IMAGE_DIR")
+    [[ ",$iopts," == *,ro,* ]] || { echo "IMAGE MEDIUM IS NOT MOUNTED READ-ONLY - STOP"; exit 1; }
+    while IFS= read -r d; do
+        [[ "$d" == "$isrc" ]] && { echo "IMAGE IS ON THE TARGET - STOP"; exit 1; }
+    done <<< "$tdevs"
+    # 3. Manifest: exactly the two expected entries, both verified.
     cd "$IMAGE_DIR"
-    sha256sum -c SHA256SUMS
+    manifest=$(<SHA256SUMS)
+    nlines=$(wc -l < SHA256SUMS)
+    [[ "$nlines" -eq 2 ]] || { echo "SHA256SUMS MUST HOLD EXACTLY 2 LINES - STOP"; exit 1; }
+    seen=""
+    while IFS= read -r line; do
+        [[ "$line" =~ ^[0-9a-f]{64}\ \ (disk\.img\.gz|SOURCE-BYTES)$ ]] || { echo "UNEXPECTED SHA256SUMS LINE - STOP"; exit 1; }
+        seen="$seen ${BASH_REMATCH[1]}"
+    done <<< "$manifest"
+    [[ "$seen" == " disk.img.gz SOURCE-BYTES" || "$seen" == " SOURCE-BYTES disk.img.gz" ]] || { echo "SHA256SUMS ENTRIES WRONG - STOP"; exit 1; }
+    sha256sum --strict -c SHA256SUMS
+    # 4. Size: a positive integer equal to the recorded source size, and the target is big enough.
     bytes=$(<SOURCE-BYTES)
-    [[ "$bytes" =~ ^[0-9]+$ ]] || exit 1
-    target_bytes=$(sudo blockdev --getsize64 "$TARGET")
-    if (( target_bytes < bytes )); then echo "TARGET SMALLER THAN IMAGE - STOP"; exit 1; fi
-    gzip -dc disk.img.gz | sudo dd of="$TARGET" bs=64M iflag=fullblock conv=fsync status=progress
+    [[ "$bytes" =~ ^[1-9][0-9]*$ ]] || { echo "SOURCE-BYTES NOT A POSITIVE INTEGER - STOP"; exit 1; }
+    [[ "$bytes" == "$EXPECT_BYTES" ]] || { echo "SOURCE-BYTES $bytes != recorded $EXPECT_BYTES - STOP"; exit 1; }
+    tbytes=$(sudo blockdev --getsize64 "$TARGET")
+    [[ "$tbytes" =~ ^[0-9]+$ ]] && (( tbytes >= bytes )) || { echo "TARGET SMALLER THAN IMAGE - STOP"; exit 1; }
+    # 5. Write at most $bytes, then compare the whole stream with exactly $bytes of the target.
+    echo "WRITING $bytes bytes to $TARGET at $(date -Is)"
+    gzip -dc disk.img.gz | sudo dd of="$TARGET" bs=64M iflag=fullblock,count_bytes count="$bytes" conv=fsync status=progress
     sync
-    gzip -dc disk.img.gz | sudo cmp -n "$bytes" - "$TARGET"
-    printf 'Restored and compared %s bytes to %s\n' "$bytes" "$TARGET"
+    gzip -dc disk.img.gz | cmp - <(sudo head -c "$bytes" -- "$TARGET")
+    printf 'Restored and compared %s bytes to %s at %s\n' "$bytes" "$TARGET" "$(date -Is)"
 )
 ~~~
 
-Require exit 0 and the final message. The comparison is limited to `SOURCE-BYTES`
-because a larger spare disk has trailing bytes the image never held; on the
-original internal disk the two sizes are equal. Here `dd` writes to a block
-device, so `conv=fsync` is valid, unlike the pipe case in
-`../context/machine-facts.md` §9, and `pipefail` makes a failed `gzip` or `dd`
-fail the block. Record the start and end times: on the spare disk they are the
-measured restore time the two-day window needs.
+Require exit 0 and the final message. `dd` writes at most `SOURCE-BYTES`
+(`count_bytes`), so a longer stream cannot write past the image's extent: `gzip`
+is cut off and `pipefail` fails the block. A shorter stream fails the comparison,
+which reads the whole stream against exactly `SOURCE-BYTES` of the target, so a
+larger spare disk's trailing bytes are never compared. `dd` writes to a block
+device here, so `conv=fsync` is valid, unlike the pipe case in
+`../context/machine-facts.md` §9. The two printed times are the measured restore
+time the two-day window needs, when the target is the spare disk.
 
 Then remove the live medium, boot the restored disk and run the checks in
 `qualification/inventory-and-rollback.md` §3. Return to service stays a separate,
@@ -261,8 +303,10 @@ the phase 1 archive instead.
     stage=$(mktemp -d)
     git clone --no-checkout https://github.com/jacob-cnc/Industry-CAM-Engine "$stage/industry-cam"
     git -C "$stage/industry-cam" checkout --detach "$D2"
-    test "$(git -C "$stage/industry-cam" rev-parse HEAD)" = "$D2"
-    test -z "$(git -C "$stage/industry-cam" status --porcelain --untracked-files=all)"
+    head=$(git -C "$stage/industry-cam" rev-parse HEAD)
+    [[ "$head" == "$D2" ]] || { echo "CLONE HEAD $head != D2 - STOP"; exit 1; }
+    st=$(git -C "$stage/industry-cam" status --porcelain --untracked-files=all)
+    [[ -z "$st" ]] || { echo "CLONE NOT CLEAN - STOP"; printf '%s\n' "$st"; exit 1; }
     git -C "$stage/industry-cam" fsck --full --no-dangling
     tar -C "$stage" -czf "$OUT/industry-cam-$D2.tar.gz" industry-cam
     (cd "$OUT" && sha256sum "industry-cam-$D2.tar.gz")
@@ -301,8 +345,10 @@ a single ordered offline runbook is still open (`rehearsal.md` R3).
 (
     set -euo pipefail
     cd "$HOME/linuxcnc/configs/industry-cam"
-    test "$(git rev-parse HEAD)" = "${D2:?}"
-    test -z "$(git status --porcelain --untracked-files=all)"
+    head=$(git rev-parse HEAD)
+    [[ "$head" == "${D2:?}" ]] || { echo "HEAD $head != D2 - STOP"; exit 1; }
+    st=$(git status --porcelain --untracked-files=all)
+    [[ -z "$st" ]] || { echo "CHECKOUT NOT CLEAN - STOP"; printf '%s\n' "$st"; exit 1; }
     git fsck --full --no-dangling
     echo "OK: checkout at $D2, clean, objects intact"
 )
