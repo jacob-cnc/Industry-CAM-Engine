@@ -69,12 +69,40 @@ verify-checkout)  # verify-checkout D2_SHA : procedure 3.3, immediately after th
     test "${PIPESTATUS[0]}" = 0
     ;;
 
-kit-simulate|kit-apply)  # kit-* ROOT_DIGEST
-    root=${1:?}
+verify-checkout-refusals)  # verify-checkout-refusals D2_SHA : the post-kit block must STOP on a dirty tree and a corrupt index
+    d2=${1:?}; blk="$EXT/rehearsal-blocks/3.3-verify-after-kit.sh"; out="$E/checkout-refusals.txt"; : > "$out"
+    bad=0
+    expect_stop() {  # expect_stop NAME
+        set +e; D2="$d2" bash "$blk" > "$E/checkout-refusal-$1.log" 2>&1; local rc=$?; set -e
+        printf '%-14s exit %s | %s\n' "$1" "$rc" "$(grep -m1 -E 'STOP|fatal|error' "$E/checkout-refusal-$1.log" || tail -1 "$E/checkout-refusal-$1.log")" | tee -a "$out"
+        { [ "$rc" != 0 ] && ! grep -q '^OK:' "$E/checkout-refusal-$1.log"; } || { echo "  NOT REFUSED" | tee -a "$out"; bad=1; }
+    }
+    echo rehearsal > "$CFG/untracked-rehearsal-file"; expect_stop dirty-tree; rm -f "$CFG/untracked-rehearsal-file"
+    cp "$CFG/.git/index" /tmp/index.good
+    head -c 64 /dev/urandom > "$CFG/.git/index"; expect_stop corrupt-index
+    cp /tmp/index.good "$CFG/.git/index"
+    D2="$d2" bash "$blk" 2>&1 | tail -1 | tee -a "$out"     # back to clean: must pass again
+    test "${PIPESTATUS[0]}" = 0 && [ "$bad" = 0 ]
+    ;;
+
+checks31)  # migration-day order step 5: 3.1 checks, no install
+    { echo "holds: '$(apt-mark showhold)'"; dpkg-query -W -f='${Package} ${Status} ${Version}\n' linux-image-rt-amd64 linux-headers-rt-amd64; } \
+        2>&1 | tee "$E/checks31.txt"
+    [ -z "$(apt-mark showhold)" ] && [ "$(grep -c 'install ok installed' "$E/checks31.txt")" = 2 ]
+    ;;
+
+phase5-items)  # migration-day order step 10, the parts a VM can show: SSH host keys are new; fonts recorded
+    { echo "new SSH host key fingerprints (read at the console, record before updating clients):"
+      for k in /etc/ssh/ssh_host_*_key.pub; do ssh-keygen -lf "$k"; done
+      echo "fonts:"; dpkg-query -W -f='${Package} ${Version}\n' 'fonts-*' 2>/dev/null; } 2>&1 | tee "$E/phase5-items.txt"
+    ;;
+
+kit-simulate|kit-apply)  # kit-* ROOT_DIGEST [LOG_TAG]
+    root=${1:?}; tag=${2:-}
     cd "$CFG"
     a=(); [ "$phase" = kit-apply ] && a=(--apply)
     sudo scripts/migration/offline-kit/install-offline.sh --kit "$KIT" --expect-root "$root" "${a[@]}" \
-        2>&1 | tee "$E/$phase.log" | tail -25
+        2>&1 | tee "$E/$phase$tag.log" | tail -25
     test "${PIPESTATUS[0]}" = 0
     ;;
 
@@ -178,7 +206,15 @@ after-reboot)  # 3.4 and 7.1-7.4 as far as a VM can show them
 
 halcompile)  # phase 4 "Rebuild the realtime component", literal commands
     cd "$CFG"
-    sudo apt-get install -y build-essential 2>&1 | tail -3 | tee "$E/halcompile.txt" || gap "phase 4 'sudo apt install build-essential' fails offline"
+    # Offline order step 9: checks only, the kit installed everything.
+    { gpg --show-keys --with-fingerprint /etc/apt/keyrings/linuxcnc-archive-2025.gpg
+      apt-cache policy linuxcnc-uspace linuxcnc-uspace-dev
+      dpkg-query -W -f='${Status} ${Version}\n' linuxcnc-uspace build-essential
+      /usr/bin/python3 -I -c 'import linuxcnc, hal; print(linuxcnc.__file__, hal.__file__)'; } 2>&1 | tee "$E/phase4-checks.txt"
+    grep -q '0CE3 E444 25B1 1F87 1BBC  C6F5 E43B 5A8E 78CC 2927' "$E/phase4-checks.txt" || gap "phase 4: LinuxCNC keyring fingerprint not as written"
+    grep -q 'install ok installed 1:2.9.10' "$E/phase4-checks.txt" || gap "phase 4: linuxcnc-uspace 1:2.9.10 not installed by the kit"
+    dpkg-query -W -f='${Status}' build-essential 2>/dev/null | grep -q 'install ok installed' || gap "phase 4: build-essential not installed by the kit"
+    grep -q '/usr/lib/python3/dist-packages/linuxcnc' "$E/phase4-checks.txt" || gap "phase 4: linuxcnc module not from dist-packages"
     sudo halcompile --install rtcomp/xvernier.comp 2>&1 | tail -5 | tee -a "$E/halcompile.txt"
     ls -l /usr/lib/linuxcnc/modules/xvernier.so | tee -a "$E/halcompile.txt"
     # Not machine evidence: loads the component and the stock E-stop latch under
@@ -197,12 +233,18 @@ HAL
     test "${PIPESTATUS[0]}" = 0
     ;;
 
-restore-verify)   # phase 5/6.1: verify the capture off its medium, extract, dry-run plan
+capture-extract)   # verify the capture off its medium and extract it (the network keyfiles are needed at 3.3)
     cd "$CFG"
     a=$(ls "$EXT"/capture/lathe-state-*.tar.gz | grep -v INCOMPLETE | head -1)
     /usr/bin/python3 -I scripts/migration/lathe_backup.py verify "$a" --require-sidecar 2>&1 | tail -5 | tee "$E/restore-verify.txt"
+    test "${PIPESTATUS[0]}" = 0
     rm -rf "$H/restore-work"; mkdir -m 700 "$H/restore-work"
     tar -xzf "$a" -C "$H/restore-work"
+    ;;
+
+restore-verify)   # 6.1: the initial dry-run plan against the new system
+    cd "$CFG"
+    a=$(ls "$EXT"/capture/lathe-state-*.tar.gz | grep -v INCOMPLETE | head -1)
     /usr/bin/python3 -I scripts/migration/lathe_backup.py restore-plan "$a" --require-sidecar \
         --config "$CFG" --home "$H" --json "$E/restore-plan-before.json" > "$E/restore-plan-before.txt" 2>&1 || true
     sed -n '/^Summary/,$p' "$E/restore-plan-before.txt"

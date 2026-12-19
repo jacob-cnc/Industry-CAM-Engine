@@ -43,5 +43,15 @@ for title, rel in [
     ("Inventory after (Trixie)", "trixie/inventory-after.txt"),
     ("Inventory after rollback", "inventory-rollback.txt"),
     ("Raw image (1.3)", "image.txt"),
+    ("Source identity record (1.4 EXPECT_BYTES)", "source-identity.txt"),
+    ("Restore refusals (1.4, target hashed before/after)", "restore-refusals.txt"),
+    ("Raw restore to a larger spare (1.4)", "restore.txt"),
+    ("Phase 0 tarball (3.3)", "phase0-tarball.txt"),
+    ("Checkout staging (3.3)", "trixie/stage-checkout.txt"),
+    ("Post-kit git checks (3.3)", "trixie/checkout-verify.txt"),
+    ("Post-kit git check refusals (3.3)", "trixie/checkout-refusals.txt"),
+    ("3.1 checks", "trixie/checks31.txt"),
+    ("Phase 4 checks", "trixie/phase4-checks.txt"),
+    ("Phase 5 items (SSH host keys)", "trixie/phase5-items.txt"),
 ]:
     print(f"\n### {title}\n\n```\n{read(rel)}\n```")

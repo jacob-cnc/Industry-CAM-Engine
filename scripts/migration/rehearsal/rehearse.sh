@@ -62,7 +62,7 @@ source)   # the rehearsal source tree (D2 stand-in), reproducible merge of pinne
     B="$W/external-root/rehearsal-blocks"; mkdir -p "$B"
     X() { python3 -I "$HERE/extract_block.py" "$W/src/docs/migration/procedure.md" "$1" > "$B/$2"; }
     X "After the owner confirms the above" 1.3-raw-image.sh
-    X "After the owner confirms the target" 1.4-raw-restore.sh
+    X "After the owner confirms the exact target disk" 1.4-raw-restore.sh
     X "**Before migration day, on a trusted networked machine**" 3.3-phase0-tarball.sh
     X "**On the new install, as jacob, LinuxCNC not installed yet:**" 3.3-unpack-tarball.sh
     X "**Immediately after the kit apply passes**" 3.3-verify-after-kit.sh
@@ -176,6 +176,9 @@ image)   # phase 1.3 raw fallback, the procedure's own block, on the powered-off
     mkdir -p "$W/imgstore" && sudo mount --bind "$W/imgstore" "$W/imgstore" && sudo chown "$USER" "$W/imgstore"
     cp "$W/external-root/rehearsal-blocks/1.3-raw-image.sh" "$W/image-block.sh"
     export SOURCE=/dev/nbd0 EXTERNAL_DIR="$W/imgstore"
+    # Phase 1 identity record, kept OUTSIDE the image directory (1.4 EXPECT_BYTES).
+    lsblk -bdno SIZE /dev/nbd0 | tr -d ' ' > "$W/source-bytes.identity"
+    echo "source disk bytes (lsblk -bdno SIZE): $(cat "$W/source-bytes.identity")" | tee "$EV/source-identity.txt"
     { lsblk -o NAME,TYPE,SIZE,MODEL,SERIAL,MOUNTPOINTS /dev/nbd0; swapon --show; findmnt --mountpoint "$EXTERNAL_DIR"; df -h "$EXTERNAL_DIR"; } \
         | tee "$EV/image-preflight.txt"
     timed phase1.3-raw-image bash "$W/image-block.sh" 2>&1 | grep -v '^[0-9]* bytes' | tail -5 | tee "$EV/image.txt"
@@ -245,19 +248,25 @@ migrate)   # phases 3-7 on the real reinstalled disk, offline
     run() { timed "$1" timeout -k 30 "${LIMIT:-1200}" ssh "${ssh_opts[@]}" jacob@127.0.0.1 "$P ${*:2}" || { rc=1; say "phase $1 FAILED"; }; sync_ev; }
     run media mount-media
     run prereq prereq
-    run phase3.3-stage-checkout stage-checkout "$d2" "$(cat "$W/tarball.sha256")"
-    run phase3-5-kit-simulate kit-simulate "$root"
-    run phase3-5-kit-apply kit-apply "$root"
-    run phase3.3-verify-checkout verify-checkout "$d2"
-    run phase3.2-grub grub
-    run phase6.1-restore-verify-plan restore-verify
-    run phase3.3-network network
-    run phase3.3-tuning tuning
-    timed phase3.4-reboot vm_reboot
+    run order2-phase3.3-stage-checkout stage-checkout "$d2" "$(cat "$W/tarball.sha256")"
+    run order3-kit-simulate kit-simulate "$root"
+    run order3-kit-apply kit-apply "$root"
+    # The "Migration-day order (offline)" list at the head of procedure phase 3 (#70).
+    run order4-phase3.3-git-checks verify-checkout "$d2"
+    run order4-git-check-refusals verify-checkout-refusals "$d2"
+    run order3-kit-apply-repeat kit-apply "$root" -repeat
+    run order5-phase3.1-checks checks31
+    run order6-phase3.2-grub grub
+    run order7-capture-verify-extract capture-extract
+    run order7-phase3.3-network network
+    run order7-phase3.3-tuning tuning
+    timed order8-reboot vm_reboot
     run media-2 mount-media
-    run phase3.4-7.1-7.4-checks after-reboot
-    run phase4-halcompile halcompile
-    run phase5-6.1-restore restore-apply
+    run order8-phase3.4-7.1-checks after-reboot
+    run order9-phase4-checks-halcompile halcompile
+    run order10-phase5-items phase5-items
+    run order11-phase6.1-dry-run restore-verify
+    run order11-phase6.1-restore restore-apply
     run phase6.2-venv venv || true
     if ! vssh "test -e /home/jacob/.venvs/industry-cam/industry-cam-runtime.json"; then
         run phase6.2-venv-after-workaround venv --after-workaround
@@ -275,16 +284,20 @@ migrate)   # phases 3-7 on the real reinstalled disk, offline
 rollback)   # the rollback: restore the phase 1.3 image to a SPARE disk, boot it, check
     cd "$W/vm"
     d=$(ls -d "$W"/imgstore/lathe-image.*/ | head -1)
+    export EXPECT_BYTES; EXPECT_BYTES=$(cat "$W/source-bytes.identity")
+    cp "$W/external-root/rehearsal-blocks/1.4-raw-restore.sh" "$W/restore-block.sh"
+    timed phase1.4-refusals bash "$HERE/restore-refusals.sh" "$W" "${d%/}" "$W/restore-block.sh" "$EV"
     # The spare is LARGER than the source (34 vs 32 GiB), as a real spare usually is.
     qemu-img create -q -f qcow2 spare.qcow2 34G
     # Zero runs are not stored in the qcow2 (the image is mostly zeros); every
     # byte is still written and compared through the block device.
     sudo qemu-nbd --connect=/dev/nbd1 -f qcow2 --discard=unmap --detect-zeroes=unmap spare.qcow2; sleep 2
+    sudo mount -o remount,bind,ro "$W/imgstore"     # 1.4: the image medium is mounted read-only
     export TARGET=/dev/nbd1 IMAGE_DIR="${d%/}"
-    { lsblk -o NAME,TYPE,SIZE,MODEL,SERIAL,MOUNTPOINTS /dev/nbd1; swapon --show; findmnt --target "$IMAGE_DIR"; } \
-        | tee "$EV/restore-preflight.txt" || true
-    cp "$W/external-root/rehearsal-blocks/1.4-raw-restore.sh" "$W/restore-block.sh"
-    timed phase1.4-raw-restore bash "$W/restore-block.sh" 2>&1 | grep -v '^[0-9]* bytes' | tail -5 | tee "$EV/restore.txt"
+    { lsblk -o NAME,TYPE,SIZE,MODEL,SERIAL,MOUNTPOINTS; swapon --show; findmnt --mountpoint "$IMAGE_DIR" || findmnt --target "$IMAGE_DIR"; } \
+        > "$EV/restore-preflight.txt" 2>&1 || true
+    timed phase1.4-raw-restore bash "$W/restore-block.sh" > "$EV/restore.log" 2>&1 || true
+    grep -v '^[0-9]* bytes' "$EV/restore.log" | tail -6 | tee "$EV/restore.txt"
     sudo qemu-nbd --disconnect /dev/nbd1
     grep -q 'Restored and compared' "$EV/restore.txt" || die "procedure 1.4 restore block did not complete"
     cp /usr/share/OVMF/OVMF_VARS_4M.fd spare-vars.fd   # a new disk's firmware has no boot entry yet
