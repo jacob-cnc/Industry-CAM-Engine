@@ -1314,7 +1314,8 @@ def restore_plan(path: Path, inventory: dict, inv_sha: str, roots: dict[str, Pat
         action, got = _compare(target, f["sha256"])
         entry = {"item": item["id"], "restore": mode, "critical": item.get("critical", False),
                  "archive_path": f["path"], "target": str(target), "action": action,
-                 "archive_sha256": f["sha256"], "target_sha256": got}
+                 "archive_sha256": f["sha256"], "target_sha256": got,
+                 "size": f.get("size"), "mode": f.get("mode")}
         if rel is not None and mode == "copy" and deploy["commit"] is None:
             # Inside the checkout, but the deploy tree could not be read, so
             # nobody can say this file is not D2's: fail closed.
