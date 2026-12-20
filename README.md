@@ -1,3 +1,5 @@
+> **trixie-deployment** · [Start the lightweight N150 rebuild](docs/migration/lathe.md). Keep motion isolated. Read the X homing warning before using this controller.
+
 # Industry CAM Engine — Linux Deployment Package
 
 This folder is the complete deployment package for your CNC lathe running LinuxCNC.

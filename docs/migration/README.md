@@ -1,3 +1,5 @@
+> **trixie-deployment** · [Start the lightweight N150 rebuild](lathe.md). Keep motion isolated. Read the X homing warning before using this controller.
+
 # Lathe PC migration to Debian 13
 
 **This folder is the authoritative plan for moving the lathe controller PC from
